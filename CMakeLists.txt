@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(
     RulesForge
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "A Rete Network based rule engine"
     HOMEPAGE_URL "https://github.com/qigao/RulesForge"
     LANGUAGES C CXX)

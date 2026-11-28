@@ -33,7 +33,7 @@ client and business deployment bundle. Program execution also requires the
 matching `rulesforge_toad` provider, Toad runtime and dynamic dependency closure;
 the RulesForge DLL alone is not the entire deployment.
 
-The project version follows the current CMake source version, 0.1.0. Publishing
+The project version follows the current CMake source version, 0.1.1. Publishing
 requires an explicit matching tag and successful complete CI build/test/install
 jobs. Android verification covers cross-build and ELF alignment, not device
 execution. Existing historical packages are not changed by this source migration.
