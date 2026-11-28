@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <thread>
 #include <tinytest.hpp>
 #include <vector>
@@ -28,9 +29,12 @@ void ok(ruleforge_status_t s) {
 struct Fixture {
   ruleforge_program_t program = nullptr;
   std::vector<ruleforge_stateful_session_t> sessions;
+  std::vector<ruleforge_continuous_session_t> continuous_sessions;
   std::string pricing = read("pricing.toad"), tax = read("tax.toad"), rules = read("pricing.rfl"),
               bundle = read("bundle.json"), schema = read("order.schema");
   ~Fixture() {
+    for (auto s : continuous_sessions)
+      ok(ruleforge_continuous_session_destroy(s));
     for (auto s : sessions)
       if (s)
         ok(ruleforge_session_destroy(s));
@@ -53,6 +57,40 @@ struct Fixture {
     sessions.push_back(s);
     return s;
   }
+  ruleforge_continuous_session_t continuous_session() {
+    static char const *const outputs[] = {"WindowPrice"};
+    ruleforge_continuous_config_t config;
+    ok(ruleforge_continuous_config_init(&config));
+    config.max_pending_result_batches = 1;
+    config.output_fact_types = outputs;
+    config.output_fact_type_count = 1;
+    ruleforge_continuous_session_t s = nullptr;
+    ok(ruleforge_program_create_continuous_session(program, &config, &s));
+    continuous_sessions.push_back(s);
+    return s;
+  }
+  void create_window_program() {
+    write("pricing.rfl", R"(
+import schema "order.schema"
+declare WindowAmount
+    result: double
+end
+declare WindowPrice
+    total: double
+end
+rule "Price from window"
+when
+    $amount: WindowAmount(result > 0) from accumulate(
+        $order: Order() over window:time(100) from entry-point "orders",
+        sum($order.amount)
+    )
+then
+    call "pricing.calculate"($amount.result) into $price
+    insert WindowPrice { total = $price.total }
+end
+)");
+    create();
+  }
   void reload() {
     ok(ruleforge_program_reload(program, (directory / "bundle.json").string().c_str()));
   }
@@ -69,9 +107,94 @@ struct Fixture {
     return result;
   }
 };
+
+using ContinuousResult = std::unique_ptr<ruleforge_continuous_result_handle_s,
+                                         decltype(&ruleforge_continuous_result_destroy)>;
+
+ContinuousResult push_order(ruleforge_continuous_session_t session, char const *id,
+                            int64_t event_time) {
+  ruleforge_continuous_result_t result = nullptr;
+  ok(ruleforge_continuous_push_json(session, "Order", id, "orders", event_time,
+                                     R"({"amount":15,"total":0,"done":false})", &result));
+  return {result, ruleforge_continuous_result_destroy};
+}
+
+double window_price(ruleforge_continuous_result_t result) {
+  check_equal(ruleforge_continuous_result_get_output_count(result), 1);
+  ruleforge_fact_t fact = nullptr;
+  ok(ruleforge_continuous_result_get_output(result, 0, &fact));
+  double total = 0;
+  ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
+  return total;
+}
 } // namespace
 
 suite("Toad script Program C API") {
+  it("runs Toad on an event-time window and replays the pinned scripts on backpressure") {
+    Fixture f;
+    f.create_window_program();
+    auto session = f.continuous_session();
+
+    auto later = push_order(session, "later", 200);
+    check_equal(window_price(later.get()), 20.0);
+    ok(ruleforge_continuous_acknowledge(
+        session, ruleforge_continuous_result_get_batch_id(later.get())));
+    auto earlier = push_order(session, "earlier", 100);
+    check_equal(window_price(earlier.get()), 35.0);
+
+    ruleforge_continuous_result_t watermark = nullptr;
+    check_equal(ruleforge_continuous_advance_watermark(session, 201, &watermark),
+                RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_null(watermark);
+    ruleforge_continuous_metrics_t metrics{};
+    ok(ruleforge_continuous_get_metrics(session, &metrics));
+    check_equal(metrics.accepted_events, 2U);
+    check_equal(metrics.replay_recoveries, 1U);
+    check_equal(metrics.pending_result_batches, 1U);
+    ok(ruleforge_continuous_acknowledge(
+        session, ruleforge_continuous_result_get_batch_id(earlier.get())));
+
+    ok(ruleforge_continuous_advance_watermark(session, 201, &watermark));
+    ContinuousResult expired(watermark, ruleforge_continuous_result_destroy);
+    check(ruleforge_continuous_result_get_events_expired(expired.get()) >= 1);
+    check_equal(window_price(expired.get()), 20.0);
+    ok(ruleforge_continuous_acknowledge(
+        session, ruleforge_continuous_result_get_batch_id(expired.get())));
+  }
+  it("keeps continuous sessions owner-thread bound and pinned through Program reload and close") {
+    Fixture f;
+    f.create_window_program();
+    auto first = f.continuous_session();
+    ruleforge_continuous_data_bind_stream_t stream = nullptr;
+    ok(ruleforge_continuous_data_bind_stream_json_create(first, "Order", "stream", "orders",
+                                                        100, &stream));
+    std::unique_ptr<ruleforge_continuous_data_bind_stream_handle_s,
+                    decltype(&ruleforge_continuous_data_bind_stream_destroy)>
+        stream_owner(stream, ruleforge_continuous_data_bind_stream_destroy);
+    ruleforge_status_t advance = RULES_FORGE_OK, destroy = RULES_FORGE_OK, feed = RULES_FORGE_OK;
+    std::thread other([&] {
+      ruleforge_continuous_result_t result = nullptr;
+      advance = ruleforge_continuous_advance_watermark(first, 100, &result);
+      destroy = ruleforge_continuous_session_destroy(first);
+      feed = ruleforge_continuous_data_bind_stream_feed(stream, nullptr, 0);
+    });
+    other.join();
+    check_equal(advance, RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_equal(destroy, RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_equal(feed, RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_equal(ruleforge_continuous_session_destroy(first), RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    ok(ruleforge_continuous_data_bind_stream_destroy(stream));
+    stream_owner.release();
+
+    write("pricing.toad",
+          "func calculate(amount){return map {total:amount+10};};export(\"calculate\");");
+    f.reload();
+    auto second = f.continuous_session();
+    ok(ruleforge_program_close(f.program));
+    check_equal(ruleforge_program_destroy(f.program), RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_equal(window_price(push_order(first, "old", 100).get()), 20.0);
+    check_equal(window_price(push_order(second, "new", 100).get()), 25.0);
+  }
   it("executes released Toad JIT while pinning script generations") {
     Fixture f;
     auto bundle = f.bundle;
@@ -115,6 +238,30 @@ suite("Toad script Program C API") {
     Fixture f;
     f.create();
     write("pricing.toad", "invalid script {");
+    check_equal(ruleforge_program_reload(f.program, (directory / "bundle.json").string().c_str()),
+                RULES_FORGE_ERROR_COMPILATION_FAILED);
+    check_equal(f.run(f.session()), 40.0);
+  }
+  it("keeps RFL schema imports inside the Program directory") {
+    Fixture f;
+    f.create();
+    auto outside = directory.parent_path() / "program-external.schema";
+    struct Remove {
+      std::filesystem::path path;
+      ~Remove() { std::error_code ec; std::filesystem::remove(path, ec); }
+    } cleanup{outside};
+    write("../program-external.schema", f.schema);
+    auto relative = f.rules;
+    relative.replace(relative.find("order.schema"), std::strlen("order.schema"),
+                     "../program-external.schema");
+    write("pricing.rfl", relative);
+    check_equal(ruleforge_program_reload(f.program, (directory / "bundle.json").string().c_str()),
+                RULES_FORGE_ERROR_COMPILATION_FAILED);
+    check_contains(ruleforge_get_last_error_message(), "Could not resolve DataBind schema import");
+    auto absolute = f.rules;
+    absolute.replace(absolute.find("order.schema"), std::strlen("order.schema"),
+                     outside.generic_string());
+    write("pricing.rfl", absolute);
     check_equal(ruleforge_program_reload(f.program, (directory / "bundle.json").string().c_str()),
                 RULES_FORGE_ERROR_COMPILATION_FAILED);
     check_equal(f.run(f.session()), 40.0);

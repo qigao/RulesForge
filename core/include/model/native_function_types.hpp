@@ -5,12 +5,12 @@
 // This header prevents duplicate definitions and type mismatches
 
 // Native function callback type
-using NativeFunctionCallback = int (*)(void* ctx, int argc, const char** argv, char** out_result);
+using NativeFunctionCallback = int (*)(void *ctx, int argc, const char **argv, char **out_result);
 
 // Native function structure
 struct NativeFunction {
-    NativeFunctionCallback callback;
-    void* user_data;
+  NativeFunctionCallback callback;
+  void *user_data;
 };
 
 #endif // NATIVE_FUNCTION_TYPES_HPP

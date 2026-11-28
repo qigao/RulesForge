@@ -807,7 +807,8 @@ struct ruleforge_program_handle_s {
   std::unique_ptr<ScriptProgram> program;
 };
 
-static bool admit_program_session(StatefulSessionWrapper const *wrapper) {
+template <class Wrapper>
+static bool admit_program_session(Wrapper const *wrapper) {
   if (!wrapper || !wrapper->program_session)
     return true;
   if (!wrapper->program_session->owner_thread()) {
@@ -906,6 +907,7 @@ ruleforge_status_t ruleforge_program_destroy(ruleforge_program_t program) {
 }
 
 struct ContinuousSessionWrapper {
+  std::unique_ptr<ScriptProgramSession> program_session;
   std::shared_ptr<KnowledgeBase> kb;
   std::unique_ptr<ContinuousSession> session;
   size_t max_pending_results = 0;
@@ -1365,6 +1367,9 @@ validate_continuous_path_arguments(ruleforge_continuous_session_t session, char 
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+  if (!admit_program_session(wrapper)) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   return require_schema_imported_fact_type(*wrapper->kb, fact_type);
 }
 
@@ -1384,6 +1389,9 @@ static ruleforge_status_t prepare_continuous_path_stream(
   }
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+    if (!admit_program_session(wrapper)) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
     auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
     if (type_status != RULES_FORGE_OK) {
       return type_status;
@@ -1677,15 +1685,15 @@ ruleforge_status_t ruleforge_continuous_config_init(ruleforge_continuous_config_
   return RULES_FORGE_OK;
 }
 
-ruleforge_status_t
-ruleforge_continuous_session_create(ruleforge_knowledge_base_t kb,
-                                    ruleforge_continuous_config_t const *config,
-                                    ruleforge_continuous_session_t *out_session) {
+static ruleforge_status_t create_continuous_session(ruleforge_knowledge_base_t kb,
+                                                     ruleforge_program_t program,
+                                                     ruleforge_continuous_config_t const *config,
+                                                     ruleforge_continuous_session_t *out_session) {
   if (out_session) {
     *out_session = nullptr;
   }
-  if (!kb || !config || !out_session) {
-    set_error("Knowledge Base, continuous config, or output session is NULL");
+  if ((!kb && !program) || !config || !out_session) {
+    set_error("Session source, continuous config, or output session is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   if (config->abi_version != RULEFORGE_CONTINUOUS_CONFIG_ABI_V1 ||
@@ -1700,7 +1708,7 @@ ruleforge_continuous_session_create(ruleforge_knowledge_base_t kb,
 
   try {
     auto *kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper *>(kb);
-    if (!kb_wrapper->kb) {
+    if (kb_wrapper && !kb_wrapper->kb) {
       set_error("Knowledge Base is not initialized");
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
@@ -1726,15 +1734,38 @@ ruleforge_continuous_session_create(ruleforge_knowledge_base_t kb,
     }
 
     auto wrapper = std::make_unique<ContinuousSessionWrapper>();
-    wrapper->kb = kb_wrapper->kb;
+    if (program) {
+      wrapper->program_session = program->program->create_session(/*require_replayable=*/true);
+      wrapper->kb = wrapper->program_session->knowledge_base();
+    } else {
+      wrapper->kb = kb_wrapper->kb;
+    }
     wrapper->max_pending_results = cpp_config.max_pending_results;
-    wrapper->session = std::make_unique<ContinuousSession>(wrapper->kb, std::move(cpp_config));
+    wrapper->session = std::make_unique<ContinuousSession>(
+        wrapper->kb, std::move(cpp_config), wrapper->program_session.get());
     *out_session = reinterpret_cast<ruleforge_continuous_session_t>(wrapper.release());
     last_error[0] = '\0';
     return RULES_FORGE_OK;
+  } catch (std::length_error const &e) {
+    return map_continuous_exception(e);
+  } catch (std::logic_error const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   } catch (std::exception const &e) {
     return map_continuous_exception(e);
   }
+}
+
+ruleforge_status_t ruleforge_continuous_session_create(
+    ruleforge_knowledge_base_t kb, ruleforge_continuous_config_t const *config,
+    ruleforge_continuous_session_t *out_session) {
+  return create_continuous_session(kb, nullptr, config, out_session);
+}
+
+ruleforge_status_t ruleforge_program_create_continuous_session(
+    ruleforge_program_t program, ruleforge_continuous_config_t const *config,
+    ruleforge_continuous_session_t *out_session) {
+  return create_continuous_session(nullptr, program, config, out_session);
 }
 
 ruleforge_status_t ruleforge_continuous_session_destroy(ruleforge_continuous_session_t session) {
@@ -1743,9 +1774,20 @@ ruleforge_status_t ruleforge_continuous_session_destroy(ruleforge_continuous_ses
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+  if (!admit_program_session(wrapper)) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   if (wrapper->active_data_bind_streams != 0) {
     set_error("Cannot destroy continuous session while DataBind streams are active");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (wrapper->program_session) {
+    return program_boundary(
+        [&] {
+          wrapper->program_session->close_runtime();
+          delete wrapper;
+        },
+        RULES_FORGE_ERROR_GENERIC);
   }
   delete wrapper;
   last_error[0] = '\0';
@@ -1764,6 +1806,9 @@ ruleforge_status_t ruleforge_continuous_push_data_bind_object(
   if (!wrapper || !wrapper->session || !object_handle || !object_handle->object || !event_id ||
       !entry_point || !out_result) {
     set_error("Continuous session, DataBindObject, event metadata, or output result is invalid");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (!admit_program_session(wrapper)) {
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   char const *fact_type = data_bind_object_type_name(object_handle->object.get());
@@ -1793,6 +1838,9 @@ ruleforge_status_t ruleforge_continuous_push_json(ruleforge_continuous_session_t
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+  if (!admit_program_session(wrapper)) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
   if (type_status != RULES_FORGE_OK) {
     return type_status;
@@ -1827,6 +1875,9 @@ ruleforge_status_t ruleforge_continuous_push_yaml(ruleforge_continuous_session_t
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+  if (!admit_program_session(wrapper)) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
   if (type_status != RULES_FORGE_OK) {
     return type_status;
@@ -1976,6 +2027,9 @@ ruleforge_continuous_advance_watermark(ruleforge_continuous_session_t session, i
   }
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+    if (!admit_program_session(wrapper)) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
     auto result_handle = prepare_continuous_result(*wrapper);
     return publish_continuous_result(std::move(result_handle),
                                      wrapper->session->advance_watermark(watermark_ms), out_result);
@@ -1995,6 +2049,9 @@ ruleforge_status_t ruleforge_continuous_drain(ruleforge_continuous_session_t ses
   }
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+    if (!admit_program_session(wrapper)) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
     auto result_handle = prepare_continuous_result(*wrapper);
     return publish_continuous_result(std::move(result_handle), wrapper->session->drain(),
                                      out_result);
@@ -2011,6 +2068,9 @@ ruleforge_status_t ruleforge_continuous_acknowledge(ruleforge_continuous_session
   }
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+    if (!admit_program_session(wrapper)) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
     wrapper->session->acknowledge(batch_id);
     last_error[0] = '\0';
     return RULES_FORGE_OK;
@@ -2026,6 +2086,9 @@ ruleforge_status_t ruleforge_continuous_get_metrics(ruleforge_continuous_session
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+  if (!admit_program_session(wrapper)) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   auto metrics = wrapper->session->metrics();
   *out_metrics = {metrics.accepted_events,
                   metrics.expired_events,
@@ -2054,6 +2117,9 @@ ruleforge_status_t ruleforge_continuous_data_bind_stream_json_create(
   }
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+    if (!admit_program_session(wrapper)) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
     auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
     if (type_status != RULES_FORGE_OK) {
       return type_status;
@@ -2098,6 +2164,9 @@ ruleforge_status_t ruleforge_continuous_data_bind_stream_yaml_create(
   }
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
+    if (!admit_program_session(wrapper)) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
     auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
     if (type_status != RULES_FORGE_OK) {
       return type_status;
@@ -2201,6 +2270,9 @@ static ruleforge_status_t reject_unusable_continuous_data_bind_stream(
     ruleforge_continuous_data_bind_stream_handle_s const *stream) {
   if (!stream) {
     set_error("Continuous DataBind stream handle is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (!admit_program_session(stream->session_wrapper)) {
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   if (stream->failed || stream->finished) {
@@ -2316,6 +2388,9 @@ ruleforge_continuous_data_bind_stream_destroy(ruleforge_continuous_data_bind_str
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *handle = reinterpret_cast<ruleforge_continuous_data_bind_stream_handle_s *>(stream);
+  if (!admit_program_session(handle->session_wrapper)) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   if (handle->session_wrapper && handle->session_wrapper->active_data_bind_streams != 0) {
     --handle->session_wrapper->active_data_bind_streams;
   }

@@ -76,7 +76,7 @@ struct ContinuousMetrics {
 class ContinuousSession {
 public:
   ContinuousSession(std::shared_ptr<KnowledgeBase> knowledge_base,
-                    ContinuousSessionConfig config);
+                    ContinuousSessionConfig config, ScriptInvoker *scripts = nullptr);
 
   ContinuousStepResult push(EventEnvelope event);
   ContinuousStepResult push_batch(std::span<EventEnvelope const> events);
@@ -88,6 +88,7 @@ public:
   QueryResult execute_query(std::string const& query_name,
                             std::vector<Fact*> const& args = {});
   bool is_consistent() const { return consistent_ && session_->is_consistent(); }
+  bool is_executing() const { return session_->is_executing(); }
 
 private:
   enum class OperationKind { Events, Watermark, Drain };
@@ -108,6 +109,7 @@ private:
   };
 
   static EventEnvelope clone_envelope(EventEnvelope const& event);
+  std::unique_ptr<StatefulSession> create_engine() const;
   void validate_config() const;
   void validate_events(std::span<EventEnvelope const> events);
   ContinuousStepResult execute_operation(Operation const& operation,
@@ -125,6 +127,8 @@ private:
 
   std::shared_ptr<KnowledgeBase> knowledge_base_;
   ContinuousSessionConfig config_;
+  // The Program session owns the invoker through destruction of this session.
+  ScriptInvoker *scripts_;
   std::unique_ptr<StatefulSession> session_;
   std::optional<std::int64_t> watermark_ms_;
   std::vector<ActiveEvent> active_events_;

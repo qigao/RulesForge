@@ -19,6 +19,8 @@ Install `rulesforge_toad` with the normal RulesForge install target. A deploymen
 directory contains its provider DLL/so/dylib, the JSON bundle, RFL, signature
 schema and scripts. Referenced paths must resolve inside that directory,
 including symlinks; duplicate binding/module names and unknown JSON fields fail.
+RFL schema imports are relative to the rule file and resolve within the same
+deployment directory.
 The native provider path is fixed for a Program's lifetime; SDK/provider upgrades
 use a new Program or a process deployment. Script reload updates source bundles.
 
@@ -201,13 +203,27 @@ a third update returns RESOURCE_LIMIT while both are pinned. Failed candidates
 leave the published generation intact. Release old sessions before retrying an
 explicit update; no forced migration or eviction occurs.
 
-Close is permanent and does not terminate existing sessions. After destroying
-sessions, call `ruleforge_program_close`, then `ruleforge_program_destroy`.
-Failed destroy retains the Program handle. Drain releases dependent objects
-before Plugin leases and unload. Continuous Program sessions and external
-side-effect callbacks are not exposed: replay/delivery contracts require separate
-qualification. Emit request facts and let the host perform external actions;
-in-memory facts do not constitute a durable outbox.
+Close permanently withdraws admission and allows existing sessions to finish.
+After releasing their streams and sessions, call `ruleforge_program_close` and
+`ruleforge_program_destroy`. A failed destroy retains the Program handle.
+Drain releases dependent objects before Plugin leases and unload.
+
+### Event-time windows with Toad
+
+Use `ruleforge_program_create_continuous_session(program, &config, &session)`
+with a config initialized by `ruleforge_continuous_config_init`. The function
+copies the config and output fact names into a session pinned to the current
+Program generation. Use the existing continuous event, watermark, drain and
+acknowledgement functions. To deliver an effect, emit a typed request fact and
+let the host handle delivery and persistence.
+
+The existing continuous engine may replay committed steps after script failure
+or output backpressure. Replay uses the same pinned bindings and fresh Toad
+instances. Session creation returns `RULES_FORGE_ERROR_INVALID_ARGUMENT` for a
+closed Program, invalid configuration or a bundle containing native modules.
+It returns `RULES_FORGE_ERROR_RESOURCE_LIMIT` when the generation's session
+capacity is reached. Destroy streams before closing their owner session.
+[Continuous input and batch contracts](CONTINUOUS_RULE_ENGINE_DESIGN.md)
 
 ## Runnable Scenarios
 
@@ -217,8 +233,9 @@ an executable, generated interpreter/JIT bundles and formal tests. They share
 only the C API host adapter and mock persistence/delivery protocol.
 
 Every business suite includes an explicit JIT case using the released runtime.
-That qualification covers the asserted computations, not every possible script
-or every test input in both modes. These examples create stateful Program sessions;
-the cold-chain length window does not expose Continuous Program sessions.
+That qualification covers the asserted computations. These examples create
+stateful Program sessions, including the cold-chain length window. The
+`script_program_test` CTest exercises Toad calls from a Continuous Program
+session with event-time windows.
 The [maintenance example](../examples/maintenance/README.md) separately shows an
 admitted CMeta native module and generation-pinned computation.

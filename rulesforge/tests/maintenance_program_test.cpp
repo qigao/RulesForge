@@ -59,6 +59,16 @@ struct CandidateBundle {
 }
 
 suite("Windowed predictive maintenance with Toad") {
+  it("rejects native computation modules in replayable Program sessions") {
+    Program program(RF_MAINTENANCE_BUNDLE);
+    ruleforge_continuous_config_t config;
+    require(ruleforge_continuous_config_init(&config));
+    ruleforge_continuous_session_t session = nullptr;
+    check_equal(ruleforge_program_create_continuous_session(program.handle, &config, &session),
+                RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_null(session);
+    check_contains(ruleforge_get_last_error_message(), "without native modules");
+  }
   it("runs the script and native calculation chain in JIT mode") {
     CandidateBundle bundle;
     bundle.jit();

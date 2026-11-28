@@ -59,6 +59,11 @@ add_test(NAME script_program_demo.example COMMAND $<TARGET_FILE:script_program_d
     ${program_fixture_dir}/bundle.json Order "{\"amount\":15,\"total\":0,\"done\":false}")
 set_tests_properties(script_program_test script_program_demo.example PROPERTIES
     RESOURCE_LOCK rulesforge_program_fixture)
+add_test(NAME rulesforge_stream_worker_test COMMAND Python3::Interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/stream_worker_test.py
+    $<TARGET_FILE:rulesforge_stream_worker> ${program_fixture_dir})
+set_tests_properties(rulesforge_stream_worker_test PROPERTIES
+    RESOURCE_LOCK rulesforge_program_fixture TIMEOUT 30)
 
 add_executable(capi_test capi_test.cpp)
 target_include_directories(capi_test PRIVATE ${CMAKE_SOURCE_DIR}/core/include)

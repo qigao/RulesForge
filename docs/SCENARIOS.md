@@ -25,11 +25,9 @@ alternative inputs, assertions and model limits. Numerical zero in a nonnumeric
 decision such as WAIT or MISSING does not mean a successful comparison.
 
 All seven use stateful Program sessions. The cold-chain sample uses an explicit
-`cargo-1` length window with host-driven input checkpoints. It does not implement
-implicit per-key partitioning or event-time lateness handling. For event IDs,
-watermarks and retained event-time state, see the
-[continuous-session contract](CONTINUOUS_RULE_ENGINE_DESIGN.md). Continuous Program
-sessions with Toad are not exposed by the current public API.
+`cargo-1` length window with host-driven input checkpoints. For Toad with event
+IDs, watermarks and retained event-time state, see the
+[continuous-session contract](CONTINUOUS_RULE_ENGINE_DESIGN.md).
 
 ## Build and Run
 

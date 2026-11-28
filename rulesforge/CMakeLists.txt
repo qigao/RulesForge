@@ -56,6 +56,19 @@ if(WIN32)
 endif()
 
 
+cmake_add_source(stream_worker_sources DIRS ${CMAKE_CURRENT_SOURCE_DIR}/worker)
+add_executable(rulesforge_stream_worker ${stream_worker_sources})
+target_link_libraries(rulesforge_stream_worker PRIVATE RulesForge)
+cmake_configure_target(rulesforge_stream_worker FOLDER rulesforge)
+if(APPLE)
+    set_target_properties(rulesforge_stream_worker PROPERTIES
+        INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
+elseif(UNIX)
+    set_target_properties(rulesforge_stream_worker PROPERTIES
+        INSTALL_RPATH "\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+endif()
+install(TARGETS rulesforge_stream_worker RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 if(BUILD_TESTS)
     add_subdirectory(tests)
 endif()

@@ -20,8 +20,8 @@ bool checked_subtract(std::int64_t value, std::int64_t delta, std::int64_t& resu
 } // namespace
 
 ContinuousSession::ContinuousSession(std::shared_ptr<KnowledgeBase> knowledge_base,
-                                     ContinuousSessionConfig config)
-    : knowledge_base_(std::move(knowledge_base)), config_(std::move(config)) {
+                                     ContinuousSessionConfig config, ScriptInvoker *scripts)
+    : knowledge_base_(std::move(knowledge_base)), config_(std::move(config)), scripts_(scripts) {
   if (!knowledge_base_) throw std::invalid_argument("Knowledge base is required");
   validate_config();
   output_fact_types_.reserve(config_.output_fact_types.size());
@@ -32,8 +32,14 @@ ContinuousSession::ContinuousSession(std::shared_ptr<KnowledgeBase> knowledge_ba
   active_events_.reserve(config_.max_active_events);
   dedup_event_times_.reserve(config_.max_dedup_entries);
   committed_operations_.reserve(std::min<std::size_t>(config_.max_replay_steps, 4096));
-  session_ = knowledge_base_->create_session();
-  session_->enable_event_time_mode();
+  session_ = create_engine();
+}
+
+std::unique_ptr<StatefulSession> ContinuousSession::create_engine() const {
+  auto session = knowledge_base_->create_session();
+  session->set_script_invoker(scripts_);
+  session->enable_event_time_mode();
+  return session;
 }
 
 void ContinuousSession::validate_config() const {
@@ -294,8 +300,7 @@ void ContinuousSession::acknowledge(std::uint64_t batch_id) {
 }
 
 void ContinuousSession::recover_by_replay() {
-  auto replacement = knowledge_base_->create_session();
-  replacement->enable_event_time_mode();
+  auto replacement = create_engine();
   auto failed_session = std::move(session_);
   session_ = std::move(replacement);
   replaying_ = true;

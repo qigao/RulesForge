@@ -215,6 +215,7 @@ std::shared_ptr<ScriptCatalog const> load_script_catalog(std::string const &name
   Value bundle(value, data_bind_value_free);
   auto get = [&](char const *key) { return data_bind_value_get(bundle.get(), key); };
   auto result = std::make_shared<ScriptCatalog>();
+  result->bundle_root = base;
   result->provider_path = to_utf8(contained(base, string(get("provider"))));
   auto native = get("native_modules");
   auto native_count = data_bind_value_count(native);

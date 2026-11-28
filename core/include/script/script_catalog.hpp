@@ -1,6 +1,7 @@
 #pragma once
 #include "model/rhs_actions.hpp"
 #include "script/script_types.h"
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -44,6 +45,7 @@ struct ScriptSource {
   std::string name, source;
 };
 struct ScriptCatalog {
+  std::filesystem::path bundle_root;
   std::string provider_path;
   std::string rule_source, rule_path;
   rf_script_limits limits{};

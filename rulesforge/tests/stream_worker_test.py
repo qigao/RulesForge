@@ -1,0 +1,107 @@
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+WORKER = pathlib.Path(sys.argv.pop(1))
+FIXTURE = pathlib.Path(sys.argv.pop(1))
+
+RULES = """import schema "order.schema"
+declare WindowAmount result: double end
+declare Delivery sink: String, body: String end
+rule "Dispatch window amount"
+when
+    $amount: WindowAmount(result > 0) from accumulate(
+        $order: Order() over window:time(100) from entry-point "orders",
+        sum($order.amount)
+    )
+then
+    call "pricing.calculate"($amount.result) into $price
+    if ($price.total > 30.0) {
+        insert Delivery { sink = "alerts", body = "high" }
+    } else {
+        insert Delivery { sink = "alerts", body = "normal" }
+    }
+end
+"""
+
+
+def frame(data):
+    return struct.pack(">I", len(data)) + data
+
+
+def field(value):
+    return struct.pack(">H", len(value)) + value
+
+
+def push(time, event_id):
+    return frame(
+        b"P" + struct.pack(">q", time) + field(event_id) + field(b"orders") +
+        field(b"Order") + b'{"amount":15,"total":0,"done":false}'
+    )
+
+
+def watermark(time):
+    return frame(b"W" + struct.pack(">q", time))
+
+
+def ack(batch_id):
+    return frame(b"A" + struct.pack(">Q", batch_id))
+
+
+def batch(batch_id, expired=0, body=None):
+    header = b"B" + struct.pack(">QBQH", batch_id, 0, expired, int(body is not None))
+    return frame(header if body is None else header + field(b"alerts") + field(body))
+
+
+class WorkerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.bundle_dir = pathlib.Path(self.tmp.name) / "verified bundle"
+        shutil.copytree(FIXTURE, self.bundle_dir)
+        (self.bundle_dir / "pricing.rfl").write_text(RULES, encoding="utf-8")
+
+    def run_worker(self, data, bundle="bundle.json"):
+        return subprocess.run(
+            [str(WORKER), str(self.bundle_dir / bundle)],
+            input=data, capture_output=True, timeout=12, check=False,
+        )
+
+    def test_window_outputs_and_ordered_acknowledgement(self):
+        result = self.run_worker(
+            push(200, b"later") + push(100, b"earlier") + ack(2) + ack(1) +
+            watermark(201) + ack(2) + ack(3) + frame(b"D") + ack(4)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            frame(b"R") + batch(1, body=b"normal") + batch(2, body=b"high") +
+            frame(b"E" + struct.pack(">I", 2)) + frame(b"K") +
+            batch(3, expired=1, body=b"normal") + frame(b"K") + frame(b"K") +
+            batch(4) + frame(b"K"),
+        )
+
+    def test_oversize_and_unsettled_shutdown_fail(self):
+        result = self.run_worker(struct.pack(">I", 1024 * 1024 + 1))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, frame(b"R"))
+        self.assertIn(b"invalid request size", result.stderr)
+
+        result = self.run_worker(push(100, b"event"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, frame(b"R") + batch(1, body=b"normal"))
+        self.assertIn(b"unacknowledged batches", result.stderr)
+
+    def test_missing_program_cannot_become_ready(self):
+        result = self.run_worker(b"", bundle="missing.json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, frame(b"E" + struct.pack(">I", 3)))
+
+
+if __name__ == "__main__":
+    unittest.main()

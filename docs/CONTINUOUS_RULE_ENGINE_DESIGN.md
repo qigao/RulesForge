@@ -1,8 +1,7 @@
 # Continuous Rule Engine
 
-This document describes the implemented continuous-session contract in
-RulesForge 0.1.0. It is not a background service: the caller drives every event,
-watermark, drain, acknowledgement, and input chunk.
+The caller drives every event, watermark, drain, acknowledgement, and input chunk
+of a continuous session.
 
 ## When to Use It
 
@@ -25,8 +24,16 @@ state: current watermark, active-event metadata, deduplication entries,
 committed replay operations, pending result batches, and metrics. The caller
 must not mutate the underlying session independently.
 
-The session is single-threaded. It owns no queue, broker client, clock thread,
-or event loop.
+The session is single-threaded. The host owns scheduling, the broker client and
+any transport queues.
+
+Call `ruleforge_continuous_session_create` for an RFL Knowledge Base or
+`ruleforge_program_create_continuous_session` to combine RFL windows with Toad
+`call` actions. The Program path pins the selected rules, schema and scripts
+for the session lifetime, including during recovery. It shares the Program
+generation's session limit with stateful sessions. The creating thread owns
+the session and its DataBind streams. An output fact borrows its result handle
+until result destruction. [Program bundle and lifecycle](SCRIPT_PROGRAM.md)
 
 ## Configuration
 
@@ -149,6 +156,11 @@ successful recovery increments `replay_recoveries`; the failed event is not
 committed. If recovery cannot restore a valid state, the session becomes
 inconsistent and rejects further work.
 
+The Program path re-invokes the pinned Toad bindings while replaying committed
+operations. It admits script-only bundles and rejects registered native modules
+at session creation. Replay rebuilds engine state without publishing the prior
+output batches again.
+
 Replay is in-memory recovery, not durable checkpointing. After process failure,
 the host must recreate the session and replay its authoritative event log.
 
@@ -159,6 +171,43 @@ duplicate/late/resource-limit rejections, replay recoveries, and current sizes
 for active events, dedup entries, pending batches, and pending results.
 
 Metrics are observations, not a substitute for checking operation status.
+
+## Isolated stream worker
+
+`rulesforge_stream_worker <trusted-program-bundle.json>` runs one Continuous
+Program Session in its own process. Use it when the host and RulesForge need
+different native SDKs. Start the executable directly with the worker's library
+environment. The host prepares the trusted bundle directory and supplies the
+native provider from its deployment. The worker reads requests from stdin,
+writes replies to stdout and sends diagnostics to stderr.
+
+Send one request and read its reply before sending the next. Each frame has a
+4-byte big-endian length followed by that many bytes, including its opcode.
+The payload limit is 1 MiB. All integers are big-endian. A name is a 2-byte
+length and 1 to 128 bytes without NUL. The caller correlates a batch with the
+worker instance and its own release generation.
+
+| Direction | Opcode | Fields after opcode |
+| --- | --- | --- |
+| Worker | `R` | Ready after Program and session creation. |
+| Host | `P` | Signed 64-bit event time in milliseconds, event ID name, entry-point name, fact type name, and the input JSON in the remaining bytes. |
+| Host | `W` | Signed 64-bit watermark in milliseconds. |
+| Host | `D` | Drain pending rule work. |
+| Host | `A` | Unsigned 64-bit batch ID to acknowledge in order. |
+| Worker | `B` | Unsigned 64-bit batch ID, 1-byte step status, unsigned 64-bit expired-event count, 2-byte output count, and that many output records. |
+| Worker | `K` | Successful acknowledgement. |
+| Worker | `E` | 4-byte RulesForge status code. A startup error exits after sending the frame. |
+
+The worker selects `Delivery` output facts. Each record contains a sink name and
+a 2-byte body length followed by up to 16 KiB of body bytes. RFL supplies
+`Delivery.sink` and `Delivery.body` as strings. The host authorizes the sink name
+before delivery and settles the batch only after it has handled every output.
+The worker uses the standard continuous limits with at most 32 unacknowledged
+output facts. Every batch, including an empty batch, needs acknowledgement.
+The host drains a step that reports `DRAIN_REQUIRED` and closes stdin after the
+last acknowledgement. Malformed protocol frames, invalid output facts and
+shutdown with outstanding batches fail the worker. After loss of the worker or
+its reply, the host owns recovery and downstream deduplication.
 
 ## Current Limits
 

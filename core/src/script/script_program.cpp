@@ -368,7 +368,7 @@ void ScriptProgram::reload(std::string const &bundle) {
   s.generations[slot] = std::move(g);
 }
 
-std::unique_ptr<ScriptProgramSession> ScriptProgram::create_session() {
+std::unique_ptr<ScriptProgramSession> ScriptProgram::create_session(bool require_replayable) {
   auto &s = *state_;
   auto session = std::make_unique<ScriptProgramSession::State>(&s);
   {
@@ -383,6 +383,8 @@ std::unique_ptr<ScriptProgramSession> ScriptProgram::create_session() {
     if (rf_program_root_borrow_from_object(service.object, service.interfaces, &root_service))
       throw std::runtime_error("Program root projection failed");
     session->generation = static_cast<Generation *>(rf_program_root_root(&root_service));
+    if (require_replayable && !session->generation->catalog->native_modules.empty())
+      throw std::invalid_argument("Continuous Program sessions require a bundle without native modules");
     if (session->generation->sessions >= session->generation->catalog->max_sessions) {
       host(salts_service_host_scope_release(&session->scope));
       throw std::length_error("Program session capacity exceeded");
@@ -443,9 +445,13 @@ void ScriptProgramSession::close_runtime() {
   s.runtime = close.session;
 }
 std::unique_ptr<StatefulSession> ScriptProgramSession::create_engine() {
-  auto result = state_->generation->kb->create_session();
+  auto result = knowledge_base()->create_session();
   result->set_script_invoker(this);
   return result;
+}
+
+std::shared_ptr<KnowledgeBase> ScriptProgramSession::knowledge_base() const {
+  return state_->generation->kb;
 }
 
 ConstraintValue ScriptProgramSession::invoke(size_t binding,

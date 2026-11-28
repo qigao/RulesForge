@@ -656,3 +656,24 @@
   RulesForge 与生成 schema DSO；不修改 presets，不跳过 ELF 验收，也不重写上游
   SDK。依据：[Android 16 KiB 支持](https://developer.android.com/guide/practices/page-sizes)。
   编译／ELF 对齐通过仍不能代表 Android 设备运行通过。
+
+## 连续会话运行 ToadScript
+
+- `ruleforge_program_create_continuous_session` 使用现有连续会话配置和批次接口。
+  Program 的代次租约同时保留规则、DataBind schema 和 Toad 绑定。会话和流由创建线程
+  操作，回放重建时复用该代次，已提交批次只发布一次。
+- 回放会再次调用脚本，因此连续会话创建拒绝包含 `native_modules` 的 Program。
+  水位线夹具使用 `sum($order.amount)` 向 Toad 的 `double` 参数传输窗口金额。
+  RFL 的 `count()` 返回整数，声明累积结果字段为 `double` 不会转换运行时值。
+- Windows 完整构建使用 `cmake --build --preset llvm-mingw-x64-release-user`。
+  同名 CTest preset 的重点回归 4/4、全量 79/79 通过。`script_program_test`
+  覆盖乱序窗口、水位线输出、背压回放和代次保留。`maintenance_program_test`
+  覆盖原生模块拒绝。Windows DLL 已核对新增 C 符号。
+
+## Program schema 导入目录
+
+- Program 由工作进程从隔离目录打开时，RFL 的 `import schema` 也受 Program 根目录
+  约束。相对路径按 RFL 文件位置解析，并在路径规范化和解析链接之后核对根目录。
+- Windows LLVM-MinGW 完整构建与 CTest 80/80。现有 `script_program_test` 验证绝对
+  路径和父目录越界拒绝，失败的重载后已发布代次仍可执行。Flowie 的进程夹具使用了
+  本地安装的真实 worker 和对应 DLL。

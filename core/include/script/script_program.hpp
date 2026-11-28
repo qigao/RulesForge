@@ -4,12 +4,14 @@
 #include <stdexcept>
 #include <string>
 
+class KnowledgeBase;
 class StatefulSession;
 namespace rulesforge {
 class ScriptProgram;
 class ScriptProgramSession final : public ScriptInvoker {
 public:
   ~ScriptProgramSession();
+  std::shared_ptr<KnowledgeBase> knowledge_base() const;
   std::unique_ptr<StatefulSession> create_engine();
   ConstraintValue invoke(size_t, std::span<ConstraintValue const>) override;
   void begin_rhs() override;
@@ -30,7 +32,7 @@ public:
   ScriptProgram(ScriptProgram const &) = delete;
   ScriptProgram &operator=(ScriptProgram const &) = delete;
   void reload(std::string const &bundle);
-  std::unique_ptr<ScriptProgramSession> create_session();
+  std::unique_ptr<ScriptProgramSession> create_session(bool require_replayable = false);
   void close();
   void destroy();
 

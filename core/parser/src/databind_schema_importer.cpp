@@ -1,6 +1,7 @@
 #include "databind_schema_importer.hpp"
 
 #include "data_bind.h"
+#include "script/script_catalog.hpp"
 
 #include <filesystem>
 #include <map>
@@ -228,6 +229,27 @@ void append_enums(DataBind* codec,
   }
 }
 
+bool inside_bundle(std::filesystem::path const& root, std::filesystem::path const& file) {
+  auto relative = file.lexically_relative(root);
+  return !relative.empty() && *relative.begin() != "..";
+}
+
+std::optional<std::filesystem::path> resolve_program_schema(ScriptCatalog const& catalog,
+                                                            std::string const& name) {
+  if (name.find('\0') != std::string::npos) return std::nullopt;
+  auto requested = std::filesystem::path(std::u8string(name.begin(), name.end()));
+  if (requested.has_root_path()) return std::nullopt;
+  auto source = std::filesystem::path(std::u8string(catalog.rule_path.begin(), catalog.rule_path.end()));
+  auto candidate = (source.parent_path() / requested).lexically_normal();
+  if (!inside_bundle(catalog.bundle_root, candidate)) return std::nullopt;
+  std::error_code error;
+  candidate = std::filesystem::canonical(candidate, error);
+  if (error || !inside_bundle(catalog.bundle_root, candidate) ||
+      !std::filesystem::is_regular_file(candidate, error))
+    return std::nullopt;
+  return candidate;
+}
+
 std::optional<std::filesystem::path> resolve_schema_path(SchemaImport const& import,
                                                          std::vector<std::string> const& base_dirs,
                                                          std::string const& default_source_name)
@@ -321,7 +343,8 @@ bool import_databind_schemas(parser_state& state,
   std::set<std::filesystem::path> loaded;
   bool ok = true;
   for (auto const& import : state.schema_imports) {
-    auto resolved = resolve_schema_path(import, base_dirs, default_source_name);
+    auto resolved = state.script_catalog ? resolve_program_schema(*state.script_catalog, import.path)
+                                         : resolve_schema_path(import, base_dirs, default_source_name);
     if (!resolved) {
       std::string source_name = import.source_name.empty() ? default_source_name : import.source_name;
       errors.push_back({.file_name = source_name,

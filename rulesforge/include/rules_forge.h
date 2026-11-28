@@ -297,6 +297,14 @@ ruleforge_continuous_config_init(ruleforge_continuous_config_t *config);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_session_create(
     ruleforge_knowledge_base_t kb, const ruleforge_continuous_config_t *config,
     ruleforge_continuous_session_t *out_session);
+// Pins the current Program generation, including its schema and Toad bindings.
+// Uses the same config, output ownership, watermark and acknowledgement contracts.
+// Use and destroy the session and its DataBind streams on the creating thread.
+// Bundles with native modules are rejected because recovery can replay CALL.
+// The config and its strings are copied. On failure *out_session is NULL.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_program_create_continuous_session(
+    ruleforge_program_t program, const ruleforge_continuous_config_t *config,
+    ruleforge_continuous_session_t *out_session);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_session_destroy(
     ruleforge_continuous_session_t session);
 

@@ -130,6 +130,10 @@ create
 
 A continuous session is caller-driven. It does not create its own thread, queue, broker client, clock thread, or event loop.
 
+For event-time windows with ToadScript, create the session from a script-only
+Program using `ruleforge_program_create_continuous_session`.
+[Continuous session contract](docs/CONTINUOUS_RULE_ENGINE_DESIGN.md)
+
 ## Runnable application scenarios
 
 The [scenario guide](docs/SCENARIOS.md) covers production quality, energy dispatch,
