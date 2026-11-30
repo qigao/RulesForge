@@ -1,6 +1,7 @@
 #ifndef COMPILED_NETWORK_HPP
 #define COMPILED_NETWORK_HPP
 
+#include "rete/compiler/rete_mir_plan.hpp"
 #include "rete/nodes.hpp"
 #include <algorithm>
 #include <functional>
@@ -137,6 +138,14 @@ struct CompiledNetwork {
   std::vector<QueryCallNode *> query_call_nodes;
   MemSlotCounts mem_slot_counts;
   int next_node_id = 0;
+  std::vector<rulesforge::FactTypeLayout> fact_layouts;
+  std::unordered_map<std::string, uint32_t> fact_type_to_layout;
+  std::unique_ptr<rulesforge::ReteMirPlan> mir_plan_;
+
+  rulesforge::FactTypeLayout const *layout_for_type(std::string const &type) const noexcept {
+    auto it = fact_type_to_layout.find(type);
+    return it != fact_type_to_layout.end() ? &fact_layouts[it->second] : nullptr;
+  }
 
   CompiledNetwork() = default;
 
@@ -150,6 +159,11 @@ struct CompiledNetwork {
     alpha_entry_points.clear();
     node_index.clear();
     all_nodes.clear();
+    mir_plan_.reset();
+  }
+
+  void compile_mir_predicates() {
+    mir_plan_ = rulesforge::ReteMirPlan::compile(*this);
   }
 
   CompiledNetwork(CompiledNetwork const &) = delete;
@@ -256,8 +270,7 @@ private:
   void assign_mem_slot(ReteNode &node) {
     switch (node.kind) {
     case NodeKind::Alpha:
-      node.mem_slot = mem_slot_counts.alpha++;
-      break;
+      break; // AlphaExit slots are assigned densely during compile_mir_predicates().
     case NodeKind::HashedJoin:
       node.mem_slot = mem_slot_counts.hashed_join++;
       break;

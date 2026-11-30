@@ -24,6 +24,7 @@
 using namespace rulesforge;
 
 #include "rete/detail/evaluation.hpp"
+#include "diagnostics/rete_counters.hpp"
 
 using namespace rulesforge::rete_detail;
 
@@ -244,11 +245,9 @@ AccumulateNode::AccumulateNode(IAccumulator const* prototype, ParsedAccumulate&&
     source_predicates(std::move(source_refs)) {}
 
 bool AccumulateNode::check_source(StatefulSession& session, Token const& token, Fact const& fact) const {
-    if (!source_root) return check_all_join_conditions(session, token, fact, join_constraints,
-        binding_to_token_idx, scalar_binding_fields);
-    size_t leaf = 0;
-    return check_accumulate_result(session,token,fact,source_root.get(),join_constraints,
-        binding_to_token_idx,scalar_binding_fields,source_predicates,leaf);
+    g_join_checks.fetch_add(1, std::memory_order_relaxed);
+    return execute_rete_predicate(
+        source_program_, fact, session.fact_slots_for(&fact), &token, &session.net_mem().fact_slots);
 }
 
 void AccumulateNode::left_activate(StatefulSession& session, Token const& token) {
@@ -493,9 +492,9 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
     }
     auto result_wme = session.get_or_create_wme(item.wme, item.result_fact);
     Token assert_token{result_wme, PropagationType::ASSERT};
-    size_t leaf = 0;
-    if (check_accumulate_result(session, assert_token, *item.result_fact, result_root.get(),
-            result_constraints, binding_to_token_idx, scalar_binding_fields, result_predicates, leaf)) {
+    if (execute_rete_predicate(
+            result_program_, *item.result_fact, session.fact_slots_for(item.result_fact),
+            &assert_token, &session.net_mem().fact_slots)) {
         item.result_propagated = true;
         for (auto* c : children_raw) { c->left_activate(session, assert_token); }
     }
@@ -680,15 +679,11 @@ void UnnestNode::left_activate(StatefulSession& session, Token const& token) {
             if (!target_fact_type_.empty() && item_fact->type != target_fact_type_) {
                 continue;
             }
+            auto const* item_slots = session.sync_fact_slots(*item_fact);
             auto new_wme = session.get_or_create_wme(token.wme, item_fact);
             Token new_token{new_wme, PropagationType::ASSERT};
-            if (!check_all_runtime_constraints(
-                    session,
-                    new_token,
-                    *item_fact,
-                    constraints_,
-                    binding_to_token_idx,
-                    runtime_predicates_)) {
+            if (!execute_rete_predicate(
+                    unnest_program_, *item_fact, item_slots, &new_token, &session.net_mem().fact_slots)) {
                 continue;
             }
             child_wmes.push_back(new_wme);

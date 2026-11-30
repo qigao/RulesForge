@@ -45,170 +45,24 @@ AlphaNode::AlphaNode(ParsedConstraint const& c,
 
 void AlphaNode::left_activate(StatefulSession&, Token const&) {}
 
-void AlphaNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    if (!fact) return;
-
-    auto& mem = session.net_mem().alpha[mem_slot];
-    bool const was_passing = mem.passing_facts.count(fact->id) > 0;
-
-    if (p_type == PropagationType::RETRACT) {
-        if (!was_passing) return;
-        mem.passing_facts.erase(fact->id);
-        for (auto* child : children_raw) { child->right_activate(session, fact, PropagationType::RETRACT); }
-        return;
-    }
-
-    if (p_type == PropagationType::MODIFY) {
-        auto const* changed_fields = session.current_modified_fields();
-        if (changed_fields && !alpha_constraint_affected(constraint, changed_fields)) {
-            if (!was_passing) return;
-            for (auto* child : children_raw) { child->right_activate(session, fact, PropagationType::MODIFY); }
-            return;
-        }
-    }
-
-    bool const passes = check_constraint(session, *fact);
-    if (!passes) {
-        if (!was_passing) return;
-        mem.passing_facts.erase(fact->id);
-        for (auto* child : children_raw) { child->right_activate(session, fact, PropagationType::RETRACT); }
-        return;
-    }
-
-    mem.passing_facts.insert(fact->id);
-    PropagationType child_type = p_type;
-    if (p_type == PropagationType::MODIFY && !was_passing) {
-        child_type = PropagationType::ASSERT;
-    }
-    for (auto* child : children_raw) { child->right_activate(session, fact, child_type); }
+void AlphaNode::right_activate(StatefulSession&, Fact*, PropagationType) {
+    throw std::logic_error("AlphaNode must be dispatched via EntryPointNode MIR router");
 }
 
-void AlphaNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
-    if (p_type != PropagationType::ASSERT) {
-        for (auto* fact : facts) {
-            right_activate(session, fact, p_type);
-        }
-        return;
-    }
-    if (children_raw.size() == 1) {
-        // Fast path: single child — filter in-place, zero allocation
-        auto& mem = session.net_mem().alpha[mem_slot];
-        size_t write = 0;
-        for (size_t read = 0; read < facts.size(); ++read) {
-            if (check_constraint(session, *facts[read])) {
-                mem.passing_facts.insert(facts[read]->id);
-                facts[write++] = facts[read];
-            }
-        }
-        if (write == 0) return;
-        facts.resize(write);
-        children_raw[0]->right_activate_batch(session, facts, p_type);
-    } else {
-        // Multiple children: need a copy
-        auto& mem = session.net_mem().alpha[mem_slot];
-        std::vector<Fact*> survivors;
-        survivors.reserve(facts.size());
-        for (auto* fact : facts) {
-            if (check_constraint(session, *fact)) {
-                mem.passing_facts.insert(fact->id);
-                survivors.push_back(fact);
-            }
-        }
-        if (survivors.empty()) return;
-        for (auto* child : children_raw) { child->right_activate_batch(session, survivors, p_type); }
-    }
+void AlphaNode::right_activate_batch(StatefulSession&, std::vector<Fact*>&, PropagationType) {
+    throw std::logic_error("AlphaNode must be dispatched via EntryPointNode MIR router");
 }
 
-void AlphaNode::right_activate_deferred(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    if (p_type != PropagationType::ASSERT) {
-        right_activate(session, fact, p_type);
-        return;
-    }
-    if (check_constraint(session, *fact)) {
-        session.net_mem().alpha[mem_slot].passing_facts.insert(fact->id);
-        for (auto* child : children_raw) { child->right_activate_deferred(session, fact, p_type); }
-    }
+void AlphaNode::right_activate_deferred(StatefulSession&, Fact*, PropagationType) {
+    throw std::logic_error("AlphaNode must be dispatched via EntryPointNode MIR router");
 }
 
-void AlphaNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
-    if (p_type != PropagationType::ASSERT) {
-        for (auto* fact : facts) {
-            right_activate(session, fact, p_type);
-        }
-        return;
-    }
-
-    std::vector<Fact*> survivors;
-    survivors.reserve(facts.size());
-    auto& mem = session.net_mem().alpha[mem_slot];
-    for (auto* fact : facts) {
-        if (check_constraint(session, *fact)) {
-            mem.passing_facts.insert(fact->id);
-            survivors.push_back(fact);
-        }
-    }
-    if (survivors.empty()) return;
-    for (auto* child : children_raw) { child->right_activate_batch_deferred(session, survivors, p_type); }
+void AlphaNode::right_activate_batch_deferred(StatefulSession&, std::vector<Fact*>&, PropagationType) {
+    throw std::logic_error("AlphaNode must be dispatched via EntryPointNode MIR router");
 }
 
-bool AlphaNode::check_constraint(StatefulSession const& session, Fact const& fact) const {
-    g_alpha_checks.fetch_add(1, std::memory_order_relaxed);
-    // A constraint with an empty operator is a pure binding (like `$id: id`)
-    // or an existence check (`name`).
-    if (constraint.op == CompareOp::None) {
-        // If there's no right literal, it's a pure binding. It should always pass
-        // the alpha check, as the binding itself is handled elsewhere.
-        if (!constraint.right_literal.has_value()) {
-            return true; // Fast return (removed logd for perf)
-        }
-        // Otherwise, it's an existence check that was transformed to `field == 1`.
-        // This will be handled by the main comparison logic below.
-    }
-
-    ConstraintValue const* lhs_ptr = nullptr;
-    std::optional<ConstraintValue> temp_lhs; // Keep alive if returned by value from complex get_field
-
-    if (constraint.cached_left_field_path.empty()) {
-        // Fast path for simple fields
-        if (constraint.left_field == "this") {
-            temp_lhs = static_cast<int64_t>(fact.id);
-            lhs_ptr = &*temp_lhs;
-        } else {
-            // Direct map lookup - zero copy, no string scanning
-            auto it = fact.fields.find(constraint.left_field);
-            g_field_lookups.fetch_add(1, std::memory_order_relaxed);
-            if (it != fact.fields.end()) {
-                lhs_ptr = &it->second;
-            }
-        }
-    } else {
-        // Complex path
-        temp_lhs = fact.get_field(constraint.cached_left_field_path);
-        g_field_lookups.fetch_add(1, std::memory_order_relaxed);
-        if (temp_lhs) lhs_ptr = &*temp_lhs;
-    }
-
-    if (!lhs_ptr) {
-        // Field not found - fail
-        return false;
-    }
-
-    ConstraintValue const& lhs = *lhs_ptr;
-
-    if (constraint.op == CompareOp::In || constraint.op == CompareOp::NotIn) {
-        return evaluate_literal_membership(constraint, lhs);
-    }
-
-    static const ConstraintValue nil_value{NilValue{}};
-    std::optional<ConstraintValue> rhs_expr;
-    if (constraint.right_arith_expr) {
-        rhs_expr = evaluate_runtime_expression(constraint.right_arith_program, fact, nullptr, nullptr);
-        if (!rhs_expr) return false;
-    }
-    ConstraintValue const& rhs = rhs_expr.has_value()
-        ? *rhs_expr
-        : (constraint.right_literal.has_value() ? *constraint.right_literal : nil_value);
-    return evaluate_compare(constraint.op, lhs, rhs);
+bool AlphaNode::check_constraint(StatefulSession const&, Fact const&) const {
+    throw std::logic_error("AlphaNode must be dispatched via EntryPointNode MIR router");
 }
 
 void AlphaNode::print_node(std::ostream& os) const {
@@ -232,19 +86,49 @@ void EntryPointNode::left_activate(StatefulSession&, Token const&) {
 }
 
 void EntryPointNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    for (auto* child : children_raw) { child->right_activate(session, fact, p_type); }
+    if (!fact) return;
+    dispatch_alpha_router_single(alpha_router_, session, fact, session.fact_slots_for(fact), p_type, false);
 }
 
 void EntryPointNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
-    for (auto* child : children_raw) { child->right_activate_batch(session, facts, p_type); }
+    if (facts.empty()) return;
+    std::vector<FactSlot const*> slots;
+    slots.reserve(facts.size());
+    for (auto* fact : facts) {
+        slots.push_back(session.fact_slots_for(fact));
+    }
+    dispatch_alpha_router_batch(alpha_router_, session, facts, slots, p_type, false);
 }
 
 void EntryPointNode::right_activate_deferred(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    for (auto* child : children_raw) { child->right_activate_deferred(session, fact, p_type); }
+    if (!fact) return;
+    dispatch_alpha_router_single(alpha_router_, session, fact, session.fact_slots_for(fact), p_type, true);
 }
 
 void EntryPointNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
-    for (auto* child : children_raw) { child->right_activate_batch_deferred(session, facts, p_type); }
+    if (facts.empty()) return;
+    std::vector<FactSlot const*> slots;
+    slots.reserve(facts.size());
+    for (auto* fact : facts) {
+        slots.push_back(session.fact_slots_for(fact));
+    }
+    dispatch_alpha_router_batch(alpha_router_, session, facts, slots, p_type, true);
+}
+
+void EntryPointNode::right_activate_with_slots(StatefulSession& session,
+                                               Fact* fact,
+                                               FactSlot const* slots,
+                                               PropagationType p_type) {
+    if (!fact) return;
+    dispatch_alpha_router_single(alpha_router_, session, fact, slots, p_type, false);
+}
+
+void EntryPointNode::right_activate_batch_with_slots(StatefulSession& session,
+                                                     std::vector<Fact*>& facts,
+                                                     std::vector<FactSlot const*> const& fact_slots,
+                                                     PropagationType p_type) {
+    if (facts.empty()) return;
+    dispatch_alpha_router_batch(alpha_router_, session, facts, fact_slots, p_type, false);
 }
 
 void EntryPointNode::print_node(std::ostream& os) const {
@@ -265,19 +149,34 @@ HashedJoinNode::HashedJoinNode(std::vector<ParsedConstraint> joins,
     left_hash_key_(std::move(left_hash_key)),
     right_hash_key_(std::move(right_hash_key)) {}
 
-std::optional<ConstraintValue> HashedJoinNode::get_key(Token const& token) const {
+std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& session, Token const& token) const {
     auto fact_at_depth = token.get_fact_at_depth(left_hash_key_.second);
     if (!fact_at_depth) return std::nullopt;
+    if (left_hash_slot_ >= 0) {
+        if (auto const* slots = session.fact_slots_for(fact_at_depth)) {
+            auto const& s = slots[left_hash_slot_];
+            if (s.kind == 0) return std::nullopt;
+            if (s.raw != nullptr) return *static_cast<ConstraintValue const*>(s.raw);
+        }
+    }
     return fact_at_depth->get_field(left_hash_key_.first);
 }
 
-std::optional<ConstraintValue> HashedJoinNode::get_key(Fact const* fact) const {
+std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& session, Fact const* fact) const {
+    if (!fact) return std::nullopt;
+    if (right_hash_slot_ >= 0) {
+        if (auto const* slots = session.fact_slots_for(fact)) {
+            auto const& s = slots[right_hash_slot_];
+            if (s.kind == 0) return std::nullopt;
+            if (s.raw != nullptr) return *static_cast<ConstraintValue const*>(s.raw);
+        }
+    }
     return fact->get_field(right_hash_key_);
 }
 
 void HashedJoinNode::left_activate(StatefulSession& session, Token const& token) {
     auto& mem = session.net_mem().hashed_join[mem_slot];
-    auto key_opt = get_key(token);
+    auto key_opt = get_key(session, token);
     if (!key_opt) return;
     auto const& key = *key_opt;
 
@@ -298,8 +197,7 @@ void HashedJoinNode::left_activate(StatefulSession& session, Token const& token)
     auto it_right = mem.right.find(key);
     if (it_right != mem.right.end()) {
         for (auto const& fact : it_right->second) {
-            if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
-                                          scalar_binding_to_field_, &runtime_predicates_)) {
+            if (check_join(session, token, *fact)) {
                 propagate_assert(session, token, fact, mem.left_to_children);
             }
         }
@@ -308,7 +206,7 @@ void HashedJoinNode::left_activate(StatefulSession& session, Token const& token)
 
 void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
     auto& mem = session.net_mem().hashed_join[mem_slot];
-    auto key_opt = get_key(fact);
+    auto key_opt = get_key(session, fact);
     if (!key_opt) return;
     auto const& key = *key_opt;
 
@@ -348,8 +246,7 @@ void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, Propag
     if (it_left != mem.left.end()) {
         for (auto const& wme : it_left->second) {
             Token token{wme, PropagationType::ASSERT};
-            if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
-                                          scalar_binding_to_field_, &runtime_predicates_)) {
+            if (check_join(session, token, *fact)) {
                 propagate_assert(session, token, fact, mem.left_to_children);
             }
         }
@@ -362,7 +259,7 @@ void HashedJoinNode::right_activate_batch(StatefulSession& session, std::vector<
     // Index all incoming facts by hash key, store into right memory
     std::unordered_map<ConstraintValue, std::vector<Fact*>, ConstraintValueHasher, ConstraintValueEquals> facts_by_key;
     for (auto& fact : facts) {
-        auto key_opt = get_key(fact);
+        auto key_opt = get_key(session, fact);
         if (!key_opt) continue;
         mem.right[*key_opt].push_back(fact);
         facts_by_key[*key_opt].push_back(fact);
@@ -375,8 +272,7 @@ void HashedJoinNode::right_activate_batch(StatefulSession& session, std::vector<
         for (auto const& wme : it_left->second) {
             Token token{wme, PropagationType::ASSERT};
             for (auto& fact : keyed_facts) {
-                if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
-                                              scalar_binding_to_field_, &runtime_predicates_)) {
+                if (check_join(session, token, *fact)) {
                     // Inline: uncached WME + skip right_to_children
                     auto new_wme = session.create_wme_uncached(token.wme, fact);
                     mem.left_to_children[token.wme].push_back(new_wme);
@@ -439,10 +335,10 @@ void CrossProductJoinNode::left_activate(StatefulSession& session, Token const& 
         return;
     }
 
+    bool const unconstrained = join_constraints_.empty();
     mem.left[token.wme] = token.wme;
     for (auto const& [fact_id, fact] : mem.right) {
-        if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
-                                      scalar_binding_to_field_, &runtime_predicates_)) {
+        if (unconstrained || check_join(session, token, *fact)) {
             propagate_assert(session, token, fact, mem.left_to_children);
         }
     }
@@ -464,11 +360,11 @@ void CrossProductJoinNode::right_activate(StatefulSession& session, Fact* fact,
         for (auto const& [ptr, wme] : mem.left) { propagate_retract(session, wme, fact, mem.left_to_children); }
     }
 
+    bool const unconstrained = join_constraints_.empty();
     mem.right[fact->id] = fact;
     for (auto const& [ptr, wme] : mem.left) {
         Token token{wme, PropagationType::ASSERT};
-        if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
-                                      scalar_binding_to_field_, &runtime_predicates_)) {
+        if (unconstrained || check_join(session, token, *fact)) {
             propagate_assert(session, token, fact, mem.left_to_children);
         }
     }
@@ -483,6 +379,7 @@ void CrossProductJoinNode::right_activate_batch(StatefulSession& session, std::v
         mem.right[fact->id] = fact;
     }
 
+    bool const unconstrained = join_constraints_.empty();
     // PHREAK: set-oriented propagation — batch WME creation + batch left_activate
     for (auto const& [ptr, wme] : mem.left) {
         Token token{wme, PropagationType::ASSERT};
@@ -496,8 +393,7 @@ void CrossProductJoinNode::right_activate_batch(StatefulSession& session, std::v
         batch_tokens.reserve(facts.size());
 
         for (auto& fact : facts) {
-            if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
-                                          scalar_binding_to_field_, &runtime_predicates_)) {
+            if (unconstrained || check_join(session, token, *fact)) {
                 auto new_wme = session.create_wme_uncached(token.wme, fact);
                 child_vec.push_back(new_wme);
                 batch_tokens.push_back(Token{new_wme, PropagationType::ASSERT});

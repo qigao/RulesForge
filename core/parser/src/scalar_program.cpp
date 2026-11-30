@@ -627,6 +627,22 @@ std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile(std::string 
 }
 std::vector<std::string> const& ExpressionDescriptor::variables() const { return impl_->syntax.names; }
 std::string const& ExpressionDescriptor::expression_string() const { return impl_->original_expr; }
+ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
+    ScalarAstView view;
+    view.variables = &impl_->syntax.variables;
+    view.root = impl_->syntax.root;
+    view.nodes.reserve(impl_->syntax.nodes.size());
+    for (auto const& n : impl_->syntax.nodes) {
+        ScalarNodeView nv;
+        nv.op = static_cast<ScalarOp>(static_cast<uint8_t>(n.operation));
+        nv.left = n.left;
+        nv.right = n.right;
+        nv.argument = n.argument;
+        nv.literal = &n.literal;
+        view.nodes.push_back(nv);
+    }
+    return view;
+}
 std::optional<ConstraintValue> ExpressionDescriptor::evaluate(Resolver resolver, void* context) const {
     if (!resolver && !impl_->syntax.variables.empty())
         throw std::invalid_argument("Scalar expression requires a variable resolver");

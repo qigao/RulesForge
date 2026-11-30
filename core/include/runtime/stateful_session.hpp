@@ -261,6 +261,13 @@ public:
 
   NetworkMemory &net_mem() { return net_mem_; }
   NetworkMemory const &net_mem() const { return net_mem_; }
+  rulesforge::FactSlot const *sync_fact_slots(Fact const &fact);
+  rulesforge::FactSlot const *sync_fact_slots(Fact const &fact,
+                                              rulesforge::FactTypeLayout const *layout,
+                                              bool &has_fact_list);
+  rulesforge::FactSlot const *fact_slots_for(Fact const *fact) const noexcept {
+    return net_mem_.fact_slots.find(fact);
+  }
   void allocate_network_memory(MemSlotCounts const &counts);
   void reset_runtime_counters();
   RuntimeCounters runtime_counters() const;
@@ -300,7 +307,8 @@ private:
   TokenWME const *dummy_wme_ = nullptr;
   TokenWMECache wme_cache_;
   WorkingMemory working_memory_;
-  std::unordered_map<int64_t, std::shared_ptr<Fact>> retained_shared_facts_;
+  std::vector<std::shared_ptr<Fact>> retained_dense_;
+  std::unordered_map<int64_t, std::shared_ptr<Fact>> retained_overflow_;
   Activation const *current_activation_ = nullptr;
   Agenda agenda_;
   size_t last_activation_id_ = 0;

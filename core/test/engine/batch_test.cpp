@@ -214,4 +214,73 @@ suite("Agenda selection after each RHS commit") {
         session->fire_all_rules(10);
         check_equal(session->execute_query("Wrong").size(),0u);
     }
+    it("delivers full batch to every sibling alpha branch without mutating shared input") {
+        std::string drl = "declare Item value: int end\ndeclare Hit bucket: int end\n";
+        for (int i = 0; i < 20; ++i) {
+            drl += "rule \"Bucket_" + std::to_string(i) + "\" when Item(value >= "
+                + std::to_string(i * 10) + ", value < " + std::to_string((i + 1) * 10)
+                + ") then insert Hit { bucket = " + std::to_string(i) + " } end\n";
+        }
+        drl += "query \"Hits\" $h: Hit() end\n";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        std::vector<std::shared_ptr<Fact>> facts;
+        facts.reserve(20);
+        for (int i = 0; i < 20; ++i) {
+            auto f = std::make_shared<Fact>();
+            f->type = "Item";
+            f->fields["value"] = static_cast<int64_t>(i * 10 + 5);
+            facts.push_back(std::move(f));
+        }
+        session->add_facts(facts);
+        int const fired = session->fire_all_rules();
+        check_equal(fired, 20);
+        check_equal(session->execute_query("Hits").size(), 20u);
+    }
+    it("inlines scalar f64 arithmetic predicates and preserves fail-fast type errors") {
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Order amount: double, base: double end
+            declare Hit end
+            rule "Expr" when Order(amount > ($base * 1.2)) then insert Hit {} end
+            query "Hits" $h: Hit() end
+        )", parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        auto pass_order = std::make_shared<Fact>();
+        pass_order->type = "Order";
+        pass_order->fields["amount"] = 130.0;
+        pass_order->fields["base"] = 100.0;
+        auto fail_order = std::make_shared<Fact>();
+        fail_order->type = "Order";
+        fail_order->fields["amount"] = 110.0;
+        fail_order->fields["base"] = 100.0;
+        auto missing_order = std::make_shared<Fact>();
+        missing_order->type = "Order";
+        missing_order->fields["amount"] = 200.0;
+
+        session->add_facts({pass_order, fail_order, missing_order});
+        check_equal(session->fire_all_rules(), 1);
+        check_equal(session->execute_query("Hits").size(), 1u);
+
+        auto bad_session = kb->create_session();
+        auto bad_order = std::make_shared<Fact>();
+        bad_order->type = "Order";
+        bad_order->fields["amount"] = 200.0;
+        bad_order->fields["base"] = std::string("not-a-number");
+        bool threw = false;
+        try {
+            bad_session->add_fact(bad_order);
+        } catch (std::invalid_argument const&) {
+            threw = true;
+        }
+        check_true(threw);
+    }
 }

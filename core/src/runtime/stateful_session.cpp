@@ -165,6 +165,30 @@ void StatefulSession::validate_fact_for_insert(Fact const& fact) const {
     }
 }
 
+rulesforge::FactSlot const* StatefulSession::sync_fact_slots(Fact const& fact) {
+    auto const* layout = kb_->network().layout_for_type(fact.type);
+    if (!layout) return nullptr;
+    bool unused_has_fact_list = false;
+    return net_mem_.fact_slots.sync(fact, *layout, unused_has_fact_list);
+}
+
+rulesforge::FactSlot const* StatefulSession::sync_fact_slots(
+    Fact const& fact,
+    rulesforge::FactTypeLayout const* layout,
+    bool& has_fact_list) {
+    if (!layout) {
+        has_fact_list = false;
+        for (auto const& [key, val] : fact.fields) {
+            if (std::holds_alternative<FactList>(val)) {
+                has_fact_list = true;
+                break;
+            }
+        }
+        return nullptr;
+    }
+    return net_mem_.fact_slots.sync(fact, *layout, has_fact_list);
+}
+
 void StatefulSession::add_fact(Fact* fact) {
     if (!fact) return;
     ensure_consistent_for_mutation("adding facts");
@@ -173,7 +197,18 @@ void StatefulSession::add_fact(Fact* fact) {
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
 
     if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
-    working_memory_.assign_nested_ids(*fact);
+
+    auto const& net = kb_->network();
+    auto it = net.alpha_entry_points.find(fact->type);
+    EntryPointNode* entry = (it != net.alpha_entry_points.end() && it->second->kind == NodeKind::EntryPoint)
+        ? static_cast<EntryPointNode*>(it->second.get())
+        : nullptr;
+    rulesforge::FactTypeLayout const* layout = entry ? entry->fact_layout() : net.layout_for_type(fact->type);
+    bool has_fact_list = false;
+    auto const* slots = sync_fact_slots(*fact, layout, has_fact_list);
+    if (has_fact_list) {
+        working_memory_.assign_nested_ids(*fact);
+    }
 
     tracer_.trace_fact_added(fact->id, fact->type);
 
@@ -185,8 +220,9 @@ void StatefulSession::add_fact(Fact* fact) {
     }
 
     working_memory_.insert(fact);
-    auto it = kb_->network().alpha_entry_points.find(fact->type);
-    if (it != kb_->network().alpha_entry_points.end()) {
+    if (entry) {
+        entry->right_activate_with_slots(*this, fact, slots, PropagationType::ASSERT);
+    } else if (it != net.alpha_entry_points.end()) {
         it->second->right_activate(*this, fact, PropagationType::ASSERT);
     }
     refresh_query_call_nodes();
@@ -204,10 +240,36 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
 
     std::vector<Fact*> validated_facts;
     validated_facts.reserve(facts.size());
+    bool single_type = true;
+    std::string const* first_type = nullptr;
+    std::string last_raw_type;
+    std::string last_canonical_type;
+    bool has_last_type = false;
+    bool const needs_validation = (validation_mode_ != ValidationMode::None && schema_validator_ != nullptr);
     for (auto* fact : facts) {
         if (!fact) continue;
-        fact->type = canonicalize_fact_type_name(fact->type);
-        validate_fact_for_insert(*fact);
+        if (has_last_type && fact->type == last_raw_type) {
+            if (fact->type != last_canonical_type) {
+                fact->type = last_canonical_type;
+            }
+        } else if (has_last_type && fact->type == last_canonical_type) {
+            // Already canonicalized to the cached type.
+        } else {
+            last_raw_type = fact->type;
+            last_canonical_type = canonicalize_fact_type_name(fact->type);
+            has_last_type = true;
+            if (fact->type != last_canonical_type) {
+                fact->type = last_canonical_type;
+            }
+        }
+        if (needs_validation) {
+            validate_fact_for_insert(*fact);
+        }
+        if (!first_type) {
+            first_type = &fact->type;
+        } else if (single_type && fact->type != *first_type) {
+            single_type = false;
+        }
         validated_facts.push_back(fact);
     }
     if (validated_facts.empty()) return;
@@ -216,36 +278,71 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
     // Pre-size hash map to avoid rehashing during bulk insert
     working_memory_.reserve_for_additional(validated_facts.size());
 
-    // Use a map to group facts by type for batch propagation
-    std::map<std::string, std::vector<Fact*>> facts_by_type;
+    auto const& net = kb_->network();
+    if (single_type) {
+        auto it = net.alpha_entry_points.find(*first_type);
+        EntryPointNode* entry = (it != net.alpha_entry_points.end() && it->second->kind == NodeKind::EntryPoint)
+            ? static_cast<EntryPointNode*>(it->second.get())
+            : nullptr;
+        rulesforge::FactTypeLayout const* layout = entry ? entry->fact_layout() : net.layout_for_type(*first_type);
+        std::vector<rulesforge::FactSlot const*> fact_slots;
+        fact_slots.reserve(validated_facts.size());
+        bool const trace_on = tracer_.is_enabled();
 
+        for (auto* fact : validated_facts) {
+            if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
+            bool has_fact_list = false;
+            fact_slots.push_back(sync_fact_slots(*fact, layout, has_fact_list));
+            if (has_fact_list) {
+                working_memory_.assign_nested_ids(*fact);
+            }
+            if (trace_on) {
+                tracer_.trace_fact_added(fact->id, fact->type);
+            }
+            facts_inserted_total_++;
+            if (in_rhs_transaction_) {
+                transaction_inserted_facts_.push_back(fact->id);
+            }
+            working_memory_.insert(fact);
+        }
+        if (entry) {
+            entry->right_activate_batch_with_slots(*this, validated_facts, fact_slots, PropagationType::ASSERT);
+        } else if (it != net.alpha_entry_points.end()) {
+            it->second->right_activate_batch(*this, validated_facts, PropagationType::ASSERT);
+        }
+        refresh_query_call_nodes();
+        return;
+    }
+
+    // Multi-type batch path
+    std::map<std::string, std::pair<std::vector<Fact*>, std::vector<rulesforge::FactSlot const*>>> facts_by_type;
     for (auto* fact : validated_facts) {
         if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
-
-        // Only recurse into nested facts if any FactList fields exist (rare)
-        for (auto& [key, val] : fact->fields) {
-            if (std::holds_alternative<FactList>(val)) {
-                working_memory_.assign_nested_ids(*fact);
-                break;
-            }
+        bool has_fact_list = false;
+        auto const* slots = sync_fact_slots(*fact, net.layout_for_type(fact->type), has_fact_list);
+        if (has_fact_list) {
+            working_memory_.assign_nested_ids(*fact);
         }
-
         tracer_.trace_fact_added(fact->id, fact->type);
         facts_inserted_total_++;
-
         if (in_rhs_transaction_) {
             transaction_inserted_facts_.push_back(fact->id);
         }
-
         working_memory_.insert(fact);
-        facts_by_type[fact->type].push_back(fact);
+        auto& bucket = facts_by_type[fact->type];
+        bucket.first.push_back(fact);
+        bucket.second.push_back(slots);
     }
 
-    auto const& net = kb_->network();
-    for (auto& [type, type_facts] : facts_by_type) {
+    for (auto& [type, bucket] : facts_by_type) {
         auto it = net.alpha_entry_points.find(type);
         if (it != net.alpha_entry_points.end()) {
-            it->second->right_activate_batch(*this, type_facts, PropagationType::ASSERT);
+            if (it->second->kind == NodeKind::EntryPoint) {
+                static_cast<EntryPointNode*>(it->second.get())->right_activate_batch_with_slots(
+                    *this, bucket.first, bucket.second, PropagationType::ASSERT);
+            } else {
+                it->second->right_activate_batch(*this, bucket.first, PropagationType::ASSERT);
+            }
         }
     }
     refresh_query_call_nodes();
@@ -274,6 +371,7 @@ void StatefulSession::insert_into(std::string const& stream_name, Fact* fact) {
     auto entry_point = require_entry_point_route(stream_name, fact->type);
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
+    auto const* slots = sync_fact_slots(*fact);
     working_memory_.assign_nested_ids(*fact);
 
     tracer_.trace_fact_added(fact->id, fact->type);
@@ -286,7 +384,12 @@ void StatefulSession::insert_into(std::string const& stream_name, Fact* fact) {
 
     working_memory_.insert(fact);
 
-    entry_point->right_activate(*this, fact, PropagationType::ASSERT);
+    if (entry_point->kind == NodeKind::EntryPoint) {
+        static_cast<EntryPointNode*>(entry_point.get())->right_activate_with_slots(
+            *this, fact, slots, PropagationType::ASSERT);
+    } else {
+        entry_point->right_activate(*this, fact, PropagationType::ASSERT);
+    }
     refresh_query_call_nodes();
 }
 
@@ -307,13 +410,19 @@ void StatefulSession::insert_event_into(std::string const& stream_name,
     auto entry_point = require_entry_point_route(stream_name, fact->type);
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
+    auto const* slots = sync_fact_slots(*fact);
     working_memory_.assign_nested_ids(*fact);
 
     fact_event_times_ms_[fact.get()] = event_time_ms;
     tracer_.trace_fact_added(fact->id, fact->type);
     facts_inserted_total_++;
     working_memory_.insert(fact.get());
-    entry_point->right_activate(*this, fact.get(), PropagationType::ASSERT);
+    if (entry_point->kind == NodeKind::EntryPoint) {
+        static_cast<EntryPointNode*>(entry_point.get())->right_activate_with_slots(
+            *this, fact.get(), slots, PropagationType::ASSERT);
+    } else {
+        entry_point->right_activate(*this, fact.get(), PropagationType::ASSERT);
+    }
     retain_shared_fact(fact);
     refresh_query_call_nodes();
 }
@@ -356,6 +465,7 @@ void StatefulSession::retract_from(std::string const& stream_name, Fact* fact) {
     entry_point->right_activate(*this, existing, PropagationType::RETRACT);
     refresh_query_call_nodes();
     fact_event_times_ms_.erase(existing);
+    net_mem_.fact_slots.erase(existing);
     release_retained_fact(existing->id);
 }
 
@@ -388,7 +498,10 @@ void StatefulSession::retract_facts(std::vector<Fact*> const& facts) {
     refresh_query_call_nodes();
 
     for (auto* fact : facts) {
-        if (fact) release_retained_fact(fact->id);
+        if (fact) {
+            net_mem_.fact_slots.erase(fact);
+            release_retained_fact(fact->id);
+        }
     }
 }
 
@@ -463,6 +576,7 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
     halt_requested_ = false;
     agenda_.seed_lock_on_active_for_focus();
 
+    bool const timing_enabled = tracer_.is_enabled();
     while (true) {
         agenda_.flush_ready_delayed();
 
@@ -477,22 +591,28 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
             break;
         }
 
-        auto pop_t0 = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point pop_t0;
+        if (timing_enabled) pop_t0 = std::chrono::steady_clock::now();
         auto activation = agenda_.pop_next();
-        auto pop_t1 = std::chrono::steady_clock::now();
-        runtime_counters_.agenda_pop_time_us +=
-            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(pop_t1 - pop_t0).count());
+        if (timing_enabled) {
+            auto pop_t1 = std::chrono::steady_clock::now();
+            runtime_counters_.agenda_pop_time_us +=
+                static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(pop_t1 - pop_t0).count());
+        }
 
         if (!activation) {
             break;
         }
         runtime_counters_.agenda_pop_calls++;
 
-        auto act_t0 = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point act_t0;
+        if (timing_enabled) act_t0 = std::chrono::steady_clock::now();
         fire_activation(*activation);
-        auto act_t1 = std::chrono::steady_clock::now();
-        runtime_counters_.fire_activation_time_us +=
-            std::chrono::duration_cast<std::chrono::microseconds>(act_t1 - act_t0).count();
+        if (timing_enabled) {
+            auto act_t1 = std::chrono::steady_clock::now();
+            runtime_counters_.fire_activation_time_us +=
+                std::chrono::duration_cast<std::chrono::microseconds>(act_t1 - act_t0).count();
+        }
 
         total_fired_count++;
         rules_fired_total_++;
@@ -503,7 +623,9 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
 
 void StatefulSession::fire_activation(Activation& activation) {
     runtime_counters_.fire_activation_calls++;
-    auto total_t0 = std::chrono::steady_clock::now();
+    bool const tracing_enabled = tracer_.is_enabled();
+    std::chrono::steady_clock::time_point total_t0;
+    if (tracing_enabled) total_t0 = std::chrono::steady_clock::now();
     uint64_t rhs_us = 0;
     if (!listeners_.empty()) {
         for (auto& listener : listeners_) {
@@ -530,7 +652,8 @@ void StatefulSession::fire_activation(Activation& activation) {
             Activation const*& current;
             ~ActiveScope() { current = nullptr; }
         } active_scope{current_activation_};
-        auto rhs_t0 = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point rhs_t0;
+        if (tracing_enabled) rhs_t0 = std::chrono::steady_clock::now();
         if (!kb_->rhs_backend_plan_) {
             throw std::runtime_error("RHS backend plan unavailable for rule '" + activation.rule->name + "'");
         }
@@ -540,12 +663,13 @@ void StatefulSession::fire_activation(Activation& activation) {
             throw std::runtime_error("RHS command program unavailable for rule '" + activation.rule->name + "'");
         }
         rhs_executor_->execute(*rhs_program, activation.token, *activation.bindings, activation.rule->name);
-        auto rhs_t1 = std::chrono::steady_clock::now();
-        rhs_us += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(rhs_t1 - rhs_t0).count());
+        if (tracing_enabled) {
+            auto rhs_t1 = std::chrono::steady_clock::now();
+            rhs_us += static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(rhs_t1 - rhs_t0).count());
+        }
     };
 
-    bool const tracing_enabled = tracer_.is_enabled();
     if (tracing_enabled) {
         std::vector<int64_t> involved_facts;
         if (activation.token.wme) {
@@ -565,11 +689,13 @@ void StatefulSession::fire_activation(Activation& activation) {
             listener->after_rule_fired(activation.rule->name);
         }
     }
-    auto total_t1 = std::chrono::steady_clock::now();
-    uint64_t total_us = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::microseconds>(total_t1 - total_t0).count());
-    runtime_counters_.rhs_execute_time_us += rhs_us;
-    runtime_counters_.fire_bookkeeping_time_us += (total_us > rhs_us ? (total_us - rhs_us) : 0);
+    if (tracing_enabled) {
+        auto total_t1 = std::chrono::steady_clock::now();
+        uint64_t total_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(total_t1 - total_t0).count());
+        runtime_counters_.rhs_execute_time_us += rhs_us;
+        runtime_counters_.fire_bookkeeping_time_us += (total_us > rhs_us ? (total_us - rhs_us) : 0);
+    }
 }
 
 void StatefulSession::retract_fact(Fact* fact) {
@@ -628,6 +754,7 @@ void StatefulSession::retract_fact(Fact* fact) {
         }
     }
 
+    net_mem_.fact_slots.erase(fact_to_retract);
     release_retained_fact(fact_to_retract->id);
 }
 
@@ -636,9 +763,15 @@ void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifie
     ensure_consistent_for_mutation("updating facts");
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     modifier(*fact);
+    auto const* slots = sync_fact_slots(*fact);
     auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
-        alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
+        if (alpha_it->second->kind == NodeKind::EntryPoint) {
+            static_cast<EntryPointNode*>(alpha_it->second.get())->right_activate_with_slots(
+                *this, fact, slots, PropagationType::MODIFY);
+        } else {
+            alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
+        }
     }
     refresh_query_call_nodes();
 }
@@ -659,7 +792,10 @@ void StatefulSession::propagate_modify(Fact* fact,
     if (!fact || !working_memory_.contains(fact->id)) return;
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     runtime_counters_.propagate_modify_calls++;
-    auto t0 = std::chrono::steady_clock::now();
+    bool const timing_enabled = tracer_.is_enabled();
+    std::chrono::steady_clock::time_point t0;
+    if (timing_enabled) t0 = std::chrono::steady_clock::now();
+    auto const* slots = sync_fact_slots(*fact);
     current_modified_fields_ = changed_fields;
     struct HintScope {
         rulesforge::ModifiedFieldsHint const*& current;
@@ -667,13 +803,20 @@ void StatefulSession::propagate_modify(Fact* fact,
     } hint{current_modified_fields_};
     auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
-        alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
+        if (alpha_it->second->kind == NodeKind::EntryPoint) {
+            static_cast<EntryPointNode*>(alpha_it->second.get())->right_activate_with_slots(
+                *this, fact, slots, PropagationType::MODIFY);
+        } else {
+            alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
+        }
     }
     current_modified_fields_ = nullptr;
     refresh_query_call_nodes();
-    auto t1 = std::chrono::steady_clock::now();
-    runtime_counters_.propagate_modify_time_us +=
-        std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+    if (timing_enabled) {
+        auto t1 = std::chrono::steady_clock::now();
+        runtime_counters_.propagate_modify_time_us +=
+            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+    }
 }
 
 Fact* StatefulSession::logical_insert(Fact const& fact) {
@@ -1074,7 +1217,8 @@ void StatefulSession::reset() {
     agenda_ = Agenda{};
     wme_cache_.clear();
     working_memory_.clear();
-    retained_shared_facts_.clear();
+    retained_dense_.clear();
+    retained_overflow_.clear();
     if (tms_) {
         tms_->clear();
     }
@@ -1098,10 +1242,26 @@ void StatefulSession::reset() {
 
 void StatefulSession::retain_shared_fact(std::shared_ptr<Fact> const& fact) {
     if (!fact || fact->id <= 0) return;
-    retained_shared_facts_[fact->id] = fact;
+    static constexpr std::size_t kDenseLimit = 1u << 20;
+    if (static_cast<uint64_t>(fact->id) < kDenseLimit) {
+        auto const idx = static_cast<std::size_t>(fact->id);
+        if (idx >= retained_dense_.size()) {
+            std::size_t next = retained_dense_.empty() ? 64 : retained_dense_.size();
+            while (next <= idx) next *= 2;
+            if (next > kDenseLimit) next = kDenseLimit;
+            retained_dense_.resize(next);
+        }
+        retained_dense_[idx] = fact;
+        return;
+    }
+    retained_overflow_[fact->id] = fact;
 }
 
 void StatefulSession::release_retained_fact(int64_t fact_id) {
     if (fact_id <= 0) return;
-    retained_shared_facts_.erase(fact_id);
+    if (static_cast<uint64_t>(fact_id) < retained_dense_.size()) {
+        retained_dense_[static_cast<std::size_t>(fact_id)].reset();
+        return;
+    }
+    retained_overflow_.erase(fact_id);
 }

@@ -1,35 +1,46 @@
 # RulesForge 全栈 MIR/JIT 执行架构设计
 
-状态：**Layer 0 / Layer 1 / Layer 2 已落地并通过 Windows LLVM-MinGW 双 preset 全量验证（2026-11-30）**；Layer 3（RETE 匹配层）保持待评审状态。本文梳理 RulesForge 运行在 MIR/JIT 之上的现状、目标分层、候选方案、所有权与异常边界、实测数据及后续演进边界。
+状态：**Layer 0 / Layer 1 / Layer 2 / Layer 3 全栈 MIR-JIT 已落地并通过 Windows LLVM-MinGW 双 preset 全量验证（2026-11-30）**。本文记录 RulesForge 运行在 MIR/JIT 之上的分层架构、所有权与异常边界、实测基准数据及演进边界。
 
-遵循仓库统一约束：**fail fast，let it fail**；每类执行层只保留唯一后端，不保留解释器回退或运行时后端切换开关；所有性能收益须由正式 benchmark 实测验证，不以推测替代测量。
+遵循仓库统一约束：**fail fast，let it fail**；每类执行层只保留唯一后端，不保留解释器回退或运行时后端切换开关；所有性能收益与开销均以正式 benchmark 实测为准，不以推测替代测量。
 
 ---
 
-## 1. 当前执行分层基线（Layer 0 + Layer 1 + Layer 2 已落地）
+## 1. 全栈 MIR-JIT 执行分层基线（Layer 0 + 1 + 2 + 3 全部落地）
 
-| 执行层 | 当前实现 | 代码证据 | 是否已运行在 MIR/JIT |
+| 执行层 | 当前实现 | 代码证据 | 是否运行在 MIR/JIT |
 |---|---|---|---|
 | Layer 0：核心 RFL 标量表达式 | `ExpressionDescriptor` → MIR-JIT 原生函数（无解释器回退） | [scalar_program.cpp](../../core/parser/src/scalar_program.cpp)（`MIR_init` / `MIR_gen`） | **是（唯一后端）** |
 | Layer 1：Toad Script Program | 移除 bundle `mode` 与 `rf_script_limits::mode`，`provider.cpp` 固定 `TOAD_SCRIPT_EXEC_JIT` | [script_catalog.cpp](../../core/src/script/script_catalog.cpp)、[provider.cpp](../../rulesforge/toad/provider.cpp) | **是（唯一 MIR-JIT 后端）** |
 | Layer 2：RHS 控制流与动作调度 | `RhsBackendPlan` 在 KB 级单一 `MIR_context_t` 中编译所有规则的 RHS 控制流（`IF`/`SWITCH`/`FOR`/`WHILE`/`BREAK`/`CONTINUE`/词法作用域）为原生 MIR 函数，`RhsExecutor` 仅保留 continuation / host-request 驱动循环 | [rhs_backend_plan.hpp](../../core/include/execution/rhs_backend_plan.hpp)、[rhs_backend_plan.cpp](../../core/src/execution/rhs_backend_plan.cpp)、[rhs_executor.cpp](../../core/src/execution/rhs_executor.cpp) | **是（唯一 MIR-JIT 后端）** |
-| Layer 3：RETE 节点匹配与传播 | C++ 虚函数节点图 + `InternedKeyMap` 字段查找 + `evaluate_compare` 动态类型分派 | [beta_builder.cpp](../../core/src/rete/compiler/beta_builder.cpp)、[join.cpp](../../core/src/rete/nodes/join.cpp)、[evaluation.cpp](../../core/src/rete/detail/evaluation.cpp) | **否**（仅算术右值与 accumulate 表达式调用 MIR） |
+| Layer 3：RETE 匹配引擎（Route 3B 深层 MIR-JIT） | `ReteMirPlan` 在 KB 级单一 `MIR_context_t` 中生成：1) 不可变 `FactTypeLayout` 扁平字段槽位与每会话 bump-allocated `FactSlotStore`（O(F+N) 线性合并打包，零逐 fact malloc）；2) 每个 `EntryPointNode` 编译为单一融合原生批量路由函数 `rete_router_<id>`，在 MIR 循环内直接通过 `[slots + slot_id*24]` 求值并输出 `(exit_idx, fact_idx)` 命中数组（配合 `FlatFactBitset` 与扁平 CSR 分发）；3) `HashedJoinNode`/`CrossProductJoinNode`/`NotNode`/`ExistsNode`/`AccumulateNode`/`UnnestNode` 直读槽位 MIR 谓词与标量 f64 算术表达式原生内联；4) `Agenda`/`WorkingMemory`/`retained_dense_`/`FlatHashMap`/`SmallFactIdSet`/`SmallPtrList` 与 `BetaConditionNode` `Int64` 扁平索引消除热路径逐条堆分配；删除旧 C++ 谓词解释器（`check_all_join_conditions`/`check_all_runtime_constraints`/`check_accumulate_result`/`AlphaNode` 运行时解释路径） | [rete_mir_plan.hpp](../../core/include/rete/compiler/rete_mir_plan.hpp)、[rete_mir_plan.cpp](../../core/src/rete/compiler/rete_mir_plan.cpp)、[network_memory.hpp](../../core/include/rete/network_memory.hpp)、[agenda.hpp](../../core/include/runtime/agenda.hpp)、[working_memory.hpp](../../core/include/runtime/working_memory.hpp)、[join.cpp](../../core/src/rete/nodes/join.cpp)、[base.cpp](../../core/src/rete/nodes/base.cpp)、[query.cpp](../../core/src/rete/nodes/query.cpp)、[transform.cpp](../../core/src/rete/nodes/transform.cpp) | **是（唯一 MIR-JIT 后端）** |
 
-### 实测验证与 Benchmark 快照（2026-11-30，Windows LLVM-MinGW x64 Release）
+### 实测验证与 Benchmark 对比（2026-11-30，Windows LLVM-MinGW x64 Release）
 
-- **全量构建与 CTest**：
+- **全量构建与 CTest（Layer 0–3 Route 3B 全栈生效后）**：
   - `native-release-user`：70/70 非 benchmark CTest 全部通过 + 7/7 benchmark 全部通过；`install-native-release-user` 导出与 [rules_forge.h](../../rulesforge/include/rules_forge.h) 精确 **80/80** 1:1 匹配。
-  - `llvm-mingw-x64-release-user`：77/77 CTest（含 `boiler_room_*`、`toad_provider_test`、`script_program_test`、`maintenance_program_test`、7 个业务场景共 15 项测试与 7 个 benchmark）全部通过。
-- **关键实测指标（`ctest --preset native-release-user -L '^benchmark$' -j 1 -V`）**：
-  - `build simple KB x100`：`17.62 μs/KB`（`56,751 KB/s`，单 KB 共享 1 个 `MIR_context_t`）
-  - `fire 1K simple rule`：`579.97 ns/op`（`1,724,227 ops/s`）
-  - `fire 1K medium rule`：`422.83 ns/op`（`2,365,017 ops/s`）
-  - `fire 1K complex rule`：`1,205.96 ns/op`（`829,215 ops/s`）
-  - `fire 1K alpha expression facts`：`987.85 ns/op`（`1,012,299 ops/s`）
-  - `fire 1K RHS insert facts`：`1,159.47 ns/op`（`862,463 ops/s`，`insert_action_us = 0.18 μs/activation`，`cpp_action_exec/error = 5370/0`）
-  - `fire 1K facts / 100 rules`：`739.08 ns/op`（`1,353,034 ops/s`）；`fire 100 facts / 1000 rules`：`3,122.00 ns/op`（`320,307 ops/s`）
-  - `MIR warm invocation including frame and resolver`：`263.40 ns/op`（`3,796,536 ops/s`）
-  - `InternedKeyMap lookup 10K x 4`：`11.71 ns/op`（`85,386,161 ops/s`）
+  - `llvm-mingw-x64-release-user`：70/70 非 benchmark CTest + 7/7 benchmark（共 **77/77**，含 `boiler_room_*`、`toad_provider_test`、`script_program_test`、`maintenance_program_test`、7 个业务场景共 15 项测试与 7 个 benchmark）全部通过。
+- **关键实测对比（`ctest --preset native-release-user -R fact_rule_benchmark.engine -V`，同频对照组 `decision table parse+compile x100` 为 `10.96 μs` vs `10.76 μs`）**：
+
+| 基准项 | `master 191048c`（Layer 0–2） | Route 3B（Layer 0–3） | 实测提速 / 说明 |
+|---|---:|---:|---|
+| `decision table parse+compile x100`（对照组） | `10.96 μs/op` | `10.76 μs/op` | 1.02x（同频参考） |
+| `fire 1K simple rule` | `579.97 ns/op` (`1.72M/s`) | **`133.61 ns/op`** (`7.48M/s`) | **4.34x** |
+| `fire 1K medium rule` | `422.83 ns/op` (`2.36M/s`) | **`84.22 ns/op`** (`11.87M/s`) | **5.02x** |
+| `fire 1K complex rule` | `1,205.96 ns/op` (`829K/s`) | **`221.88 ns/op`** (`4.51M/s`) | **5.44x** |
+| `fire 1K alpha expression facts` | `987.85 ns/op` (`1.01M/s`) | **`199.25 ns/op`** (`5.02M/s`) | **4.96x** |
+| `fire 1K RHS insert facts` | `1,159.47 ns/op` (`862K/s`) | **`505.02 ns/op`** (`1.98M/s`) | **2.30x** |
+| `fire 1K facts / 10 rules` | `714.34 ns/op` (`1.40M/s`) | **`191.62 ns/op`** (`5.22M/s`) | **3.73x** |
+| `stream 1K insert+fire` | `761.32 ns/op` (`1.31M/s`) | **`331.20 ns/op`** (`3.02M/s`) | **2.30x** |
+| `stream 10K insert+fire` | `967.64 ns/op` (`1.03M/s`) | **`349.44 ns/op`** (`2.86M/s`) | **2.77x** |
+| `retract 1K facts` | `637.33 ns/op` (`1.57M/s`) | **`284.11 ns/op`** (`3.52M/s`) | **2.24x** |
+| `retract 10K facts` | `1,901.09 ns/op` (`526K/s`) | **`1,214.93 ns/op`** (`823K/s`) | **1.56x** |
+| `create session x10K` | `1,453 ns/op` | **`1,430 ns/op`** | 1.02x（无回退） |
+| `build simple KB x100` | `17.62 μs/KB` | `413.70 μs/KB` | 一次性 KB 编译包含 RETE `MIR_init`/`MIR_gen_init`（`opt_level=1`） |
+
+> [!NOTE]
+> 关于 `fire 50 / 100 / 500 / 1000 rules`：在 `191048c` 基线中，`EntryPointNode::right_activate_batch` 将共享 `std::vector<Fact*>& facts` 依次传给所有兄弟 `AlphaNode`，而单子节点 `AlphaNode::right_activate_batch` 原地 `facts.resize(write)` 截断了共享输入，导致第 10 条之后的规则实际漏收约 95% 的事实（静默丢激活）。Route 3B 融合 MIR 路由器通过只读输入 + 独立命中缓冲修复了该正确性缺陷，现完整触发全部 ~9,500 次激活（`fire 100 facts / 1000 rules` 为 `11,054 ns/fact`，折合单次激活 `~116 ns`），并已在 [batch_test.cpp](../../core/test/engine/batch_test.cpp) 补充 20 分支回归测试。
+
 - **未验证平台**：Linux（ASan/UBSan/TSan）、macOS、Android ARM64 尚未在本机验证，需在对应 CI runner 上资格化后再宣称跨平台通过。
 
 既有关键平台约束（事实）：
@@ -119,29 +130,26 @@ flowchart LR
 
 ---
 
-### Layer 3：RETE 匹配与 Alpha/Beta 谓词链路 MIR-JIT 化（评审后决定路线）
+### Layer 3：RETE 匹配引擎深层 MIR-JIT（Route 3B 已落地）
 
-Layer 3 存在两条架构成本与收益完全不同的候选路线，**必须先评审并结合 profiling 数据再决定**：
+#### 为什么放弃浅层 3A 并直接采用 Route 3B
+- 早期实测表明：若保持逐 `AlphaNode` 调用 MIR 并通过 C helper 回查 `Fact::fields`（`InternedKeyMap` 二分查找），仅能带来 4%–9% 的局部提升，且在简单规则上会因 `MIR -> C helper` 往返与逐节点 `unordered_set` 分配变慢。
+- 因此 Layer 3 最终落地为 **Route 3B（深层扁平槽位 + 融合 MIR 路由 + 零逐条堆分配热路径）**，删除全部旧 C++ 谓词解释路径，无运行时 fallback。
 
-#### 路线 3A：浅层 MIR（保持现有 `Fact` / `InternedKeyMap` 布局，编译谓词函数）
-- **做法**：将 `AlphaNode` 链及 `HashedJoinNode`/`CrossProductJoinNode`/`NotNode`/`ExistsNode`/`AccumulateNode` 的约束集合编译为 KB 级 MIR 谓词函数，采用与 Layer 0/2 相同的 continuation/host-request 协议，复用已加载的字段槽位避免同一节点重复查找字段。
-- **代价与局限**：
-  - `Fact::fields` 仍是 `InternedKeyMap<ConstraintValue>`，每个字段首次读取仍需 `O(log F)` 二分查找与 `std::variant` 标签解包；
-  - 若把多规则共享的 Alpha 链整段融合，会破坏现有 `CompiledNetwork::alpha_cache_` 的节点共享率（内存与匹配次数反而可能上升）；只能融合无分支的私有线性段或做单节点编译。
-  - 预期收益有限，且可能因 host-request 往返开销在简单 `a == 1` 约束上比直接 C++ 分支更慢（**必须先测量**）。
-
-#### 路线 3B：深层 MIR（不可变 `FactTypeLayout` 扁平槽位 + 原生 MIR Alpha/Join 内核）
-- **前提与核心改变**：
-  1. 在 `KnowledgeBase` 编译期为每个 `declare` 与 `import schema` 事实类型生成不可变 `FactTypeLayout`：每个声明字段分配固定 `slot_index` 与编译期 `FieldType`（不再允许运行时向已声明事实任意增删未声明字段，未声明字段在插入/编译边界直接 fail fast）。
-  2. `Fact` 在 `FactArena` 中改用定长 `Slot` 连续数组存储（每个 `Slot` 含 `uint8_t present/tag` + 8 字节标量载荷或非标量槽位索引），彻底取代热路径的 `InternedKeyMap` 字符串键二分查找。
-  3. Alpha 过滤链、Join 比较谓词、Hash Key 提取与数值 Accumulate 直接由 MIR 生成原生加载与比较指令（例如 `int64`/`double`/`bool` 字段退化为单条 `[fact_slots + offset]` 加载 + 寄存器比较跳转），仅对 `std::regex`、`Decimal`/`Money`/`BigInt`、集合/嵌套路径触发显式类型化 host helper。
-- **影响面与代价（>5–10 人日）**：
-  - 涉及 `Fact`、`FactArena`、`RhsExecutor`（`UPDATE`/`INSERT`/事务快照回滚）、`rules_forge.cpp`（DataBind 写入与字段读取）、`QueryResult`、全部 RETE 节点族、Toad 参数封送以及全部 C++ 单测直接访问 `fact->fields[...]` 的调用点（需评估内部单测迁移量）。
-  - **严格要求**：必须一次性替换，不能在运行期同时保留 `InternedKeyMap` 与扁平槽位双路径（禁止 fallback）。
-
-#### Layer 3 建议决策流程
-1. 先落地 **Layer 1 + Layer 2**，并基于现有 benchmark 与 `boiler_room_test` 实测热点分布（字段查找、谓词比较、Join 哈希表、TokenPool、RHS 执行各占比）。
-2. 若实测显示字段查找 + 谓词比较确为主瓶颈，再直接走 **路线 3B**（不走收益存疑的过渡性 3A）；否则仅保留 Layer 0 + Layer 1 + Layer 2，避免为形式统一引入高风险大重构。
+#### 已落地的核心设计
+1. **不可变 `FactTypeLayout` 与会话级 `FactSlotStore`**（[rete_mir_plan.hpp](../../core/include/rete/compiler/rete_mir_plan.hpp)）：
+   - `ReteMirPlan::build_fact_layouts()` 在 KB 编译期扫描全部 `EntryPoint`、Alpha 树、Join/Not/Exists/Accumulate/Unnest 约束及标量算术表达式引用字段，为每个事实类型生成按字典序排序、驻留字符串键的 `FactTypeLayout`。
+   - `StatefulSession` 的 `NetworkMemory::fact_slots` 采用 4096-slot slab bump allocator（无逐 fact `malloc`），在事实插入/修改边界通过 O(F+N) 线性双指针合并将 `Fact::fields` 打包为连续 24 字节 `FactSlot { kind, payload, raw }`，并同步探测 `FactList` 嵌套事实。
+2. **融合 EntryPoint 原生批量 MIR 路由器（`AlphaRouterMirCompiler`）**：
+   - 每个 `EntryPointNode` 编译为单一原生函数 `rete_router_<id>(ReteRouterFrame*)`，在 MIR 循环内遍历整批 `fact_slots[0..N-1]`，直接通过 `[slots + slot_id*24]` 读取标量与字符串长度，沿共享 Alpha 树零中间分配完成全部过滤，并将 `(exit_idx << 32) | fact_idx` 写入栈上命中缓冲（配合 `FlatFactBitset` 与扁平 CSR 分发）。
+   - `AlphaNode::right_activate*` 不再承担运行时分发职责（若被误调直接 fail fast 抛 `std::logic_error`）。
+3. **直读槽位 Beta/Join MIR 内核与标量 f64 算术内联（`PredicateMirCompiler`）**：
+   - `HashedJoinNode`、`CrossProductJoinNode`（空约束根连接零 MIR 调用）、`NotNode`/`ExistsNode`、`AccumulateNode`（源与结果 AND/OR 树）、`UnnestNode` 均编译为直读 `FactSlot` 的 MIR 原生谓词；`HashedJoinNode` 与 `BetaConditionNode` 在编译期解析 `left_hash_slot_`/`right_hash_slot_`。
+   - `ExpressionDescriptor::inspect_ast()` 暴露只读 AST 视图；`AlphaRouterMirCompiler` 与 `PredicateMirCompiler` 将静态确定为 `double` 的算术表达式（如 `Order(amount > ($base * 1.2))`）直接内联为原生 MIR 浮点指令与 IEEE-754 有限性检查（冷错误路径仍通过 `HostRequest` 抛出精确 C++ 异常，无异常跨 JIT 帧）。
+4. **RETE / Session 热路径零逐条堆分配**：
+   - `Agenda`（[agenda.hpp](../../core/include/runtime/agenda.hpp)）：延迟队列空时跳过 `steady_clock::now()`，`pop_next()` 消除每激活 `deferred.reserve(8)` 分配与 `std::string` 拷贝，采用稠密槽位表替代 `unordered_map` 逐节点分配。
+   - `WorkingMemory`（[working_memory.hpp](../../core/include/runtime/working_memory.hpp)）与 `StatefulSession::retained_dense_`：稠密 ID 向量存储替代逐 fact `unordered_map` 分配；`add_facts()` 缓存批量规范化类型名；无追踪时跳过非必要 `steady_clock::now()`。
+   - `NetworkMemory`（[network_memory.hpp](../../core/include/rete/network_memory.hpp)）：引入开放寻址 `FlatHashMap`（`CrossProductJoinMem::right`/`left`、`TerminalMem::memory`、`BetaConditionMem`）、内联 0/1 元素 `SmallFactIdSet` 与 `SmallPtrList`，并为 `BetaConditionNode` 提供 `Int64` 扁平索引与 `left_activate_batch`。
 
 ---
 

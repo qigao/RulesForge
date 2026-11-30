@@ -3,11 +3,338 @@
 
 #include "model/token.hpp"
 #include "execution/rfl_accumulators.hpp"
+#include "rete/compiler/rete_mir_plan.hpp"
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <set>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+namespace rulesforge {
+
+// Compact open-addressing flat hash map for integer/pointer keys.
+// Zero per-entry heap allocations; backward-shift deletion avoids tombstones.
+template <typename K, typename V>
+class FlatHashMap {
+  static_assert(std::is_integral_v<K> || std::is_pointer_v<K>,
+                "FlatHashMap supports integral and pointer keys");
+
+  struct Slot {
+    std::pair<K, V> kv{};
+    uint8_t occupied = 0;
+  };
+
+public:
+  template <bool IsConst>
+  class Iterator {
+  public:
+    using SlotPtr = std::conditional_t<IsConst, Slot const *, Slot *>;
+    using ValueRef = std::conditional_t<IsConst, std::pair<K, V> const &, std::pair<K, V> &>;
+    using ValuePtr = std::conditional_t<IsConst, std::pair<K, V> const *, std::pair<K, V> *>;
+
+    Iterator() = default;
+    Iterator(SlotPtr ptr, SlotPtr end) : ptr_(ptr), end_(end) { advance(); }
+
+    ValueRef operator*() const { return ptr_->kv; }
+    ValuePtr operator->() const { return &ptr_->kv; }
+
+    Iterator &operator++() {
+      ++ptr_;
+      advance();
+      return *this;
+    }
+
+    bool operator==(Iterator const &other) const { return ptr_ == other.ptr_; }
+    bool operator!=(Iterator const &other) const { return ptr_ != other.ptr_; }
+
+  private:
+    friend class FlatHashMap;
+    void advance() {
+      while (ptr_ < end_ && !ptr_->occupied) {
+        ++ptr_;
+      }
+    }
+    SlotPtr ptr_ = nullptr;
+    SlotPtr end_ = nullptr;
+  };
+
+  using iterator = Iterator<false>;
+  using const_iterator = Iterator<true>;
+
+  FlatHashMap() = default;
+
+  std::size_t size() const noexcept { return size_; }
+  bool empty() const noexcept { return size_ == 0; }
+
+  void clear() {
+    slots_.clear();
+    size_ = 0;
+  }
+
+  void reserve(std::size_t expected) {
+    if (expected == 0) return;
+    std::size_t needed = (expected * 10 + 6) / 7;
+    if (needed < 8) needed = 8;
+    std::size_t cap = 8;
+    while (cap < needed) cap <<= 1;
+    if (cap > slots_.size()) {
+      rehash(cap);
+    }
+  }
+
+  iterator begin() { return iterator(slots_.data(), slots_.data() + slots_.size()); }
+  iterator end() { return iterator(slots_.data() + slots_.size(), slots_.data() + slots_.size()); }
+  const_iterator begin() const { return const_iterator(slots_.data(), slots_.data() + slots_.size()); }
+  const_iterator end() const { return const_iterator(slots_.data() + slots_.size(), slots_.data() + slots_.size()); }
+
+  iterator find(K key) {
+    if (size_ == 0) return end();
+    std::size_t const mask = slots_.size() - 1;
+    std::size_t idx = hash_key(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].kv.first == key) {
+        return iterator(slots_.data() + idx, slots_.data() + slots_.size());
+      }
+      idx = (idx + 1) & mask;
+    }
+    return end();
+  }
+
+  const_iterator find(K key) const {
+    if (size_ == 0) return end();
+    std::size_t const mask = slots_.size() - 1;
+    std::size_t idx = hash_key(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].kv.first == key) {
+        return const_iterator(slots_.data() + idx, slots_.data() + slots_.size());
+      }
+      idx = (idx + 1) & mask;
+    }
+    return end();
+  }
+
+  std::size_t count(K key) const { return find(key) != end() ? 1 : 0; }
+
+  template <typename... Args>
+  std::pair<iterator, bool> try_emplace(K key, Args &&...args) {
+    ensure_capacity_for_one();
+    std::size_t const mask = slots_.size() - 1;
+    std::size_t idx = hash_key(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].kv.first == key) {
+        return {iterator(slots_.data() + idx, slots_.data() + slots_.size()), false};
+      }
+      idx = (idx + 1) & mask;
+    }
+    slots_[idx].kv.first = key;
+    slots_[idx].kv.second = V(std::forward<Args>(args)...);
+    slots_[idx].occupied = 1;
+    ++size_;
+    return {iterator(slots_.data() + idx, slots_.data() + slots_.size()), true};
+  }
+
+  template <typename U>
+  std::pair<iterator, bool> emplace(K key, U &&val) {
+    return try_emplace(key, std::forward<U>(val));
+  }
+
+  V &operator[](K key) {
+    return try_emplace(key).first->second;
+  }
+
+  std::size_t erase(K key) {
+    if (size_ == 0) return 0;
+    std::size_t const mask = slots_.size() - 1;
+    std::size_t idx = hash_key(key) & mask;
+    while (slots_[idx].occupied) {
+      if (slots_[idx].kv.first == key) {
+        erase_at(idx);
+        return 1;
+      }
+      idx = (idx + 1) & mask;
+    }
+    return 0;
+  }
+
+  void erase(iterator it) {
+    if (it == end()) return;
+    erase_at(static_cast<std::size_t>(it.ptr_ - slots_.data()));
+  }
+
+private:
+  static std::size_t hash_key(K key) noexcept {
+    uint64_t x = 0;
+    if constexpr (std::is_pointer_v<K>) {
+      x = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key));
+      x >>= 3;
+    } else {
+      x = static_cast<uint64_t>(key);
+    }
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return static_cast<std::size_t>(x);
+  }
+
+  void ensure_capacity_for_one() {
+    if (slots_.empty()) {
+      rehash(8);
+    } else if ((size_ + 1) * 10 >= slots_.size() * 7) {
+      rehash(slots_.size() * 2);
+    }
+  }
+
+  void rehash(std::size_t new_cap) {
+    std::vector<Slot> old = std::move(slots_);
+    slots_.clear();
+    slots_.resize(new_cap);
+    std::size_t const mask = new_cap - 1;
+    for (auto &slot : old) {
+      if (!slot.occupied) continue;
+      std::size_t idx = hash_key(slot.kv.first) & mask;
+      while (slots_[idx].occupied) {
+        idx = (idx + 1) & mask;
+      }
+      slots_[idx].kv = std::move(slot.kv);
+      slots_[idx].occupied = 1;
+    }
+  }
+
+  void erase_at(std::size_t pos) {
+    std::size_t const mask = slots_.size() - 1;
+    std::size_t cur = pos;
+    std::size_t next = (cur + 1) & mask;
+    while (slots_[next].occupied) {
+      std::size_t const home = hash_key(slots_[next].kv.first) & mask;
+      if (((cur - home) & mask) < ((next - home) & mask)) {
+        slots_[cur].kv = std::move(slots_[next].kv);
+        cur = next;
+      }
+      next = (next + 1) & mask;
+    }
+    slots_[cur].occupied = 0;
+    slots_[cur].kv = std::pair<K, V>{};
+    --size_;
+  }
+
+  std::vector<Slot> slots_;
+  std::size_t size_ = 0;
+};
+
+// Inline-optimized set of int64_t fact IDs: zero heap allocation for 0 or 1 element.
+class SmallFactIdSet {
+public:
+  std::size_t size() const noexcept {
+    return overflow_ ? overflow_->size() : static_cast<std::size_t>(inline_count_);
+  }
+  bool empty() const noexcept { return size() == 0; }
+
+  void insert(int64_t id) {
+    if (overflow_) {
+      overflow_->insert(id);
+      return;
+    }
+    if (inline_count_ == 0) {
+      single_id_ = id;
+      inline_count_ = 1;
+      return;
+    }
+    if (single_id_ == id) {
+      return;
+    }
+    overflow_ = std::make_unique<std::unordered_set<int64_t>>();
+    overflow_->reserve(4);
+    overflow_->insert(single_id_);
+    overflow_->insert(id);
+    inline_count_ = 0;
+  }
+
+  void erase(int64_t id) {
+    if (overflow_) {
+      overflow_->erase(id);
+      return;
+    }
+    if (inline_count_ == 1 && single_id_ == id) {
+      inline_count_ = 0;
+    }
+  }
+
+private:
+  int64_t single_id_ = 0;
+  uint8_t inline_count_ = 0;
+  std::unique_ptr<std::unordered_set<int64_t>> overflow_;
+};
+
+// Inline-optimized pointer bucket: zero heap allocation for 0 or 1 element.
+template <typename T>
+class SmallPtrList {
+  static_assert(std::is_pointer_v<T>);
+
+public:
+  bool empty() const noexcept { return count_ == 0 && !overflow_; }
+
+  void push_back(T ptr) {
+    if (overflow_) {
+      overflow_->push_back(ptr);
+      return;
+    }
+    if (count_ == 0) {
+      first_ = ptr;
+      count_ = 1;
+      return;
+    }
+    overflow_ = std::make_unique<std::vector<T>>();
+    overflow_->reserve(4);
+    overflow_->push_back(first_);
+    overflow_->push_back(ptr);
+    first_ = nullptr;
+    count_ = 0;
+  }
+
+  void remove(T ptr) {
+    if (overflow_) {
+      auto it = std::find(overflow_->begin(), overflow_->end(), ptr);
+      if (it != overflow_->end()) {
+        *it = overflow_->back();
+        overflow_->pop_back();
+      }
+      if (overflow_->empty()) {
+        overflow_.reset();
+      }
+      return;
+    }
+    if (count_ == 1 && first_ == ptr) {
+      first_ = nullptr;
+      count_ = 0;
+    }
+  }
+
+  template <typename Fn>
+  void for_each(Fn &&fn) const {
+    if (overflow_) {
+      for (T p : *overflow_) {
+        fn(p);
+      }
+      return;
+    }
+    if (count_ == 1) {
+      fn(first_);
+    }
+  }
+
+private:
+  T first_ = nullptr;
+  uint8_t count_ = 0;
+  std::unique_ptr<std::vector<T>> overflow_;
+};
+
+} // namespace rulesforge
 
 struct MemSlotCounts {
   int alpha = 0;
@@ -24,10 +351,11 @@ struct MemSlotCounts {
 };
 
 struct NetworkMemory {
-  // --- AlphaNode state ---
-  struct AlphaMem {
-    std::unordered_set<int64_t> passing_facts;
-  };
+  // --- AlphaExit state (dense flat bitset per exit, zero per-fact malloc) ---
+  using AlphaMem = rulesforge::FlatFactBitset;
+
+  // --- Per-session bump-allocated flat fact slots ---
+  rulesforge::FactSlotStore fact_slots;
 
   // --- HashedJoinNode state ---
   struct HashedJoinMem {
@@ -45,8 +373,8 @@ struct NetworkMemory {
 
   // --- CrossProductJoinNode state ---
   struct CrossProductJoinMem {
-    std::unordered_map<TokenWME const *, TokenWME const *> left;
-    std::unordered_map<int64_t, Fact *> right;
+    rulesforge::FlatHashMap<TokenWME const *, TokenWME const *> left;
+    rulesforge::FlatHashMap<int64_t, Fact *> right;
     std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> left_to_children;
     // Deferred evaluation pending queue
     std::vector<Fact *> pending_facts;
@@ -56,11 +384,19 @@ struct NetworkMemory {
   // --- BetaConditionNode (Not/Exists) state ---
   struct BetaConditionMem {
     struct LeftMemoryItem {
-      TokenWME const *wme;
-      std::unordered_set<int64_t> matched_fact_ids;
+      TokenWME const *wme = nullptr;
+      rulesforge::SmallFactIdSet matched_fact_ids;
     };
-    std::unordered_map<TokenWME const *, LeftMemoryItem> left;
-    std::unordered_map<int64_t, Fact *> right;
+    rulesforge::FlatHashMap<TokenWME const *, LeftMemoryItem> left;
+    rulesforge::FlatHashMap<int64_t, Fact *> right;
+
+    // Fast Int64 equijoin index (zero ConstraintValue copy / zero vector malloc per unique key).
+    rulesforge::FlatHashMap<int64_t, rulesforge::SmallPtrList<TokenWME const *>> left_i64_index;
+    rulesforge::FlatHashMap<int64_t, rulesforge::SmallPtrList<Fact *>> right_i64_index;
+    rulesforge::FlatHashMap<TokenWME const *, int64_t> left_i64_keys;
+    rulesforge::FlatHashMap<int64_t, int64_t> right_i64_keys;
+
+    // General ConstraintValue hash index (for String / Double / UInt64 / composite keys).
     std::unordered_map<ConstraintValue, std::vector<TokenWME const *>, ConstraintValueHasher,
                        ConstraintValueEquals>
         left_index;
@@ -113,7 +449,7 @@ struct NetworkMemory {
   // --- TerminalNode state ---
   struct TerminalMem {
     // The token owns one session-issued identity until its RETRACT.
-    std::unordered_map<TokenWME const *, size_t> memory;
+    rulesforge::FlatHashMap<TokenWME const *, size_t> memory;
   };
 
   // --- QueryTerminalNode state ---

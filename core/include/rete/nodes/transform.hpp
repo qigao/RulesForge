@@ -23,7 +23,13 @@ public:
                                      PropagationType) override;
   bool flush_pending(StatefulSession &) override;
   void print_node(std::ostream &os) const override;
+  void set_fact_types(std::string const &source_type,
+                      std::map<std::string, std::string> const &binding_types) {
+    source_fact_type_ = source_type;
+    binding_to_fact_type_ = binding_types;
+  }
   friend class KnowledgeBase;
+  friend class rulesforge::ReteMirPlan;
 
 private:
   bool check_source(StatefulSession &, Token const &, Fact const &) const;
@@ -34,7 +40,9 @@ private:
   IAccumulator const *accumulator_prototype = nullptr;
   ParsedAccumulate info;
   std::string result_fact_type;
+  std::string source_fact_type_;
   std::map<std::string, int> binding_to_token_idx;
+  std::map<std::string, std::string> binding_to_fact_type_;
   std::vector<ParsedConstraint> join_constraints;
   std::map<std::string, std::string> scalar_binding_fields;
   std::unique_ptr<ConstraintNode> result_root;
@@ -42,6 +50,8 @@ private:
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> result_predicates;
   std::unique_ptr<ConstraintNode> source_root;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> source_predicates;
+  rulesforge::RetePredicateProgram source_program_;
+  rulesforge::RetePredicateProgram result_program_;
 };
 
 class UnnestNode : public ReteNode {
@@ -56,14 +66,20 @@ public:
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
   void print_node(std::ostream &os) const override;
+  void set_fact_types(std::map<std::string, std::string> const &binding_types) {
+    binding_to_fact_type_ = binding_types;
+  }
+  friend class rulesforge::ReteMirPlan;
 
 private:
   // Immutable config
   ParsedUnnest info;
   std::string target_fact_type_;
   std::map<std::string, int> binding_to_token_idx;
+  std::map<std::string, std::string> binding_to_fact_type_;
   std::vector<ParsedConstraint> constraints_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
+  rulesforge::RetePredicateProgram unnest_program_;
 };
 
 class EvalNode : public ReteNode {

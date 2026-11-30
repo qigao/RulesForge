@@ -467,6 +467,8 @@ void KnowledgeBase::compile_network() {
         }
     }
 
+    compiled_network_->compile_mir_predicates();
+
     logd("KnowledgeBase::compile_network -> Done. Total nodes: {}, mem_slots: alpha={} hj={} cpj={} bc={} acc={} t={} qt={} ev={} un={} win={}",
          compiled_network_->all_nodes.size(),
          compiled_network_->mem_slot_counts.alpha,

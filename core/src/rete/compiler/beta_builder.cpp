@@ -327,7 +327,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPatt
 
 std::shared_ptr<ReteNode>
 BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
-                                         std::string const& /*fact_type*/,
+                                         std::string const& fact_type,
                                          std::vector<std::shared_ptr<ReteNode>> const& alpha_tails,
                                          std::vector<ParsedConstraint> const& join_constraints) {
 
@@ -351,6 +351,7 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
             network_.find_or_create_beta_node<CrossProductJoinNode>(parents, std::move(key),
                 join_constraints, binding_to_idx_, inline_binding_to_field_, runtime_predicates)
         );
+        join_node->set_fact_types(fact_type, binding_to_fact_type_);
         return join_node;
     }
 
@@ -398,6 +399,7 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
         );
     }
 
+    join_node->set_fact_types(fact_type, binding_to_fact_type_);
     return join_node;
 }
 
@@ -424,12 +426,13 @@ BetaNetworkBuilder::create_negative_node(ParsedPattern& not_pattern,
         binding_to_idx_,
         inline_binding_to_field_,
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
+    static_cast<BetaConditionNode*>(node.get())->set_fact_types(fact_type, binding_to_fact_type_);
     return node;
 }
 
 std::shared_ptr<ReteNode>
 BetaNetworkBuilder::create_existential_node(ParsedPattern& /*exists_pattern*/,
-                                            std::string const& /*fact_type*/,
+                                            std::string const& fact_type,
                                             std::vector<std::shared_ptr<ReteNode>> const& alpha_tails,
                                             std::vector<ParsedConstraint> const& join_constraints) {
     logd("  -> Creating/Sharing ExistsNode with {} join constraints", join_constraints.size());
@@ -450,6 +453,7 @@ BetaNetworkBuilder::create_existential_node(ParsedPattern& /*exists_pattern*/,
         binding_to_idx_,
         inline_binding_to_field_,
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
+    static_cast<BetaConditionNode*>(node.get())->set_fact_types(fact_type, binding_to_fact_type_);
     return node;
 }
 
@@ -554,12 +558,14 @@ BetaNetworkBuilder::create_accumulate_node(ParsedPattern& p, ParsedAccumulate& a
         source_root = std::make_unique<ConstraintNode>(*acc.source_pattern->constraint_root);
         validate_constraints_compile_time(join_constraints);
     }
+    std::string const source_fact_type = acc.source_pattern ? acc.source_pattern->fact_type : std::string{};
     auto node =
         network_.create_node<AccumulateNode>(prototype, std::move(acc), p.fact_type, binding_to_idx_,
             join_constraints, inline_binding_to_field_,
             p.constraint_root ? std::make_unique<ConstraintNode>(*p.constraint_root) : nullptr,
             std::move(result_constraints), std::vector<std::optional<rulesforge::RuntimePredicateRef>>{},
             std::move(source_root), std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
+    node->set_fact_types(source_fact_type, binding_to_fact_type_);
 
     if (last_node_) {
         logd("    -> Attaching AccumulateNode ID {} to previous node ID {}", node->id, last_node_->id);
@@ -588,6 +594,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_unnest_node(ParsedPattern& 
         binding_to_idx_,
         std::move(constraints),
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
+    node->set_fact_types(binding_to_fact_type_);
 
     if (last_node_) {
         logd("    -> Attaching UnnestNode ID {} to previous node ID {}", node->id, last_node_->id);

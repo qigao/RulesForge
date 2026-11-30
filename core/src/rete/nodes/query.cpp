@@ -75,12 +75,9 @@ void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Tok
     // PHREAK: pre-reserve memory for batch insert
     mem.memory.reserve(mem.memory.size() + tokens.size());
 
-    // Separate ASSERT and RETRACT tokens
-    std::vector<Activation> batch_activations;
-    batch_activations.reserve(tokens.size());
-
     auto& listeners = session.get_listeners();
-    bool has_listeners = !listeners.empty();
+    bool const has_listeners = !listeners.empty();
+    bool added_any = false;
 
     for (auto& token : tokens) {
         auto wme_ptr = token.wme;
@@ -101,7 +98,8 @@ void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Tok
             if (inserted) {
                 size_t hash = session.allocate_activation_id();
                 it->second = hash;
-                batch_activations.push_back(Activation{rule, token, hash, &this->binding_to_token_idx});
+                session.add_activation(Activation{rule, token, hash, &this->binding_to_token_idx});
+                added_any = true;
                 if (has_listeners) {
                     for (auto& listener : listeners) {
                         listener->on_activation_created(rule->name, token.get_facts());
@@ -111,12 +109,8 @@ void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Tok
         }
     }
 
-    // Batch insert all activations at once
-    if (!batch_activations.empty()) {
-        if (rule->auto_focus && rule->agenda_group) {
-            session.set_focus(*rule->agenda_group);
-        }
-        session.add_activations_batch(batch_activations);
+    if (added_any && rule->auto_focus && rule->agenda_group) {
+        session.set_focus(*rule->agenda_group);
     }
 }
 
@@ -171,7 +165,12 @@ void QueryInputNode::execute(StatefulSession& session, std::vector<Fact*> const&
     }
 
     TokenWME const* current_wme = session.get_dummy_wme();
-    for (auto* arg_fact : args) { current_wme = session.get_or_create_wme(current_wme, arg_fact); }
+    for (auto* arg_fact : args) {
+        if (arg_fact) {
+            session.sync_fact_slots(*arg_fact);
+        }
+        current_wme = session.get_or_create_wme(current_wme, arg_fact);
+    }
     Token initial_token{current_wme, PropagationType::ASSERT};
     for (auto* c : children_raw) { c->left_activate(session, initial_token); }
 }

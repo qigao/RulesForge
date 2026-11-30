@@ -49,28 +49,6 @@ void print_join_constraints_with_runtime_predicates(
     std::ostream& out, std::vector<ParsedConstraint> const& joins,
     std::vector<std::optional<RuntimePredicateRef>> const& predicates);
 
-bool check_all_join_conditions(StatefulSession& session, Token const& token,
-    Fact const& fact, std::vector<ParsedConstraint> const& joins,
-    std::map<std::string, int> const& bindings,
-    std::map<std::string, std::string> const& scalar_fields = {},
-    std::vector<std::optional<RuntimePredicateRef>> const* predicates = nullptr);
-
-std::optional<ConstraintValue> resolve_constraint_field(
-    ParsedConstraint const& constraint, bool left_side, Fact const& fact,
-    Token const& token, std::map<std::string, int> const& bindings);
-bool check_all_runtime_constraints(StatefulSession& session, Token const& token,
-    Fact const& fact, std::span<ParsedConstraint const> constraints,
-    std::map<std::string, int> const& bindings,
-    std::span<std::optional<RuntimePredicateRef> const> predicates,
-    std::map<std::string, std::string> const& scalar_fields = {});
-bool check_accumulate_result(StatefulSession& session, Token const& token,
-    Fact const& fact, ConstraintNode const* tree,
-    std::span<ParsedConstraint const> constraints,
-    std::map<std::string, int> const& bindings,
-    std::map<std::string, std::string> const& scalar_fields,
-    std::span<std::optional<RuntimePredicateRef> const> predicates,
-    size_t& leaf, bool active = true);
-
 template<typename T>
 void remove_from_vector(std::vector<T>& values, T const& item) {
     auto found = std::find(values.begin(), values.end(), item);

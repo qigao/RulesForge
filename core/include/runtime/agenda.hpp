@@ -8,6 +8,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -25,10 +26,47 @@ public:
   };
 
   void add(Activation const &activation) {
-    agenda_map_[activation.hash_value] = activation;
-    agenda_queue_.push({activation.rule->salience, activation.hash_value});
+    size_t const h = activation.hash_value;
+    if (h < kDenseLimit) {
+      if (h >= dense_slots_.size()) {
+        size_t next = dense_slots_.empty() ? 64 : dense_slots_.size();
+        while (next <= h) {
+          next *= 2;
+        }
+        if (next > kDenseLimit) {
+          next = kDenseLimit;
+        }
+        dense_slots_.resize(next);
+      }
+      auto &slot = dense_slots_[h];
+      if (!slot.alive) {
+        slot.alive = true;
+        ++active_count_;
+        if (activation.rule && activation.rule->lock_on_active) {
+          ++lock_on_active_count_;
+        }
+      } else {
+        bool const old_lock = slot.activation.rule && slot.activation.rule->lock_on_active;
+        bool const new_lock = activation.rule && activation.rule->lock_on_active;
+        if (old_lock && !new_lock) --lock_on_active_count_;
+        else if (!old_lock && new_lock) ++lock_on_active_count_;
+      }
+      slot.activation = activation;
+    } else {
+      auto [it, inserted] = overflow_map_.insert_or_assign(h, activation);
+      if (inserted) {
+        ++active_count_;
+        if (activation.rule && activation.rule->lock_on_active) {
+          ++lock_on_active_count_;
+        }
+      } else {
+        // Recompute conservatively only when overwriting an overflow entry.
+        recompute_lock_on_active_count();
+      }
+    }
+    agenda_queue_.push({activation.rule->salience, h});
     if (activation.rule->activation_group) {
-      activation_group_map_[*activation.rule->activation_group].insert(activation.hash_value);
+      activation_group_map_[*activation.rule->activation_group].insert(h);
     }
   }
 
@@ -49,6 +87,9 @@ public:
   }
 
   void flush_ready_delayed() {
+    if (delayed_activations_.empty()) {
+      return;
+    }
     auto now = std::chrono::steady_clock::now();
     while (!delayed_activations_.empty() && delayed_activations_.top().fire_time <= now) {
       auto delayed = delayed_activations_.top();
@@ -58,61 +99,89 @@ public:
   }
 
   bool remove(size_t activation_hash) {
-    auto it = agenda_map_.find(activation_hash);
-    if (it == agenda_map_.end()) {
+    if (activation_hash < dense_slots_.size()) {
+      auto &slot = dense_slots_[activation_hash];
+      if (!slot.alive) {
+        return false;
+      }
+      if (slot.activation.rule->activation_group) {
+        remove_from_activation_group(*slot.activation.rule->activation_group, activation_hash);
+      }
+      if (slot.activation.rule->lock_on_active) {
+        --lock_on_active_count_;
+      }
+      slot.alive = false;
+      --active_count_;
+      return true;
+    }
+
+    auto it = overflow_map_.find(activation_hash);
+    if (it == overflow_map_.end()) {
       return false;
     }
-
     if (it->second.rule->activation_group) {
-      auto group_it = activation_group_map_.find(*it->second.rule->activation_group);
-      if (group_it != activation_group_map_.end()) {
-        group_it->second.erase(activation_hash);
-        if (group_it->second.empty()) {
-          activation_group_map_.erase(group_it);
-        }
-      }
+      remove_from_activation_group(*it->second.rule->activation_group, activation_hash);
     }
-
-    agenda_map_.erase(it);
+    if (it->second.rule->lock_on_active) {
+      --lock_on_active_count_;
+    }
+    overflow_map_.erase(it);
+    --active_count_;
     return true;
   }
 
   std::optional<Activation> pop_next() {
+    if (active_count_ == 0) {
+      return std::nullopt;
+    }
     size_t stale_skipped = 0;
     std::vector<std::pair<int, size_t>> deferred;
-    deferred.reserve(8);
-    std::string const current_focus = get_focus();
+    std::string_view const current_focus =
+        focus_stack_.empty() ? std::string_view("MAIN") : std::string_view(focus_stack_.back());
     bool const main_focus = (current_focus == "MAIN");
 
     while (!agenda_queue_.empty()) {
       auto [salience, activation_hash] = agenda_queue_.top();
       agenda_queue_.pop();
 
-      auto map_it = agenda_map_.find(activation_hash);
-      if (map_it == agenda_map_.end()) {
-        stale_skipped++;
-        continue;
+      Activation *candidate = nullptr;
+      bool from_dense = false;
+      std::unordered_map<size_t, Activation>::iterator overflow_it;
+
+      if (activation_hash < dense_slots_.size()) {
+        auto &slot = dense_slots_[activation_hash];
+        if (!slot.alive) {
+          ++stale_skipped;
+          continue;
+        }
+        candidate = &slot.activation;
+        from_dense = true;
+      } else {
+        overflow_it = overflow_map_.find(activation_hash);
+        if (overflow_it == overflow_map_.end()) {
+          ++stale_skipped;
+          continue;
+        }
+        candidate = &overflow_it->second;
       }
 
-      Activation &candidate = map_it->second;
-      bool in_focus = false;
-      if (candidate.rule->agenda_group.has_value()) {
-        in_focus = (*candidate.rule->agenda_group == current_focus);
-      } else {
-        in_focus = main_focus;
-      }
+      bool const in_focus = candidate->rule->agenda_group.has_value()
+                                ? (*candidate->rule->agenda_group == current_focus)
+                                : main_focus;
       if (in_focus) {
-        Activation out = std::move(map_it->second);
+        Activation out = std::move(*candidate);
         if (out.rule->activation_group) {
-          auto group_it = activation_group_map_.find(*out.rule->activation_group);
-          if (group_it != activation_group_map_.end()) {
-            group_it->second.erase(activation_hash);
-            if (group_it->second.empty()) {
-              activation_group_map_.erase(group_it);
-            }
-          }
+          remove_from_activation_group(*out.rule->activation_group, activation_hash);
         }
-        agenda_map_.erase(map_it);
+        if (out.rule->lock_on_active) {
+          --lock_on_active_count_;
+        }
+        if (from_dense) {
+          dense_slots_[activation_hash].alive = false;
+        } else {
+          overflow_map_.erase(overflow_it);
+        }
+        --active_count_;
         for (auto const &entry : deferred) {
           agenda_queue_.push(entry);
         }
@@ -159,16 +228,31 @@ public:
 
   void seed_lock_on_active_for_focus() {
     lock_on_active_blocked_.clear();
-    std::string current_focus = get_focus();
-    for (auto const &[hash, activation] : agenda_map_) {
-      (void)hash;
-      if (!activation.rule->lock_on_active) {
-        continue;
+    if (lock_on_active_count_ == 0) {
+      return;
+    }
+    std::string_view const current_focus =
+        focus_stack_.empty() ? std::string_view("MAIN") : std::string_view(focus_stack_.back());
+    bool const main_focus = (current_focus == "MAIN");
+    auto consider = [&](Activation const &activation) {
+      if (!activation.rule || !activation.rule->lock_on_active) {
+        return;
       }
-      std::string rule_group = activation.rule->agenda_group.value_or("MAIN");
-      if (rule_group == current_focus) {
+      bool const matches = activation.rule->agenda_group.has_value()
+                               ? (*activation.rule->agenda_group == current_focus)
+                               : main_focus;
+      if (matches) {
         lock_on_active_blocked_.insert(activation.rule);
       }
+    };
+    for (auto const &slot : dense_slots_) {
+      if (slot.alive) {
+        consider(slot.activation);
+      }
+    }
+    for (auto const &[hash, activation] : overflow_map_) {
+      (void)hash;
+      consider(activation);
     }
   }
 
@@ -194,10 +278,13 @@ public:
   void clear_activation_groups() { activation_group_map_.clear(); }
 
   void remove_activations_with_fact_id(int64_t fact_id) {
+    if (active_count_ == 0) {
+      return;
+    }
     std::vector<size_t> to_remove;
-    for (auto const &[hash, activation] : agenda_map_) {
+    auto check_activation = [&](size_t hash, Activation const &activation) {
       if (!activation.token.wme) {
-        continue;
+        return;
       }
       auto curr = activation.token.wme;
       while (curr && curr->depth > 0) {
@@ -207,31 +294,80 @@ public:
         }
         curr = curr->parent;
       }
+    };
+    for (size_t h = 0; h < dense_slots_.size(); ++h) {
+      if (dense_slots_[h].alive) {
+        check_activation(h, dense_slots_[h].activation);
+      }
+    }
+    for (auto const &[hash, activation] : overflow_map_) {
+      check_activation(hash, activation);
     }
     for (size_t hash : to_remove) {
       remove(hash);
     }
   }
 
-  std::size_t size() const { return agenda_map_.size(); }
+  std::size_t size() const { return active_count_; }
 
 private:
+  static constexpr size_t kDenseLimit = 1u << 20;
+
+  struct DenseSlot {
+    Activation activation{};
+    bool alive = false;
+  };
+
+  void remove_from_activation_group(std::string const &group, size_t activation_hash) {
+    auto group_it = activation_group_map_.find(group);
+    if (group_it != activation_group_map_.end()) {
+      group_it->second.erase(activation_hash);
+      if (group_it->second.empty()) {
+        activation_group_map_.erase(group_it);
+      }
+    }
+  }
+
+  void recompute_lock_on_active_count() {
+    size_t count = 0;
+    for (auto const &slot : dense_slots_) {
+      if (slot.alive && slot.activation.rule && slot.activation.rule->lock_on_active) {
+        ++count;
+      }
+    }
+    for (auto const &[hash, act] : overflow_map_) {
+      (void)hash;
+      if (act.rule && act.rule->lock_on_active) {
+        ++count;
+      }
+    }
+    lock_on_active_count_ = count;
+  }
+
   void compact_if_needed(size_t stale_skipped) {
     if (stale_skipped <= 64) {
       return;
     }
-    if (agenda_queue_.size() <= agenda_map_.size() * 2) {
+    if (agenda_queue_.size() <= active_count_ * 2) {
       return;
     }
     std::priority_queue<std::pair<int, size_t>> compacted;
-    for (auto const &[hash, activation] : agenda_map_) {
+    for (size_t h = 0; h < dense_slots_.size(); ++h) {
+      if (dense_slots_[h].alive) {
+        compacted.push({dense_slots_[h].activation.rule->salience, h});
+      }
+    }
+    for (auto const &[hash, activation] : overflow_map_) {
       compacted.push({activation.rule->salience, hash});
     }
     agenda_queue_ = std::move(compacted);
   }
 
   std::vector<std::string> focus_stack_;
-  std::unordered_map<size_t, Activation> agenda_map_;
+  std::vector<DenseSlot> dense_slots_;
+  std::unordered_map<size_t, Activation> overflow_map_;
+  size_t active_count_ = 0;
+  size_t lock_on_active_count_ = 0;
   std::priority_queue<std::pair<int, size_t>> agenda_queue_;
   std::unordered_set<size_t> no_loop_blocked_;
   std::unordered_set<ParsedRule const *> lock_on_active_blocked_;

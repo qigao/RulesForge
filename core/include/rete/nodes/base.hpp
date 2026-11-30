@@ -15,6 +15,7 @@
 #include "model/token.hpp"
 #include "execution/runtime_predicate.hpp"
 #include "execution/rfl_accumulators.hpp"
+#include "rete/compiler/rete_mir_plan.hpp"
 #include "rete/network_memory.hpp"
 
 // Forward declarations
@@ -154,6 +155,8 @@ public:
                     std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates = {});
   void left_activate(StatefulSession& session,
                      Token const& token) override;
+  void left_activate_batch(StatefulSession& session,
+                           std::vector<Token>& tokens) override;
   void right_activate(StatefulSession& session,
                       Fact* fact,
                       PropagationType p_type) override;
@@ -167,6 +170,8 @@ public:
                                      std::vector<Fact*>& facts,
                                      PropagationType p_type) override;
   bool flush_pending(StatefulSession& session) override;
+  void set_fact_types(std::string const& right_type,
+                      std::map<std::string, std::string> const& binding_types);
 
 protected:
   virtual bool condition_passes(size_t match_count) const = 0;
@@ -179,10 +184,32 @@ protected:
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates;
   std::optional<std::pair<std::string, int>> left_hash_key_;
   std::string right_hash_key_;
+  std::string right_fact_type_;
+  std::map<std::string, std::string> binding_to_fact_type_;
+  bool fact_types_initialized_ = false;
+  bool pure_single_eq_hash_ = false;
+  int32_t left_hash_slot_ = -1;
+  int32_t right_hash_slot_ = -1;
+  rulesforge::RetePredicateProgram join_program_;
+
+  friend class rulesforge::ReteMirPlan;
 
 private:
-  std::optional<ConstraintValue> get_hash_key(Token const& token) const;
-  std::optional<ConstraintValue> get_hash_key(Fact const* fact) const;
+  struct HashKeyLookup {
+    enum class Kind : uint8_t { Missing, Int64, General };
+    Kind kind = Kind::Missing;
+    int64_t i64 = 0;
+    ConstraintValue const* ptr = nullptr;
+    std::optional<ConstraintValue> owned;
+
+    ConstraintValue const* value_ptr() const noexcept {
+      return ptr ? ptr : (owned ? &*owned : nullptr);
+    }
+  };
+
+  bool check_join(StatefulSession const& session, Token const& token, Fact const& fact) const;
+  HashKeyLookup lookup_hash_key(StatefulSession const& session, Token const& token) const;
+  HashKeyLookup lookup_hash_key(StatefulSession const& session, Fact const* fact) const;
   void propagate_condition_transition(StatefulSession& session,
                                       TokenWME const* wme,
                                       size_t old_match_count,
@@ -205,6 +232,8 @@ public:
   void right_activate(StatefulSession& session,
                       Fact* fact,
                       PropagationType p_type) override = 0;
+  void set_fact_types(std::string const& right_type,
+                      std::map<std::string, std::string> const& binding_types);
 
 protected:
   using ChildMap = std::unordered_map<TokenWME const*,
@@ -219,11 +248,19 @@ protected:
                          Fact* fact,
                          ChildMap& left_to_children);
 
+  bool check_join(StatefulSession const& session, Token const& token, Fact const& fact) const;
+
   // Immutable config
   std::vector<ParsedConstraint> join_constraints_;
   std::map<std::string, int> binding_to_token_idx_;
   std::map<std::string, std::string> scalar_binding_to_field_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
+  std::string right_fact_type_;
+  std::map<std::string, std::string> binding_to_fact_type_;
+  bool fact_types_initialized_ = false;
+  rulesforge::RetePredicateProgram join_program_;
+
+  friend class rulesforge::ReteMirPlan;
 };
 
 #endif  // RETE_NODE_BASE_HPP

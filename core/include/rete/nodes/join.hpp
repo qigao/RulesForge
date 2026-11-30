@@ -19,8 +19,10 @@ public:
   void right_activate_batch_deferred(StatefulSession &, std::vector<Fact *> &,
                                      PropagationType) override;
   void print_node(std::ostream &os) const override;
+  ParsedConstraint const &get_constraint() const noexcept { return constraint; }
   friend class BetaNetworkBuilder;
   friend struct CompiledNetwork;
+  friend class rulesforge::ReteMirPlan;
 
 private:
   ParsedConstraint constraint;
@@ -38,7 +40,17 @@ public:
   void right_activate_deferred(StatefulSession &, Fact *, PropagationType) override;
   void right_activate_batch_deferred(StatefulSession &, std::vector<Fact *> &,
                                      PropagationType) override;
+  void right_activate_with_slots(StatefulSession &session, Fact *fact,
+                                 rulesforge::FactSlot const *slots, PropagationType p_type);
+  void right_activate_batch_with_slots(StatefulSession &session, std::vector<Fact *> &facts,
+                                       std::vector<rulesforge::FactSlot const *> const &fact_slots,
+                                       PropagationType p_type);
   void print_node(std::ostream &os) const override;
+  rulesforge::FactTypeLayout const *fact_layout() const noexcept { return alpha_router_.layout; }
+  friend class rulesforge::ReteMirPlan;
+
+private:
+  rulesforge::CompiledAlphaRouter alpha_router_;
 };
 
 class HashedJoinNode : public BaseJoinNode {
@@ -59,13 +71,16 @@ public:
                                      PropagationType p_type) override;
   bool flush_pending(StatefulSession &session) override;
   void print_node(std::ostream &os) const override;
+  friend class rulesforge::ReteMirPlan;
 
 private:
-  std::optional<ConstraintValue> get_key(Token const &token) const;
-  std::optional<ConstraintValue> get_key(Fact const *fact) const;
+  std::optional<ConstraintValue> get_key(StatefulSession const &session, Token const &token) const;
+  std::optional<ConstraintValue> get_key(StatefulSession const &session, Fact const *fact) const;
   // Immutable config
   std::pair<std::string, int> left_hash_key_;
   std::string right_hash_key_;
+  int32_t left_hash_slot_ = -1;
+  int32_t right_hash_slot_ = -1;
 };
 
 class CrossProductJoinNode : public BaseJoinNode {

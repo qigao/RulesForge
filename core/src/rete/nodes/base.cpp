@@ -24,6 +24,7 @@
 using namespace rulesforge;
 
 #include "rete/detail/evaluation.hpp"
+#include "diagnostics/rete_counters.hpp"
 
 using namespace rulesforge::rete_detail;
 
@@ -56,7 +57,7 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
                 if (r_field.find('.') != std::string::npos || r_field.find('[') != std::string::npos) {
                     join.cached_right_field_path = parse_field_path(r_field);
                 }
-                if (!left_hash_key_ && join.op == CompareOp::EQ) {
+                if (!left_hash_key_ && join.op == CompareOp::EQ && !join.left_binding && !join.right_arith_expr) {
                     auto const binding = binding_to_token_idx.find(join.right_bound_field->first);
                     if (binding != binding_to_token_idx.end()) {
                         left_hash_key_ = std::pair{r_field, binding->second};
@@ -65,18 +66,130 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
                 }
             }
         }
+        pure_single_eq_hash_ =
+            left_hash_key_.has_value()
+            && join_constraints.size() == 1
+            && join_constraints[0].op == CompareOp::EQ
+            && !join_constraints[0].left_binding.has_value()
+            && !join_constraints[0].right_arith_expr.has_value()
+            && !join_constraints[0].temporal_constraint.has_value();
     }
 
-std::optional<ConstraintValue> BetaConditionNode::get_hash_key(Token const& token) const {
-    if (!left_hash_key_) return std::nullopt;
-    auto const* fact = token.get_fact_at_depth(left_hash_key_->second);
-    if (!fact) return std::nullopt;
-    return fact->get_field(left_hash_key_->first);
+void BetaConditionNode::set_fact_types(std::string const& right_type,
+                                       std::map<std::string, std::string> const& binding_types) {
+    if (!fact_types_initialized_) {
+        right_fact_type_ = right_type;
+        binding_to_fact_type_ = binding_types;
+        fact_types_initialized_ = true;
+        return;
+    }
+    if (right_fact_type_ != right_type) {
+        right_fact_type_.clear();
+    }
+    for (auto it = binding_to_fact_type_.begin(); it != binding_to_fact_type_.end();) {
+        auto other = binding_types.find(it->first);
+        if (other == binding_types.end() || other->second != it->second) {
+            it = binding_to_fact_type_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
-std::optional<ConstraintValue> BetaConditionNode::get_hash_key(Fact const* fact) const {
-    if (!left_hash_key_ || !fact) return std::nullopt;
-    return fact->get_field(right_hash_key_);
+bool BetaConditionNode::check_join(StatefulSession const& session, Token const& token, Fact const& fact) const {
+    g_join_checks.fetch_add(1, std::memory_order_relaxed);
+    return execute_rete_predicate(
+        join_program_, fact, session.fact_slots_for(&fact), &token, &session.net_mem().fact_slots);
+}
+
+namespace {
+
+std::optional<int64_t> try_exact_i64_from_value(ConstraintValue const& v) {
+    if (auto const* i = std::get_if<int64_t>(&v)) {
+        return *i;
+    }
+    if (auto const* u = std::get_if<uint64_t>(&v)) {
+        if (*u <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+            return static_cast<int64_t>(*u);
+        }
+        return std::nullopt;
+    }
+    if (auto const* d = std::get_if<double>(&v)) {
+        if (std::isfinite(*d) && std::trunc(*d) == *d
+            && *d >= -9223372036854775808.0 && *d < 9223372036854775808.0) {
+            return static_cast<int64_t>(*d);
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
+    StatefulSession const& session, Token const& token) const {
+    HashKeyLookup out;
+    if (!left_hash_key_) return out;
+    auto const* fact = token.get_fact_at_depth(left_hash_key_->second);
+    if (!fact) return out;
+    if (left_hash_slot_ >= 0) {
+        if (auto const* slots = session.fact_slots_for(fact)) {
+            auto const& s = slots[left_hash_slot_];
+            if (s.kind == static_cast<int64_t>(ReteSlotKind::Missing)) return out;
+            if (s.kind == static_cast<int64_t>(ReteSlotKind::Int64)) {
+                out.kind = HashKeyLookup::Kind::Int64;
+                out.i64 = s.payload;
+                out.ptr = static_cast<ConstraintValue const*>(s.raw);
+                return out;
+            }
+            if (s.raw != nullptr) {
+                out.kind = HashKeyLookup::Kind::General;
+                out.ptr = static_cast<ConstraintValue const*>(s.raw);
+                return out;
+            }
+        }
+    }
+    out.owned = fact->get_field(left_hash_key_->first);
+    if (!out.owned) return out;
+    if (auto const* i = std::get_if<int64_t>(&*out.owned)) {
+        out.kind = HashKeyLookup::Kind::Int64;
+        out.i64 = *i;
+        return out;
+    }
+    out.kind = HashKeyLookup::Kind::General;
+    return out;
+}
+
+BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
+    StatefulSession const& session, Fact const* fact) const {
+    HashKeyLookup out;
+    if (!left_hash_key_ || !fact) return out;
+    if (right_hash_slot_ >= 0) {
+        if (auto const* slots = session.fact_slots_for(fact)) {
+            auto const& s = slots[right_hash_slot_];
+            if (s.kind == static_cast<int64_t>(ReteSlotKind::Missing)) return out;
+            if (s.kind == static_cast<int64_t>(ReteSlotKind::Int64)) {
+                out.kind = HashKeyLookup::Kind::Int64;
+                out.i64 = s.payload;
+                out.ptr = static_cast<ConstraintValue const*>(s.raw);
+                return out;
+            }
+            if (s.raw != nullptr) {
+                out.kind = HashKeyLookup::Kind::General;
+                out.ptr = static_cast<ConstraintValue const*>(s.raw);
+                return out;
+            }
+        }
+    }
+    out.owned = fact->get_field(right_hash_key_);
+    if (!out.owned) return out;
+    if (auto const* i = std::get_if<int64_t>(&*out.owned)) {
+        out.kind = HashKeyLookup::Kind::Int64;
+        out.i64 = *i;
+        return out;
+    }
+    out.kind = HashKeyLookup::Kind::General;
+    return out;
 }
 
 void BetaConditionNode::propagate_condition_transition(StatefulSession& session,
@@ -100,8 +213,14 @@ void BetaConditionNode::left_activate(StatefulSession& session, Token const& tok
     if (token.type == PropagationType::RETRACT) {
         auto const item = mem.left.find(token.wme);
         if (item != mem.left.end()) {
-            auto const key = mem.left_keys.find(token.wme);
-            if (key != mem.left_keys.end()) {
+            if (auto const ik = mem.left_i64_keys.find(token.wme); ik != mem.left_i64_keys.end()) {
+                auto bucket = mem.left_i64_index.find(ik->second);
+                if (bucket != mem.left_i64_index.end()) {
+                    bucket->second.remove(token.wme);
+                    if (bucket->second.empty()) mem.left_i64_index.erase(bucket);
+                }
+                mem.left_i64_keys.erase(ik);
+            } else if (auto const key = mem.left_keys.find(token.wme); key != mem.left_keys.end()) {
                 auto bucket = mem.left_index.find(key->second);
                 if (bucket != mem.left_index.end()) {
                     remove_from_vector(bucket->second, token.wme);
@@ -119,35 +238,158 @@ void BetaConditionNode::left_activate(StatefulSession& session, Token const& tok
 
     NetworkMemory::BetaConditionMem::LeftMemoryItem new_item;
     new_item.wme = token.wme;
-    auto const key = get_hash_key(token);
+    auto const key = lookup_hash_key(session, token);
 
     auto record_match = [&](Fact* fact) {
-        if (check_all_join_conditions(session, token, *fact, join_constraints, binding_to_token_idx,
-                                      scalar_binding_to_field, &runtime_predicates)) {
+        if (check_join(session, token, *fact)) {
             new_item.matched_fact_ids.insert(fact->id);
         }
     };
 
-    if (left_hash_key_ && key) {
-        if (auto const bucket = mem.right_index.find(*key); bucket != mem.right_index.end()) {
+    if (left_hash_key_ && key.kind == HashKeyLookup::Kind::Int64) {
+        if (auto const bucket = mem.right_i64_index.find(key.i64); bucket != mem.right_i64_index.end()) {
+            if (pure_single_eq_hash_) {
+                bucket->second.for_each([&](Fact* fact) {
+                    new_item.matched_fact_ids.insert(fact->id);
+                });
+            } else {
+                bucket->second.for_each(record_match);
+            }
+        }
+        if (!mem.right_index.empty()) {
+            ConstraintValue const probe(key.i64);
+            if (auto const bucket = mem.right_index.find(probe); bucket != mem.right_index.end()) {
+                for (auto* fact : bucket->second) record_match(fact);
+            }
+        }
+        for (auto* fact : mem.right_unindexed) record_match(fact);
+    } else if (left_hash_key_ && key.kind == HashKeyLookup::Kind::General) {
+        ConstraintValue const& val = *key.value_ptr();
+        if (auto const bucket = mem.right_index.find(val); bucket != mem.right_index.end()) {
             for (auto* fact : bucket->second) record_match(fact);
+        }
+        if (!mem.right_i64_index.empty()) {
+            if (auto exact = try_exact_i64_from_value(val)) {
+                if (auto const bucket = mem.right_i64_index.find(*exact); bucket != mem.right_i64_index.end()) {
+                    bucket->second.for_each(record_match);
+                }
+            }
         }
         for (auto* fact : mem.right_unindexed) record_match(fact);
     } else {
-        for (auto const& [fact_id, fact] : mem.right) record_match(fact);
+        for (auto const& [fact_id, fact] : mem.right) {
+            (void)fact_id;
+            record_match(fact);
+        }
     }
 
     auto const match_count = new_item.matched_fact_ids.size();
     mem.left[token.wme] = std::move(new_item);
-    if (left_hash_key_ && key) {
-        mem.left_index[*key].push_back(token.wme);
-        mem.left_keys.emplace(token.wme, *key);
+    if (left_hash_key_ && key.kind == HashKeyLookup::Kind::Int64) {
+        mem.left_i64_index[key.i64].push_back(token.wme);
+        mem.left_i64_keys.emplace(token.wme, key.i64);
+    } else if (left_hash_key_ && key.kind == HashKeyLookup::Kind::General) {
+        ConstraintValue const& val = *key.value_ptr();
+        mem.left_index[val].push_back(token.wme);
+        mem.left_keys.emplace(token.wme, val);
     } else if (left_hash_key_) {
         mem.left_unindexed.push_back(token.wme);
     }
 
     if (condition_passes(match_count)) {
         for (auto* child : children_raw) { child->left_activate(session, token); }
+    }
+}
+
+void BetaConditionNode::left_activate_batch(StatefulSession& session, std::vector<Token>& tokens) {
+    if (tokens.empty()) return;
+    auto& mem = session.net_mem().beta_condition[mem_slot];
+    mem.left.reserve(mem.left.size() + tokens.size());
+    if (left_hash_key_) {
+        mem.left_i64_index.reserve(mem.left_i64_index.size() + tokens.size());
+        mem.left_i64_keys.reserve(mem.left_i64_keys.size() + tokens.size());
+    }
+
+    std::vector<Token> passing;
+    passing.reserve(tokens.size());
+
+    for (auto const& token : tokens) {
+        if (token.type == PropagationType::RETRACT) {
+            if (!passing.empty()) {
+                for (auto* child : children_raw) { child->left_activate_batch(session, passing); }
+                passing.clear();
+            }
+            left_activate(session, token);
+            continue;
+        }
+
+        NetworkMemory::BetaConditionMem::LeftMemoryItem new_item;
+        new_item.wme = token.wme;
+        auto const key = lookup_hash_key(session, token);
+
+        auto record_match = [&](Fact* fact) {
+            if (check_join(session, token, *fact)) {
+                new_item.matched_fact_ids.insert(fact->id);
+            }
+        };
+
+        if (left_hash_key_ && key.kind == HashKeyLookup::Kind::Int64) {
+            if (auto const bucket = mem.right_i64_index.find(key.i64); bucket != mem.right_i64_index.end()) {
+                if (pure_single_eq_hash_) {
+                    bucket->second.for_each([&](Fact* fact) {
+                        new_item.matched_fact_ids.insert(fact->id);
+                    });
+                } else {
+                    bucket->second.for_each(record_match);
+                }
+            }
+            if (!mem.right_index.empty()) {
+                ConstraintValue const probe(key.i64);
+                if (auto const bucket = mem.right_index.find(probe); bucket != mem.right_index.end()) {
+                    for (auto* fact : bucket->second) record_match(fact);
+                }
+            }
+            for (auto* fact : mem.right_unindexed) record_match(fact);
+        } else if (left_hash_key_ && key.kind == HashKeyLookup::Kind::General) {
+            ConstraintValue const& val = *key.value_ptr();
+            if (auto const bucket = mem.right_index.find(val); bucket != mem.right_index.end()) {
+                for (auto* fact : bucket->second) record_match(fact);
+            }
+            if (!mem.right_i64_index.empty()) {
+                if (auto exact = try_exact_i64_from_value(val)) {
+                    if (auto const bucket = mem.right_i64_index.find(*exact); bucket != mem.right_i64_index.end()) {
+                        bucket->second.for_each(record_match);
+                    }
+                }
+            }
+            for (auto* fact : mem.right_unindexed) record_match(fact);
+        } else {
+            for (auto const& [fact_id, fact] : mem.right) {
+                (void)fact_id;
+                record_match(fact);
+            }
+        }
+
+        auto const match_count = new_item.matched_fact_ids.size();
+        mem.left[token.wme] = std::move(new_item);
+        if (left_hash_key_ && key.kind == HashKeyLookup::Kind::Int64) {
+            mem.left_i64_index[key.i64].push_back(token.wme);
+            mem.left_i64_keys.emplace(token.wme, key.i64);
+        } else if (left_hash_key_ && key.kind == HashKeyLookup::Kind::General) {
+            ConstraintValue const& val = *key.value_ptr();
+            mem.left_index[val].push_back(token.wme);
+            mem.left_keys.emplace(token.wme, val);
+        } else if (left_hash_key_) {
+            mem.left_unindexed.push_back(token.wme);
+        }
+
+        if (condition_passes(match_count)) {
+            passing.push_back(token);
+        }
+    }
+
+    if (!passing.empty()) {
+        for (auto* child : children_raw) { child->left_activate_batch(session, passing); }
     }
 }
 
@@ -158,51 +400,89 @@ void BetaConditionNode::right_activate(StatefulSession& session, Fact* fact, Pro
     bool const existed = mem.right.find(fact->id) != mem.right.end();
     if (p_type == PropagationType::RETRACT && !existed) return;
 
-    std::optional<ConstraintValue> old_key;
-    if (auto const key = mem.right_keys.find(fact->id); key != mem.right_keys.end()) {
-        old_key = key->second;
+    HashKeyLookup old_key;
+    if (existed) {
+        if (auto const ik = mem.right_i64_keys.find(fact->id); ik != mem.right_i64_keys.end()) {
+            old_key.kind = HashKeyLookup::Kind::Int64;
+            old_key.i64 = ik->second;
+        } else if (auto const gk = mem.right_keys.find(fact->id); gk != mem.right_keys.end()) {
+            old_key.kind = HashKeyLookup::Kind::General;
+            old_key.owned = gk->second;
+        }
     }
-    auto const new_key = p_type == PropagationType::RETRACT ? std::nullopt : get_hash_key(fact);
+    HashKeyLookup const new_key =
+        (p_type == PropagationType::RETRACT) ? HashKeyLookup{} : lookup_hash_key(session, fact);
 
-    auto append_candidates = [&](std::optional<ConstraintValue> const& key,
-                                 std::unordered_set<TokenWME const*>& out) {
-        if (!left_hash_key_ || !key) {
-            for (auto const& [wme, item] : mem.left) out.insert(wme);
-            return;
-        }
-        if (auto const bucket = mem.left_index.find(*key); bucket != mem.left_index.end()) {
-            out.insert(bucket->second.begin(), bucket->second.end());
-        }
-        out.insert(mem.left_unindexed.begin(), mem.left_unindexed.end());
-    };
-
-    std::unordered_set<TokenWME const*> old_candidates;
-    std::unordered_set<TokenWME const*> new_candidates;
-    if (existed) append_candidates(old_key, old_candidates);
-    if (p_type != PropagationType::RETRACT) append_candidates(new_key, new_candidates);
-    auto affected = old_candidates;
-    affected.insert(new_candidates.begin(), new_candidates.end());
-
-    for (auto const* wme : affected) {
-        auto item_it = mem.left.find(wme);
-        if (item_it == mem.left.end()) continue;
-        auto& item = item_it->second;
-        size_t const old_match_count = item.matched_fact_ids.size();
-        if (existed) item.matched_fact_ids.erase(fact->id);
-        if (p_type != PropagationType::RETRACT && new_candidates.contains(wme)) {
-            Token token{item.wme, PropagationType::ASSERT};
-            if (check_all_join_conditions(session, token, *fact, join_constraints,
-                                          binding_to_token_idx, scalar_binding_to_field, &runtime_predicates)) {
-                item.matched_fact_ids.insert(fact->id);
+    if (!mem.left.empty()) {
+        auto append_candidates = [&](HashKeyLookup const& key,
+                                     std::unordered_set<TokenWME const*>& out) {
+            if (!left_hash_key_ || key.kind == HashKeyLookup::Kind::Missing) {
+                for (auto const& [wme, item] : mem.left) {
+                    (void)item;
+                    out.insert(wme);
+                }
+                return;
             }
+            if (key.kind == HashKeyLookup::Kind::Int64) {
+                if (auto const bucket = mem.left_i64_index.find(key.i64); bucket != mem.left_i64_index.end()) {
+                    bucket->second.for_each([&](TokenWME const* wme) { out.insert(wme); });
+                }
+                if (!mem.left_index.empty()) {
+                    ConstraintValue const probe(key.i64);
+                    if (auto const bucket = mem.left_index.find(probe); bucket != mem.left_index.end()) {
+                        out.insert(bucket->second.begin(), bucket->second.end());
+                    }
+                }
+            } else {
+                ConstraintValue const& val = *key.value_ptr();
+                if (auto const bucket = mem.left_index.find(val); bucket != mem.left_index.end()) {
+                    out.insert(bucket->second.begin(), bucket->second.end());
+                }
+                if (!mem.left_i64_index.empty()) {
+                    if (auto exact = try_exact_i64_from_value(val)) {
+                        if (auto const bucket = mem.left_i64_index.find(*exact); bucket != mem.left_i64_index.end()) {
+                            bucket->second.for_each([&](TokenWME const* wme) { out.insert(wme); });
+                        }
+                    }
+                }
+            }
+            out.insert(mem.left_unindexed.begin(), mem.left_unindexed.end());
+        };
+
+        std::unordered_set<TokenWME const*> old_candidates;
+        std::unordered_set<TokenWME const*> new_candidates;
+        if (existed) append_candidates(old_key, old_candidates);
+        if (p_type != PropagationType::RETRACT) append_candidates(new_key, new_candidates);
+        auto affected = old_candidates;
+        affected.insert(new_candidates.begin(), new_candidates.end());
+
+        for (auto const* wme : affected) {
+            auto item_it = mem.left.find(wme);
+            if (item_it == mem.left.end()) continue;
+            auto& item = item_it->second;
+            size_t const old_match_count = item.matched_fact_ids.size();
+            if (existed) item.matched_fact_ids.erase(fact->id);
+            if (p_type != PropagationType::RETRACT && new_candidates.contains(wme)) {
+                Token token{item.wme, PropagationType::ASSERT};
+                if (check_join(session, token, *fact)) {
+                    item.matched_fact_ids.insert(fact->id);
+                }
+            }
+            propagate_condition_transition(session, item.wme, old_match_count,
+                                           item.matched_fact_ids.size());
         }
-        propagate_condition_transition(session, item.wme, old_match_count,
-                                       item.matched_fact_ids.size());
     }
 
     if (existed) {
-        if (old_key) {
-            auto bucket = mem.right_index.find(*old_key);
+        if (old_key.kind == HashKeyLookup::Kind::Int64) {
+            auto bucket = mem.right_i64_index.find(old_key.i64);
+            if (bucket != mem.right_i64_index.end()) {
+                bucket->second.remove(fact);
+                if (bucket->second.empty()) mem.right_i64_index.erase(bucket);
+            }
+            mem.right_i64_keys.erase(fact->id);
+        } else if (old_key.kind == HashKeyLookup::Kind::General) {
+            auto bucket = mem.right_index.find(*old_key.value_ptr());
             if (bucket != mem.right_index.end()) {
                 remove_from_vector(bucket->second, fact);
                 if (bucket->second.empty()) mem.right_index.erase(bucket);
@@ -217,9 +497,13 @@ void BetaConditionNode::right_activate(StatefulSession& session, Fact* fact, Pro
         mem.right.erase(fact->id);
     } else {
         mem.right[fact->id] = fact;
-        if (left_hash_key_ && new_key) {
-            mem.right_index[*new_key].push_back(fact);
-            mem.right_keys.emplace(fact->id, *new_key);
+        if (left_hash_key_ && new_key.kind == HashKeyLookup::Kind::Int64) {
+            mem.right_i64_index[new_key.i64].push_back(fact);
+            mem.right_i64_keys.emplace(fact->id, new_key.i64);
+        } else if (left_hash_key_ && new_key.kind == HashKeyLookup::Kind::General) {
+            ConstraintValue const& val = *new_key.value_ptr();
+            mem.right_index[val].push_back(fact);
+            mem.right_keys.emplace(fact->id, val);
         } else if (left_hash_key_) {
             mem.right_unindexed.push_back(fact);
         }
@@ -227,6 +511,35 @@ void BetaConditionNode::right_activate(StatefulSession& session, Fact* fact, Pro
 }
 
 void BetaConditionNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
+    if (facts.empty()) return;
+    if (p_type == PropagationType::ASSERT) {
+        auto& mem = session.net_mem().beta_condition[mem_slot];
+        mem.right.reserve(mem.right.size() + facts.size());
+        if (left_hash_key_) {
+            mem.right_i64_index.reserve(mem.right_i64_index.size() + facts.size());
+            mem.right_i64_keys.reserve(mem.right_i64_keys.size() + facts.size());
+        }
+        if (mem.left.empty()) {
+            for (auto* fact : facts) {
+                if (!fact) continue;
+                mem.right[fact->id] = fact;
+                if (left_hash_key_) {
+                    auto const key = lookup_hash_key(session, fact);
+                    if (key.kind == HashKeyLookup::Kind::Int64) {
+                        mem.right_i64_index[key.i64].push_back(fact);
+                        mem.right_i64_keys.emplace(fact->id, key.i64);
+                    } else if (key.kind == HashKeyLookup::Kind::General) {
+                        ConstraintValue const& val = *key.value_ptr();
+                        mem.right_index[val].push_back(fact);
+                        mem.right_keys.emplace(fact->id, val);
+                    } else {
+                        mem.right_unindexed.push_back(fact);
+                    }
+                }
+            }
+            return;
+        }
+    }
     for (auto* fact : facts) right_activate(session, fact, p_type);
 }
 
@@ -263,6 +576,33 @@ BaseJoinNode::BaseJoinNode(NodeKind k,
     binding_to_token_idx_(std::move(bindings)),
     scalar_binding_to_field_(std::move(scalar_binding_fields)),
     runtime_predicates_(std::move(runtime_predicates)) {}
+
+void BaseJoinNode::set_fact_types(std::string const& right_type,
+                                  std::map<std::string, std::string> const& binding_types) {
+    if (!fact_types_initialized_) {
+        right_fact_type_ = right_type;
+        binding_to_fact_type_ = binding_types;
+        fact_types_initialized_ = true;
+        return;
+    }
+    if (right_fact_type_ != right_type) {
+        right_fact_type_.clear();
+    }
+    for (auto it = binding_to_fact_type_.begin(); it != binding_to_fact_type_.end();) {
+        auto other = binding_types.find(it->first);
+        if (other == binding_types.end() || other->second != it->second) {
+            it = binding_to_fact_type_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool BaseJoinNode::check_join(StatefulSession const& session, Token const& token, Fact const& fact) const {
+    g_join_checks.fetch_add(1, std::memory_order_relaxed);
+    return execute_rete_predicate(
+        join_program_, fact, session.fact_slots_for(&fact), &token, &session.net_mem().fact_slots);
+}
 
 void BaseJoinNode::propagate_assert(StatefulSession& session, Token const& token, Fact* fact,
                                     ChildMap& left_to_children) {
