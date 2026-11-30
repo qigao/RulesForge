@@ -28,25 +28,6 @@ void log_parsing_errors(ParsingResult const &result) {
   }
 }
 
-std::optional<std::string> resolve_import_to_path(std::string const &import_str,
-                                                  std::vector<std::string> const &base_dirs) {
-  std::string relative_path_str = import_str;
-  for (char &c : relative_path_str) {
-    if (c == '.') {
-      c = std::filesystem::path::preferred_separator;
-    }
-  }
-  relative_path_str += ".rfl";
-
-  for (auto const &base : base_dirs) {
-    std::filesystem::path full_path = std::filesystem::path(base) / relative_path_str;
-    if (std::filesystem::exists(full_path)) {
-      return full_path.string();
-    }
-  }
-  return std::nullopt;
-}
-
 parser_state parse_file_to_local_state(std::string const &file_path, ParsingResult &result) {
   parser_state local_state;
 
@@ -218,10 +199,6 @@ void discover_and_merge_files(std::string const &file_path, FileDiscoveryContext
   context.state.parsed_globals.insert(context.state.parsed_globals.end(),
                                       std::make_move_iterator(local_state.parsed_globals.begin()),
                                       std::make_move_iterator(local_state.parsed_globals.end()));
-  context.state.parsed_functions.insert(
-      context.state.parsed_functions.end(),
-      std::make_move_iterator(local_state.parsed_functions.begin()),
-      std::make_move_iterator(local_state.parsed_functions.end()));
 
   // Recurse for imports
   for (auto const &import_str : local_state.parsed_imports) {
@@ -284,8 +261,6 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const &input, Pa
     return KnowledgeBase::create(std::move(empty_state));
   }
 
-  auto t0 = std::chrono::high_resolution_clock::now();
-
   parser_state state = rfl_parse_lemon(input, source_name, result.errors);
   state.script_catalog = std::move(scripts);
   if (!result.errors.empty()) {
@@ -299,17 +274,10 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const &input, Pa
     return nullptr;
   }
 
-  auto t1 = std::chrono::high_resolution_clock::now();
-
-  auto t2 = t1; // No separate AST build phase with Lemon
-
   AstTransformer transformer(state);
   transformer.transform();
 
-  auto t3 = std::chrono::high_resolution_clock::now();
-
   SemanticAnalyzer analyzer(state, source_name);
-  // Call the two new methods in sequence instead of the old 'analyze()'
   if (!analyzer.build_and_analyze_declarations() || !analyzer.analyze_rules_and_queries()) {
     result.success = false;
     result.errors = analyzer.get_errors();
@@ -317,12 +285,9 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const &input, Pa
     return nullptr;
   }
 
-  auto t4 = std::chrono::high_resolution_clock::now();
-
   try {
     result.success = true;
-    auto kb = KnowledgeBase::create(std::move(state));
-    return kb;
+    return KnowledgeBase::create(std::move(state));
   } catch (std::exception const &e) {
     result.success = false;
     result.errors.push_back({.file_name = source_name,
@@ -407,100 +372,13 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::vector<std::string> con
   }
 }
 
-std::shared_ptr<KnowledgeBase> build_knowledge_base_from_csv(std::string const &csv_file_path,
-                                                             ParsingResult &result) {
-  DirectTableCompiler::reset_stats();
-  auto stats_before = DirectTableCompiler::get_stats();
-
-  // Step 1: Parse the CSV file into a structured DecisionTable object.
-  DecisionTable table = DecisionTableParser::parse(csv_file_path, result);
-  if (!result.success) {
-    return nullptr;
-  }
-
-  // Step 2: Compile the decision table into parser_state.
-  parser_state state = DirectTableCompiler::compile(table, csv_file_path, result.errors);
-  {
-    auto stats_after = DirectTableCompiler::get_stats();
-    logd("DecisionTableCompiler per-call stats: direct_success={}, parser_path_success={}, "
-         "parser_path_unknown_preamble={}, parser_path_declare_parse={}, "
-         "parser_path_query_parse={}, parser_path_salience_parse={}, parser_path_condition_parse={}",
-         stats_after.direct_success - stats_before.direct_success,
-         stats_after.parser_path_success - stats_before.parser_path_success,
-         stats_after.parser_path_unknown_preamble - stats_before.parser_path_unknown_preamble,
-         stats_after.parser_path_declare_parse - stats_before.parser_path_declare_parse,
-         stats_after.parser_path_query_parse - stats_before.parser_path_query_parse,
-         stats_after.parser_path_salience_parse - stats_before.parser_path_salience_parse,
-         stats_after.parser_path_condition_parse - stats_before.parser_path_condition_parse);
-  }
-  if (!result.errors.empty()) {
-    result.success = false;
-    log_parsing_errors(result);
-    return nullptr;
-  }
-  if (!resolve_schema_imports(state, schema_base_dirs_for_source(csv_file_path), result, csv_file_path)) {
-    log_parsing_errors(result);
-    return nullptr;
-  }
-  if (state.parsed_rules.empty() && state.parsed_queries.empty()
-      && state.parsed_functions.empty() && state.parsed_declarations.empty()
-      && state.parsed_globals.empty() && state.parsed_imports.empty()
-      && state.package_name.empty()) {
-    result.success = true;
-    parser_state empty_state;
-    return KnowledgeBase::create(std::move(empty_state));
-  }
-
-  AstTransformer transformer(state);
-  transformer.transform();
-
-  SemanticAnalyzer analyzer(state, csv_file_path);
-  if (!analyzer.build_and_analyze_declarations() || !analyzer.analyze_rules_and_queries()) {
-    result.success = false;
-    result.errors = analyzer.get_errors();
-    log_parsing_errors(result);
-    return nullptr;
-  }
-
-  try {
-    result.success = true;
-    return KnowledgeBase::create(std::move(state));
-  } catch (std::exception const &e) {
-    result.success = false;
-    result.errors.push_back({.file_name = csv_file_path,
-                             .message = "KnowledgeBase build failed: " + std::string(e.what())});
-    log_parsing_errors(result);
-    return nullptr;
-  }
-}
+namespace {
 
 std::shared_ptr<KnowledgeBase>
-build_knowledge_base_from_csv_string(std::string const &csv_content, ParsingResult &result,
-                                     std::string const &source_name) {
-  DirectTableCompiler::reset_stats();
-  auto stats_before = DirectTableCompiler::get_stats();
-
-  // Step 1: Parse the CSV string into a structured DecisionTable object.
-  DecisionTable table = DecisionTableParser::parse_string(csv_content, source_name, result);
-  if (!result.success) {
-    return nullptr;
-  }
-
-  // Step 2: Compile the decision table into parser_state.
-  parser_state state = DirectTableCompiler::compile(table, source_name, result.errors);
-  {
-    auto stats_after = DirectTableCompiler::get_stats();
-    logd("DecisionTableCompiler per-call stats: direct_success={}, parser_path_success={}, "
-         "parser_path_unknown_preamble={}, parser_path_declare_parse={}, "
-         "parser_path_query_parse={}, parser_path_salience_parse={}, parser_path_condition_parse={}",
-         stats_after.direct_success - stats_before.direct_success,
-         stats_after.parser_path_success - stats_before.parser_path_success,
-         stats_after.parser_path_unknown_preamble - stats_before.parser_path_unknown_preamble,
-         stats_after.parser_path_declare_parse - stats_before.parser_path_declare_parse,
-         stats_after.parser_path_query_parse - stats_before.parser_path_query_parse,
-         stats_after.parser_path_salience_parse - stats_before.parser_path_salience_parse,
-         stats_after.parser_path_condition_parse - stats_before.parser_path_condition_parse);
-  }
+build_knowledge_base_from_table(DecisionTable const &table,
+                                std::string const &source_name,
+                                ParsingResult &result) {
+  parser_state state = DecisionTableCompiler::compile(table, source_name, result.errors);
   if (!result.errors.empty()) {
     result.success = false;
     log_parsing_errors(result);
@@ -511,9 +389,8 @@ build_knowledge_base_from_csv_string(std::string const &csv_content, ParsingResu
     return nullptr;
   }
   if (state.parsed_rules.empty() && state.parsed_queries.empty()
-      && state.parsed_functions.empty() && state.parsed_declarations.empty()
-      && state.parsed_globals.empty() && state.parsed_imports.empty()
-      && state.package_name.empty()) {
+      && state.parsed_declarations.empty() && state.parsed_globals.empty()
+      && state.parsed_imports.empty() && state.package_name.empty()) {
     result.success = true;
     parser_state empty_state;
     return KnowledgeBase::create(std::move(empty_state));
@@ -540,4 +417,25 @@ build_knowledge_base_from_csv_string(std::string const &csv_content, ParsingResu
     log_parsing_errors(result);
     return nullptr;
   }
+}
+
+} // namespace
+
+std::shared_ptr<KnowledgeBase> build_knowledge_base_from_csv(std::string const &csv_file_path,
+                                                             ParsingResult &result) {
+  DecisionTable table = DecisionTableParser::parse(csv_file_path, result);
+  if (!result.success) {
+    return nullptr;
+  }
+  return build_knowledge_base_from_table(table, csv_file_path, result);
+}
+
+std::shared_ptr<KnowledgeBase>
+build_knowledge_base_from_csv_string(std::string const &csv_content, ParsingResult &result,
+                                     std::string const &source_name) {
+  DecisionTable table = DecisionTableParser::parse_string(csv_content, source_name, result);
+  if (!result.success) {
+    return nullptr;
+  }
+  return build_knowledge_base_from_table(table, source_name, result);
 }

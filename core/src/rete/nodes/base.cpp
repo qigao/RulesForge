@@ -36,12 +36,6 @@ void ReteNode::add_child(std::shared_ptr<ReteNode> const& child) {
     }
 }
 
-void ReteNode::add_parent(std::shared_ptr<ReteNode> const& parent) {
-    if (parent) {
-        parents.push_back(parent);
-    }
-}
-
 // --- BetaConditionNode ---
 BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> const& joins,
                                      std::map<std::string, int> const& bindings,
@@ -271,18 +265,15 @@ BaseJoinNode::BaseJoinNode(NodeKind k,
     runtime_predicates_(std::move(runtime_predicates)) {}
 
 void BaseJoinNode::propagate_assert(StatefulSession& session, Token const& token, Fact* fact,
-                                    ChildMap& left_to_children,
-                                    RightChildMap& /*right_to_children*/) {
+                                    ChildMap& left_to_children) {
     auto new_wme = session.get_or_create_wme(token.wme, fact);
     left_to_children[token.wme].push_back(new_wme);
-    // PHREAK: skip right_to_children — retract finds WMEs via left_to_children scan
     Token new_token{new_wme, PropagationType::ASSERT};
     for (auto* c : children_raw) { c->left_activate(session, new_token); }
 }
 
 void BaseJoinNode::propagate_retract(StatefulSession& session, TokenWME const* wme, Fact* fact,
-                                     ChildMap& left_to_children,
-                                     RightChildMap& /*right_to_children*/) {
+                                     ChildMap& left_to_children) {
     auto it_left = left_to_children.find(wme);
     if (it_left == left_to_children.end()) return;
 

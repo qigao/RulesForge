@@ -744,8 +744,8 @@ std::string RhsParser::Parser::parse_term() {
 std::vector<CompiledAction> RhsParser::parse(
     std::string const &rhs_code,
     std::map<std::string, int> const &bindings,
-    std::unordered_set<std::string> const &globals,
-    std::string *error_out) {
+    std::string *error_out,
+    std::unordered_set<std::string> const &globals) {
 
   Parser parser(rhs_code, bindings, globals);
   auto actions = parser.parse();
@@ -755,13 +755,6 @@ std::vector<CompiledAction> RhsParser::parse(
   }
 
   return actions;
-}
-
-std::vector<CompiledAction> RhsParser::parse(std::string const &rhs_code,
-                                             std::map<std::string, int> const &bindings,
-                                             std::string *error_out) {
-  static std::unordered_set<std::string> const kNoGlobals;
-  return parse(rhs_code, bindings, kNoGlobals, error_out);
 }
 
 } // namespace rulesforge

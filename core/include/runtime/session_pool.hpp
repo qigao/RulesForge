@@ -115,9 +115,11 @@ public:
     // Priming may invoke application predicates. Never run it under the
     // pool mutex; the reserved slot cannot be returned a second time.
     auto replacement = kb_->create_session();
+    std::unique_ptr<StatefulSession> retired;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       available_.push(returning); // Allocation can fail before publication.
+      retired = std::move(returning->session);
       returning->session = std::move(replacement);
       returning->state = SlotState::Available;
       attempt.slot = nullptr;
@@ -174,6 +176,14 @@ public:
     if (session_) {
       pool_.release(session_);
     }
+  }
+
+  void release() {
+    if (!session_) {
+      return;
+    }
+    pool_.release(session_);
+    session_ = nullptr;
   }
 
   // Non-copyable

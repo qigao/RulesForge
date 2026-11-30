@@ -138,7 +138,7 @@ std::string KnowledgeBase::rhs_backend_summary_text() const {
     if (rhs_backend_plan_) {
         return rhs_backend_plan_->format_summary();
     }
-    return "RHS backend summary: cpp_action_plan_available=false, rule_coverage=0, cpp_action_plan_rules=0, compile_error_rules=0, commands=0, conditions=0, lowering_errors=rhs_backend_plan_unavailable";
+    return "RHS plan summary: rules=0, compiled_rules=0, compile_error_rules=0, commands=0, conditions=0, lowering_errors=none";
 }
 
 std::string KnowledgeBase::rhs_backend_debug_dump() const {
@@ -338,7 +338,7 @@ void KnowledgeBase::build(parser_state&& state) {
         processed_rules_[index].rhs_plan_index = index;
     logd("KnowledgeBase::build -> {}", rhs_backend_plan_->format_summary());
     for (auto const& coverage : rhs_backend_plan_->coverages()) {
-        if (coverage.backend == rulesforge::RhsBackendKind::CompileError) {
+        if (coverage.compile_failed) {
             std::ostringstream message;
             message << "RHS backend lowering failed for rule '" << coverage.rule_name << "'";
             if (!coverage.lowering_errors.empty()) {
@@ -467,14 +467,9 @@ void KnowledgeBase::compile_network() {
         }
     }
 
-    // Build PHREAK skeleton metadata (segments/paths). This is structural-only for now.
-    compiled_network_->build_phreak_skeleton();
-
-    logd("KnowledgeBase::compile_network -> Done. Total nodes: {}, mem_slots: alpha={} seg={} path={} hj={} cpj={} bc={} acc={} t={} qt={} ev={} un={} win={}",
+    logd("KnowledgeBase::compile_network -> Done. Total nodes: {}, mem_slots: alpha={} hj={} cpj={} bc={} acc={} t={} qt={} ev={} un={} win={}",
          compiled_network_->all_nodes.size(),
          compiled_network_->mem_slot_counts.alpha,
-         compiled_network_->mem_slot_counts.segment,
-         compiled_network_->mem_slot_counts.path,
          compiled_network_->mem_slot_counts.hashed_join,
          compiled_network_->mem_slot_counts.cross_product_join,
          compiled_network_->mem_slot_counts.beta_condition,

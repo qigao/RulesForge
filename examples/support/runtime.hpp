@@ -6,6 +6,7 @@
 #include <cmath>
 #include <compare>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <span>
 #include <stdexcept>
@@ -129,7 +130,8 @@ struct Session {
     Session& operator=(Session const&) = delete;
     ~Session() { release(ruleforge_session_destroy(handle)); }
     void insert(char const* type, char const* json) {
-        require(ruleforge_session_add_fact_json(handle, type, json, nullptr));
+        require(ruleforge_session_add_facts(handle, type, RULES_FORGE_FORMAT_JSON, json,
+                                            std::strlen(json), nullptr, 0, nullptr, nullptr));
     }
     void fire() {
         int fired = 0;

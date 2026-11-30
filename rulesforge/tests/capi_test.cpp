@@ -216,9 +216,9 @@ suite("CAPI") {
                 "string name; }");
             char const* json = R"({"legacy-id":7,"name":"alpha"})";
             ruleforge_data_bind_object_t object = nullptr;
-            check_equal(ruleforge_data_bind_object_from_json(
-                             schema_path.string().c_str(), "Item", json,
-                             std::strlen(json), &object),
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "Item", RULES_FORGE_FORMAT_JSON, json,
+                             std::strlen(json), 0, &object),
                          RULES_FORGE_OK);
             check_not_null(object);
             check_equal(ruleforge_data_bind_object_get_type_name(object), "Item");
@@ -230,51 +230,52 @@ suite("CAPI") {
             object = nullptr;
             std::filesystem::remove(schema_path);
 
-            char* serialized = nullptr;
+            void* raw_serialized = nullptr;
             size_t serialized_len = 0;
-            check_equal(ruleforge_data_bind_object_serialize_json(
-                             clone, &serialized, &serialized_len), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_serialize(
+                             clone, RULES_FORGE_FORMAT_JSON, &raw_serialized, &serialized_len), RULES_FORGE_OK);
+            char* serialized = static_cast<char*>(raw_serialized);
             check_not_null(serialized);
             check_equal(serialized_len, std::strlen(serialized));
             check_contains(serialized, "\"item-id\":7");
             check(std::strstr(serialized, "\"legacy-id\"") == nullptr);
             check(std::strstr(serialized, "\"id\":") == nullptr);
-            ruleforge_data_bind_serialized_free(serialized);
+            ruleforge_data_bind_buffer_free(raw_serialized);
 
-            serialized = nullptr;
-            check_equal(ruleforge_data_bind_object_serialize_yaml(
-                             clone, &serialized, nullptr), RULES_FORGE_OK);
-            check_contains(serialized, "alpha");
-            ruleforge_data_bind_serialized_free(serialized);
+            raw_serialized = nullptr;
+            check_equal(ruleforge_data_bind_object_serialize(
+                             clone, RULES_FORGE_FORMAT_YAML, &raw_serialized, nullptr), RULES_FORGE_OK);
+            check_contains(static_cast<char*>(raw_serialized), "alpha");
+            ruleforge_data_bind_buffer_free(raw_serialized);
 
-            serialized = nullptr;
-            check_equal(ruleforge_data_bind_object_serialize_xml(
-                             clone, &serialized, nullptr), RULES_FORGE_OK);
-            check_contains(serialized, "<item-id>7</item-id>");
-            ruleforge_data_bind_serialized_free(serialized);
+            raw_serialized = nullptr;
+            check_equal(ruleforge_data_bind_object_serialize(
+                             clone, RULES_FORGE_FORMAT_XML, &raw_serialized, nullptr), RULES_FORGE_OK);
+            check_contains(static_cast<char*>(raw_serialized), "<item-id>7</item-id>");
+            ruleforge_data_bind_buffer_free(raw_serialized);
 
-            uint8_t* binary = nullptr;
+            void* binary = nullptr;
             size_t binary_len = 0;
-            check_equal(ruleforge_data_bind_object_serialize_binary(
-                             clone, &binary, &binary_len), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_serialize(
+                             clone, RULES_FORGE_FORMAT_BINARY, &binary, &binary_len), RULES_FORGE_OK);
             check_not_null(binary);
             check_greater(binary_len, 0);
-            ruleforge_data_bind_binary_free(binary);
+            ruleforge_data_bind_buffer_free(binary);
 
             std::string sink_output;
-            check_equal(ruleforge_data_bind_object_write_json(
-                             clone, append_serialized_bytes, &sink_output), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_write(
+                             clone, RULES_FORGE_FORMAT_JSON, append_serialized_bytes, &sink_output), RULES_FORGE_OK);
             check_contains(sink_output.c_str(), "\"name\":\"alpha\"");
             sink_output.clear();
-            check_equal(ruleforge_data_bind_object_write_yaml(
-                             clone, append_serialized_bytes, &sink_output), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_write(
+                             clone, RULES_FORGE_FORMAT_YAML, append_serialized_bytes, &sink_output), RULES_FORGE_OK);
             check_contains(sink_output.c_str(), "alpha");
             sink_output.clear();
-            check_equal(ruleforge_data_bind_object_write_xml(
-                             clone, append_serialized_bytes, &sink_output), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_write(
+                             clone, RULES_FORGE_FORMAT_XML, append_serialized_bytes, &sink_output), RULES_FORGE_OK);
             check_contains(sink_output.c_str(), "<name>alpha</name>");
-            check_equal(ruleforge_data_bind_object_write_json(
-                             clone, reject_serialized_bytes, nullptr),
+            check_equal(ruleforge_data_bind_object_write(
+                             clone, RULES_FORGE_FORMAT_JSON, reject_serialized_bytes, nullptr),
                          RULES_FORGE_ERROR_GENERIC);
             check_contains(ruleforge_get_last_error_message(), "writer");
 
@@ -297,41 +298,41 @@ suite("CAPI") {
             char const* csv = "id\n4\n";
 
             ruleforge_data_bind_object_t objects[4] = {};
-            check_equal(ruleforge_data_bind_object_from_binary(
-                             schema_path.string().c_str(), "Item", binary,
-                             sizeof(binary), &objects[0]), RULES_FORGE_OK);
-            check_equal(ruleforge_data_bind_object_from_yaml(
-                             schema_path.string().c_str(), "Item", yaml,
-                             std::strlen(yaml), &objects[1]), RULES_FORGE_OK);
-            check_equal(ruleforge_data_bind_object_from_xml(
-                             schema_path.string().c_str(), "Item", xml,
-                             std::strlen(xml), &objects[2]), RULES_FORGE_OK);
-            check_equal(ruleforge_data_bind_object_from_csv(
-                             schema_path.string().c_str(), "Item", csv,
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "Item", RULES_FORGE_FORMAT_BINARY, binary,
+                             sizeof(binary), 0, &objects[0]), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "Item", RULES_FORGE_FORMAT_YAML, yaml,
+                             std::strlen(yaml), 0, &objects[1]), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "Item", RULES_FORGE_FORMAT_XML, xml,
+                             std::strlen(xml), 0, &objects[2]), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "Item", RULES_FORGE_FORMAT_CSV, csv,
                              std::strlen(csv), 0, &objects[3]), RULES_FORGE_OK);
 
             for (int i = 0; i < 4; ++i) {
                 check_not_null(objects[i]);
-                char* json = nullptr;
-                check_equal(ruleforge_data_bind_object_serialize_json(
-                                 objects[i], &json, nullptr), RULES_FORGE_OK);
+                void* json = nullptr;
+                check_equal(ruleforge_data_bind_object_serialize(
+                                 objects[i], RULES_FORGE_FORMAT_JSON, &json, nullptr), RULES_FORGE_OK);
                 std::string expected = "\"id\":" + std::to_string(i + 1);
-                check_contains(json, expected.c_str());
-                ruleforge_data_bind_serialized_free(json);
+                check_contains(static_cast<char*>(json), expected.c_str());
+                ruleforge_data_bind_buffer_free(json);
 
-                char* csv_output = nullptr;
-                check_equal(ruleforge_data_bind_object_serialize_csv(
-                                 objects[i], &csv_output, nullptr), RULES_FORGE_OK);
-                check_contains(csv_output, "id");
-                ruleforge_data_bind_serialized_free(csv_output);
+                void* csv_output = nullptr;
+                check_equal(ruleforge_data_bind_object_serialize(
+                                 objects[i], RULES_FORGE_FORMAT_CSV, &csv_output, nullptr), RULES_FORGE_OK);
+                check_contains(static_cast<char*>(csv_output), "id");
+                ruleforge_data_bind_buffer_free(csv_output);
 
-                uint8_t* binary_output = nullptr;
+                void* binary_output = nullptr;
                 size_t binary_len = 0;
-                check_equal(ruleforge_data_bind_object_serialize_binary(
-                                 objects[i], &binary_output, &binary_len), RULES_FORGE_OK);
+                check_equal(ruleforge_data_bind_object_serialize(
+                                 objects[i], RULES_FORGE_FORMAT_BINARY, &binary_output, &binary_len), RULES_FORGE_OK);
                 check_equal(binary_len, 4);
                 check_not_null(binary_output);
-                ruleforge_data_bind_binary_free(binary_output);
+                ruleforge_data_bind_buffer_free(binary_output);
                 check_equal(ruleforge_data_bind_object_destroy(objects[i]), RULES_FORGE_OK);
             }
             std::filesystem::remove(schema_path);
@@ -378,10 +379,16 @@ suite("CAPI") {
 
             ruleforge_stateful_session_t session = nullptr;
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
-            ruleforge_fact_t fact = nullptr;
-            check_equal(ruleforge_session_add_fact_json(
-                             session, "Order", R"({"legacy-id":7,"side":"Sell"})", &fact),
+            ruleforge_fact_t* inserted_facts = nullptr;
+            int inserted_count = 0;
+            char const* order_json = R"({"legacy-id":7,"side":"Sell"})";
+            check_equal(ruleforge_session_add_facts(
+                             session, "Order", RULES_FORGE_FORMAT_JSON, order_json,
+                             std::strlen(order_json), nullptr, 0, &inserted_facts, &inserted_count),
                          RULES_FORGE_OK);
+            check_equal(inserted_count, 1);
+            ruleforge_fact_t fact = inserted_facts ? inserted_facts[0] : nullptr;
+            ruleforge_fact_array_free(inserted_facts);
             check_not_null(fact);
 
             auto const* internal_fact = reinterpret_cast<Fact const*>(fact);
@@ -411,8 +418,8 @@ suite("CAPI") {
             check_equal(enum_value, 2);
 
             enum_name[0] = '\0';
-            check_equal(ruleforge_fact_get_enum_name(
-                             fact, "side", enum_name, sizeof(enum_name), &enum_name_len),
+            check_equal(ruleforge_fact_get_field_as_enum(
+                             fact, "side", enum_name, sizeof(enum_name), &enum_name_len, nullptr),
                          RULES_FORGE_OK);
             check_equal(enum_name, "Sell");
 
@@ -517,9 +524,9 @@ end
 
             char const* json = R"({"value":17})";
             ruleforge_data_bind_object_t object = nullptr;
-            check_equal(ruleforge_data_bind_object_from_json(
-                             schema_path.string().c_str(), "ObjectFact", json,
-                             std::strlen(json), &object), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "ObjectFact", RULES_FORGE_FORMAT_JSON,
+                             json, std::strlen(json), 0, &object), RULES_FORGE_OK);
             ruleforge_stateful_session_t session = nullptr;
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             ruleforge_fact_t fact = nullptr;
@@ -527,11 +534,11 @@ end
                              session, object, &fact), RULES_FORGE_OK);
             check_not_null(fact);
 
-            char* serialized = nullptr;
-            check_equal(ruleforge_data_bind_object_serialize_json(
-                             object, &serialized, nullptr), RULES_FORGE_OK);
-            check_contains(serialized, "\"value\":17");
-            ruleforge_data_bind_serialized_free(serialized);
+            void* serialized = nullptr;
+            check_equal(ruleforge_data_bind_object_serialize(
+                             object, RULES_FORGE_FORMAT_JSON, &serialized, nullptr), RULES_FORGE_OK);
+            check_contains(static_cast<char*>(serialized), "\"value\":17");
+            ruleforge_data_bind_buffer_free(serialized);
             check_equal(ruleforge_data_bind_object_destroy(object), RULES_FORGE_OK);
 
             int64_t value = 0;
@@ -576,14 +583,24 @@ end
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             check_not_null(session);
 
-            ruleforge_fact_t fact = nullptr;
+            char const* customer_json = R"({"name":"Alice","age":30,"score":98.5})";
+            ruleforge_fact_t* inserted_facts = nullptr;
+            int inserted_count = 0;
             check_equal(
-                ruleforge_session_add_fact_json(
+                ruleforge_session_add_facts(
                     session,
                     "Customer",
-                    R"({"name":"Alice","age":30,"score":98.5})",
-                    &fact),
+                    RULES_FORGE_FORMAT_JSON,
+                    customer_json,
+                    std::strlen(customer_json),
+                    nullptr,
+                    0,
+                    &inserted_facts,
+                    &inserted_count),
                 RULES_FORGE_OK);
+            check_equal(inserted_count, 1);
+            ruleforge_fact_t fact = inserted_facts ? inserted_facts[0] : nullptr;
+            ruleforge_fact_array_free(inserted_facts);
             check_not_null(fact);
 
             int64_t age = 0;
@@ -624,8 +641,8 @@ end
             ruleforge_stateful_session_t session = nullptr;
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_json_create(
-                             session, "Customer", &stream),
+            check_equal(ruleforge_data_bind_stream_create(
+                             session, "Customer", RULES_FORGE_FORMAT_JSON, nullptr, 0, &stream),
                          RULES_FORGE_OK);
             check_not_null(stream);
             check_equal(ruleforge_session_destroy(session), RULES_FORGE_ERROR_INVALID_ARGUMENT);
@@ -692,9 +709,10 @@ end
             check_equal(ruleforge_session_create(kb, &complete_session), RULES_FORGE_OK);
             ruleforge_fact_t* complete_facts = nullptr;
             int complete_count = 0;
-            check_equal(ruleforge_session_add_facts_json_path(
-                             complete_session, "Customer",
-                             json, json_path, &complete_facts, &complete_count),
+            check_equal(ruleforge_session_add_facts(
+                             complete_session, "Customer", RULES_FORGE_FORMAT_JSON,
+                             json, std::strlen(json), json_path, 1,
+                             &complete_facts, &complete_count),
                          RULES_FORGE_OK);
             check_equal(complete_count, 2);
             check_equal(ruleforge_session_get_fact_count(complete_session), 2);
@@ -710,9 +728,9 @@ end
             ruleforge_stateful_session_t stream_session = nullptr;
             check_equal(ruleforge_session_create(kb, &stream_session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_json_path_all_create(
-                             stream_session, "Customer",
-                             json_path, &stream), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_stream_create(
+                             stream_session, "Customer", RULES_FORGE_FORMAT_JSON,
+                             json_path, 1, &stream), RULES_FORGE_OK);
             size_t split = std::strlen(json) / 2;
             check_equal(ruleforge_data_bind_stream_feed(stream, json, split), RULES_FORGE_OK);
             check_equal(ruleforge_data_bind_stream_feed(
@@ -734,16 +752,20 @@ end
 
             ruleforge_stateful_session_t first_session = nullptr;
             check_equal(ruleforge_session_create(kb, &first_session), RULES_FORGE_OK);
-            ruleforge_fact_t first = nullptr;
-            check_equal(ruleforge_session_add_fact_json_path(
-                             first_session, "Customer",
-                             json, json_path, &first), RULES_FORGE_OK);
-            check_not_null(first);
+            ruleforge_fact_t* first_facts = nullptr;
+            int first_count = 0;
+            check_equal(ruleforge_session_add_facts(
+                             first_session, "Customer", RULES_FORGE_FORMAT_JSON,
+                             json, std::strlen(json), json_path, 0,
+                             &first_facts, &first_count), RULES_FORGE_OK);
+            check_equal(first_count, 1);
+            check_not_null(first_facts);
             char name[16] = {0};
             size_t name_length = 0;
             check_equal(ruleforge_fact_get_field_as_string(
-                             first, "name", name, sizeof(name), &name_length), RULES_FORGE_OK);
+                             first_facts[0], "name", name, sizeof(name), &name_length), RULES_FORGE_OK);
             check_equal(name, "Alice");
+            ruleforge_fact_array_free(first_facts);
 
             check_equal(ruleforge_query_result_destroy(stream_query), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_destroy(complete_query), RULES_FORGE_OK);
@@ -776,11 +798,15 @@ end
             char const* root_yaml = "name: Alice\nage: 30\n";
             ruleforge_stateful_session_t root_session = nullptr;
             check_equal(ruleforge_session_create(kb, &root_session), RULES_FORGE_OK);
-            ruleforge_fact_t root_fact = nullptr;
-            check_equal(ruleforge_session_add_fact_yaml(
-                             root_session, "Customer",
-                             root_yaml, &root_fact), RULES_FORGE_OK);
-            check_not_null(root_fact);
+            ruleforge_fact_t* root_facts = nullptr;
+            int root_count = 0;
+            check_equal(ruleforge_session_add_facts(
+                             root_session, "Customer", RULES_FORGE_FORMAT_YAML,
+                             root_yaml, std::strlen(root_yaml), nullptr, 0,
+                             &root_facts, &root_count), RULES_FORGE_OK);
+            check_equal(root_count, 1);
+            check_not_null(root_facts);
+            ruleforge_fact_array_free(root_facts);
 
             char const* yaml =
                 "customers:\n"
@@ -797,31 +823,37 @@ end
             check_equal(ruleforge_session_create(kb, &complete_session), RULES_FORGE_OK);
             ruleforge_fact_t* complete_facts = nullptr;
             int complete_count = 0;
-            check_equal(ruleforge_session_add_facts_yaml_path(
-                             complete_session, "Customer",
-                             yaml, yaml_path, &complete_facts, &complete_count),
+            check_equal(ruleforge_session_add_facts(
+                             complete_session, "Customer", RULES_FORGE_FORMAT_YAML,
+                             yaml, std::strlen(yaml), yaml_path, 1,
+                             &complete_facts, &complete_count),
                          RULES_FORGE_OK);
             check_equal(complete_count, 2);
 
             ruleforge_stateful_session_t first_session = nullptr;
             check_equal(ruleforge_session_create(kb, &first_session), RULES_FORGE_OK);
-            ruleforge_fact_t first_fact = nullptr;
-            check_equal(ruleforge_session_add_fact_yaml_path(
-                             first_session, "Customer",
-                             yaml, yaml_path, &first_fact), RULES_FORGE_OK);
+            ruleforge_fact_t* first_facts = nullptr;
+            int first_count = 0;
+            check_equal(ruleforge_session_add_facts(
+                             first_session, "Customer", RULES_FORGE_FORMAT_YAML,
+                             yaml, std::strlen(yaml), yaml_path, 0,
+                             &first_facts, &first_count), RULES_FORGE_OK);
+            check_equal(first_count, 1);
+            check_not_null(first_facts);
             char name[16] = {0};
             size_t name_length = 0;
             check_equal(ruleforge_fact_get_field_as_string(
-                             first_fact, "name", name, sizeof(name), &name_length),
+                             first_facts[0], "name", name, sizeof(name), &name_length),
                          RULES_FORGE_OK);
             check_equal(name, "Alice");
+            ruleforge_fact_array_free(first_facts);
 
             ruleforge_stateful_session_t stream_session = nullptr;
             check_equal(ruleforge_session_create(kb, &stream_session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_yaml_path_all_create(
-                             stream_session, "Customer",
-                             yaml_path, &stream), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_stream_create(
+                             stream_session, "Customer", RULES_FORGE_FORMAT_YAML,
+                             yaml_path, 1, &stream), RULES_FORGE_OK);
             size_t split = std::strlen(yaml) / 2;
             check_equal(ruleforge_data_bind_stream_feed(stream, yaml, split), RULES_FORGE_OK);
             check_equal(ruleforge_data_bind_stream_feed(
@@ -894,12 +926,7 @@ end
                 ruleforge_session_set_validation_mode(session, RULES_FORGE_VALIDATION_STRICT),
                 RULES_FORGE_OK);
 
-            ruleforge_fact_t fact = nullptr;
-            check_equal(
-                ruleforge_session_add_fact_json(
-                    session,
-                    "ScalarFact",
-                    R"({
+            char const* scalar_json = R"({
                         "id":"01890f3e-5c5a-7cc2-9f2b-8b7f47f0c001",
                         "counter":18446744073709551615,
                         "raw":"Az",
@@ -911,9 +938,25 @@ end
                         "sequence":"000123456789012345678901234567890",
                         "total":{"amount":"123.4500","currency":"USD"},
                         "active":true
-                    })",
-                    &fact),
+                    })";
+            ruleforge_fact_t* facts = nullptr;
+            int loaded = 0;
+            check_equal(
+                ruleforge_session_add_facts(
+                    session,
+                    "ScalarFact",
+                    RULES_FORGE_FORMAT_JSON,
+                    scalar_json,
+                    std::strlen(scalar_json),
+                    nullptr,
+                    0,
+                    &facts,
+                    &loaded),
                 RULES_FORGE_OK);
+            check_equal(loaded, 1);
+            check_not_null(facts);
+            ruleforge_fact_t fact = facts[0];
+            ruleforge_fact_array_free(facts);
             check_not_null(fact);
 
             auto const* internal_fact = reinterpret_cast<Fact const*>(fact);
@@ -1049,11 +1092,17 @@ end
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             check_not_null(session);
 
+            char const* task_json = R"({"client_id":"rules-client","username":"alice"})";
             check_equal(
-                ruleforge_session_add_fact_json(
+                ruleforge_session_add_facts(
                     session,
                     "MqttSubscribeTask",
-                    R"({"client_id":"rules-client","username":"alice"})",
+                    RULES_FORGE_FORMAT_JSON,
+                    task_json,
+                    std::strlen(task_json),
+                    nullptr,
+                    0,
+                    nullptr,
                     nullptr),
                 RULES_FORGE_OK);
 
@@ -1112,15 +1161,24 @@ end
             write_u32_le(payload, 4, 200);
             write_u32_le(payload, 8, 300);
 
-            ruleforge_fact_t fact = nullptr;
+            ruleforge_fact_t* facts = nullptr;
+            int loaded = 0;
             check_equal(
-                ruleforge_session_add_fact_binary(
+                ruleforge_session_add_facts(
                     session,
                     "BinaryFact",
+                    RULES_FORGE_FORMAT_BINARY,
                     payload,
                     sizeof(payload),
-                    &fact),
+                    nullptr,
+                    0,
+                    &facts,
+                    &loaded),
                 RULES_FORGE_OK);
+            check_equal(loaded, 1);
+            check_not_null(facts);
+            ruleforge_fact_t fact = facts[0];
+            ruleforge_fact_array_free(facts);
             check_not_null(fact);
 
             int64_t c = 0;
@@ -1171,10 +1229,14 @@ end
             ruleforge_fact_t* facts = nullptr;
             int loaded = 0;
             check_equal(
-                ruleforge_session_add_facts_csv(
+                ruleforge_session_add_facts(
                     session,
                     "Customer",
+                    RULES_FORGE_FORMAT_CSV,
                     csv,
+                    std::strlen(csv),
+                    nullptr,
+                    1,
                     &facts,
                     &loaded),
                 RULES_FORGE_OK);
@@ -1217,8 +1279,9 @@ end
             ruleforge_stateful_session_t session = nullptr;
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_csv_all_create(
-                             session, "Customer", &stream),
+            check_equal(ruleforge_data_bind_stream_create(
+                             session, "Customer", RULES_FORGE_FORMAT_CSV,
+                             nullptr, 1, &stream),
                          RULES_FORGE_OK);
             char const* head = "name,age,score\nAli";
             char const* tail = "ce,30,98.5\nBob,17,70.0\n";
@@ -1268,9 +1331,10 @@ end
             check_equal(ruleforge_session_create(kb, &complete_session), RULES_FORGE_OK);
             ruleforge_fact_t* complete_facts = nullptr;
             int complete_count = 0;
-            check_equal(ruleforge_session_add_facts_csv_path(
-                             complete_session, "Customer",
-                             csv, csv_path, &complete_facts, &complete_count),
+            check_equal(ruleforge_session_add_facts(
+                             complete_session, "Customer", RULES_FORGE_FORMAT_CSV,
+                             csv, std::strlen(csv), csv_path, 1,
+                             &complete_facts, &complete_count),
                          RULES_FORGE_OK);
             check_equal(complete_count, 2);
             check_equal(ruleforge_session_get_fact_count(complete_session), 2);
@@ -1282,9 +1346,9 @@ end
             ruleforge_stateful_session_t stream_session = nullptr;
             check_equal(ruleforge_session_create(kb, &stream_session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_csv_path_create(
-                             stream_session, "Customer",
-                             csv_path, &stream), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_stream_create(
+                             stream_session, "Customer", RULES_FORGE_FORMAT_CSV,
+                             csv_path, 1, &stream), RULES_FORGE_OK);
             size_t split = std::strlen(csv) / 2;
             check_equal(ruleforge_data_bind_stream_feed(stream, csv, split), RULES_FORGE_OK);
             check_equal(ruleforge_data_bind_stream_feed(
@@ -1330,8 +1394,8 @@ end
             ruleforge_stateful_session_t session = nullptr;
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_json_create(
-                             session, "Customer", &stream),
+            check_equal(ruleforge_data_bind_stream_create(
+                             session, "Customer", RULES_FORGE_FORMAT_JSON, nullptr, 0, &stream),
                          RULES_FORGE_OK);
             char const* invalid = R"({"name":"Alice","age":})";
             ruleforge_status_t feed_status =
@@ -1388,11 +1452,14 @@ end
             ruleforge_fact_t* facts = nullptr;
             int loaded = 0;
             check_equal(
-                ruleforge_session_add_facts_xml(
+                ruleforge_session_add_facts(
                     session,
                     "Order",
+                    RULES_FORGE_FORMAT_XML,
                     xml,
+                    std::strlen(xml),
                     "//order",
+                    1,
                     &facts,
                     &loaded),
                 RULES_FORGE_OK);
@@ -1416,9 +1483,9 @@ end
             ruleforge_stateful_session_t stream_session = nullptr;
             check_equal(ruleforge_session_create(kb, &stream_session), RULES_FORGE_OK);
             ruleforge_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_data_bind_stream_xml_path_all_create(
-                             stream_session, "Order",
-                             "//order", &stream), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_stream_create(
+                             stream_session, "Order", RULES_FORGE_FORMAT_XML,
+                             "//order", 1, &stream), RULES_FORGE_OK);
             size_t split = std::strlen(xml) / 2;
             check_equal(ruleforge_data_bind_stream_feed(stream, xml, split), RULES_FORGE_OK);
             check_equal(ruleforge_data_bind_stream_feed(
@@ -1472,9 +1539,10 @@ end
 
             const char* fact_type = "Fact";
             const char* fact_json = R"({"id": 1})";
-            check_equal(ruleforge_session_add_fact_json(
-                             session, fact_type, fact_json,
-                             nullptr),
+            check_equal(ruleforge_session_add_facts(
+                             session, fact_type, RULES_FORGE_FORMAT_JSON,
+                             fact_json, std::strlen(fact_json), nullptr, 0,
+                             nullptr, nullptr),
                          RULES_FORGE_OK);
 
             int fired_count = 0;
@@ -1516,17 +1584,20 @@ end
             check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
             check_not_null(session);
 
-            check_equal(ruleforge_session_add_fact_json(
-                             session, "Person",
-                             R"({"name": "Bob", "age": 25})", nullptr),
+            char const* bob_json = R"({"name": "Bob", "age": 25})";
+            char const* charlie_json = R"({"name": "Charlie", "age": 17})";
+            char const* diana_json = R"({"name": "Diana", "age": 30})";
+            check_equal(ruleforge_session_add_facts(
+                             session, "Person", RULES_FORGE_FORMAT_JSON,
+                             bob_json, std::strlen(bob_json), nullptr, 0, nullptr, nullptr),
                          RULES_FORGE_OK);
-            check_equal(ruleforge_session_add_fact_json(
-                             session, "Person",
-                             R"({"name": "Charlie", "age": 17})", nullptr),
+            check_equal(ruleforge_session_add_facts(
+                             session, "Person", RULES_FORGE_FORMAT_JSON,
+                             charlie_json, std::strlen(charlie_json), nullptr, 0, nullptr, nullptr),
                          RULES_FORGE_OK);
-            check_equal(ruleforge_session_add_fact_json(
-                             session, "Person",
-                             R"({"name": "Diana", "age": 30})", nullptr),
+            check_equal(ruleforge_session_add_facts(
+                             session, "Person", RULES_FORGE_FORMAT_JSON,
+                             diana_json, std::strlen(diana_json), nullptr, 0, nullptr, nullptr),
                          RULES_FORGE_OK);
 
             check_equal(ruleforge_session_get_fact_count(session), 3);
@@ -1649,20 +1720,22 @@ end
             check_equal(
                 ruleforge_session_set_validation_mode(session, RULES_FORGE_VALIDATION_STRICT),
                 RULES_FORGE_OK);
+            char const* alice_json = R"({"name":"Alice","age":30})";
             check_equal(
-                ruleforge_session_add_fact_json(
-                    session, "Person",
-                    R"({"name":"Alice","age":30})", nullptr),
+                ruleforge_session_add_facts(
+                    session, "Person", RULES_FORGE_FORMAT_JSON,
+                    alice_json, std::strlen(alice_json), nullptr, 0, nullptr, nullptr),
                 RULES_FORGE_OK);
 
             // First run fails in RHS and leaves session inconsistent due to rollback failure.
             check_not_equal(ruleforge_session_fire_all_rules(session, -1, nullptr), RULES_FORGE_OK);
             check_equal(ruleforge_session_get_fact_count(session), 0);
 
+            char const* bob_json = R"({"name":"Bob","age":40})";
             check_equal(
-                ruleforge_session_add_fact_json(
-                    session, "Person",
-                    R"({"name":"Bob","age":40})", nullptr),
+                ruleforge_session_add_facts(
+                    session, "Person", RULES_FORGE_FORMAT_JSON,
+                    bob_json, std::strlen(bob_json), nullptr, 0, nullptr, nullptr),
                 RULES_FORGE_ERROR_SESSION_INCONSISTENT);
             check_contains(ruleforge_get_last_error_message(), "inconsistent");
 
@@ -1721,9 +1794,11 @@ end
             check_not_null(session);
 
             ruleforge_continuous_result_t result = nullptr;
-            check_equal(ruleforge_continuous_push_json(
-                             session, "Event", "event-1",
-                             "events", 100, R"({"value":7})", &result),
+            char const* event1_json = R"({"value":7})";
+            check_equal(ruleforge_continuous_push(
+                             session, "Event", RULES_FORGE_FORMAT_JSON,
+                             event1_json, std::strlen(event1_json), "event-1",
+                             "events", 100, &result),
                          RULES_FORGE_OK);
             check_not_null(result);
             check_equal(ruleforge_continuous_result_get_status(result),
@@ -1742,9 +1817,11 @@ end
             check_equal(ruleforge_continuous_result_destroy(result), RULES_FORGE_OK);
 
             result = nullptr;
-            check_equal(ruleforge_continuous_push_yaml(
-                             session, "Event", "event-2",
-                             "events", 101, "value: 8\n", &result),
+            char const* event2_yaml = "value: 8\n";
+            check_equal(ruleforge_continuous_push(
+                             session, "Event", RULES_FORGE_FORMAT_YAML,
+                             event2_yaml, std::strlen(event2_yaml), "event-2",
+                             "events", 101, &result),
                          RULES_FORGE_OK);
             check_equal(ruleforge_continuous_result_get_rules_fired(result), 1);
             check_equal(ruleforge_continuous_acknowledge(
@@ -1754,9 +1831,9 @@ end
 
             char const* object_json = R"({"value":9})";
             ruleforge_data_bind_object_t object = nullptr;
-            check_equal(ruleforge_data_bind_object_from_json(
-                             schema_path.string().c_str(), "Event", object_json,
-                             std::strlen(object_json), &object), RULES_FORGE_OK);
+            check_equal(ruleforge_data_bind_object_parse(
+                             schema_path.string().c_str(), "Event", RULES_FORGE_FORMAT_JSON,
+                             object_json, std::strlen(object_json), 0, &object), RULES_FORGE_OK);
             result = nullptr;
             check_equal(ruleforge_continuous_push_data_bind_object(
                              session, object, "event-3", "events", 102, &result),
@@ -1816,8 +1893,8 @@ end
                          RULES_FORGE_OK);
 
             ruleforge_continuous_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_continuous_data_bind_stream_json_create(
-                             session, "Event", "stream-1",
+            check_equal(ruleforge_continuous_stream_create(
+                             session, "Event", RULES_FORGE_FORMAT_JSON, "stream-1",
                              "events", 300, &stream), RULES_FORGE_OK);
             check_not_null(stream);
             check_equal(ruleforge_continuous_session_destroy(session),
@@ -1897,8 +1974,9 @@ end
             char const* json_path = "$.events[*]";
             auto json_complete = create_session();
             ruleforge_continuous_result_t result = nullptr;
-            check_equal(ruleforge_continuous_push_json_path(
-                             json_complete, "Event", json,
+            check_equal(ruleforge_continuous_push_batch(
+                             json_complete, "Event", RULES_FORGE_FORMAT_JSON,
+                             json, std::strlen(json),
                              json_path, "event_id", "event_time", "events", &result),
                          RULES_FORGE_OK);
             verify_batch(json_complete, result);
@@ -1906,8 +1984,8 @@ end
 
             auto json_stream_session = create_session();
             ruleforge_continuous_data_bind_stream_t stream = nullptr;
-            check_equal(ruleforge_continuous_data_bind_stream_json_path_create(
-                             json_stream_session, "Event",
+            check_equal(ruleforge_continuous_batch_stream_create(
+                             json_stream_session, "Event", RULES_FORGE_FORMAT_JSON,
                              json_path, "event_id", "event_time", "events", &stream),
                          RULES_FORGE_OK);
             size_t json_split = std::strlen(json) / 2;
@@ -1946,8 +2024,9 @@ end
             char const* yaml_path = "/events/*";
             auto yaml_complete = create_session();
             result = nullptr;
-            check_equal(ruleforge_continuous_push_yaml_path(
-                             yaml_complete, "Event", yaml,
+            check_equal(ruleforge_continuous_push_batch(
+                             yaml_complete, "Event", RULES_FORGE_FORMAT_YAML,
+                             yaml, std::strlen(yaml),
                              yaml_path, "event_id", "event_time", "events", &result),
                          RULES_FORGE_OK);
             verify_batch(yaml_complete, result);
@@ -1955,8 +2034,8 @@ end
 
             auto yaml_stream_session = create_session();
             stream = nullptr;
-            check_equal(ruleforge_continuous_data_bind_stream_yaml_path_create(
-                             yaml_stream_session, "Event",
+            check_equal(ruleforge_continuous_batch_stream_create(
+                             yaml_stream_session, "Event", RULES_FORGE_FORMAT_YAML,
                              yaml_path, "event_id", "event_time", "events", &stream),
                          RULES_FORGE_OK);
             size_t yaml_split = std::strlen(yaml) / 2;
@@ -1980,8 +2059,9 @@ end
             char const* csv_path = "region == \"west\"";
             auto csv_complete = create_session();
             result = nullptr;
-            check_equal(ruleforge_continuous_push_csv_path(
-                             csv_complete, "Event", csv,
+            check_equal(ruleforge_continuous_push_batch(
+                             csv_complete, "Event", RULES_FORGE_FORMAT_CSV,
+                             csv, std::strlen(csv),
                              csv_path, "event_id", "event_time", "events", &result),
                          RULES_FORGE_OK);
             verify_batch(csv_complete, result);
@@ -1989,8 +2069,8 @@ end
 
             auto csv_stream_session = create_session();
             stream = nullptr;
-            check_equal(ruleforge_continuous_data_bind_stream_csv_path_create(
-                             csv_stream_session, "Event",
+            check_equal(ruleforge_continuous_batch_stream_create(
+                             csv_stream_session, "Event", RULES_FORGE_FORMAT_CSV,
                              csv_path, "event_id", "event_time", "events", &stream),
                          RULES_FORGE_OK);
             size_t csv_split = std::strlen(csv) / 2;
@@ -2018,8 +2098,9 @@ end
             char const* xml_path = "/root/events/event";
             auto xml_complete = create_session();
             result = nullptr;
-            check_equal(ruleforge_continuous_push_xml_path(
-                             xml_complete, "Event", xml,
+            check_equal(ruleforge_continuous_push_batch(
+                             xml_complete, "Event", RULES_FORGE_FORMAT_XML,
+                             xml, std::strlen(xml),
                              xml_path, "event_id", "event_time", "events", &result),
                          RULES_FORGE_OK);
             verify_batch(xml_complete, result);
@@ -2027,8 +2108,8 @@ end
 
             auto xml_stream_session = create_session();
             stream = nullptr;
-            check_equal(ruleforge_continuous_data_bind_stream_xml_path_create(
-                             xml_stream_session, "Event",
+            check_equal(ruleforge_continuous_batch_stream_create(
+                             xml_stream_session, "Event", RULES_FORGE_FORMAT_XML,
                              xml_path, "event_id", "event_time", "events", &stream),
                          RULES_FORGE_OK);
             size_t xml_split = std::strlen(xml) / 2;
@@ -2050,8 +2131,8 @@ end
 
             auto invalid_metadata_session = create_session();
             stream = nullptr;
-            check_equal(ruleforge_continuous_data_bind_stream_json_path_create(
-                             invalid_metadata_session, "Event",
+            check_equal(ruleforge_continuous_batch_stream_create(
+                             invalid_metadata_session, "Event", RULES_FORGE_FORMAT_JSON,
                              "$[*]", "event_id", "event_time", "events", &stream),
                          RULES_FORGE_OK);
             char const* invalid_metadata_json =

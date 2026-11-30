@@ -34,12 +34,7 @@ TerminalNode::TerminalNode(ParsedRule const& r,std::map<std::string, int> b) :
 void TerminalNode::left_activate(StatefulSession& session, Token const& token) {
     auto& mem = session.net_mem().terminal[mem_slot];
     auto wme_ptr = token.wme;
-
     auto const* rule = cached_rule_;
-    if (!rule) {
-        rule = session.get_knowledge_base()->find_rule_by_name(rule_name);
-        if (!rule) return;
-    }
 
     if (token.type == PropagationType::RETRACT) {
         if (auto entry = mem.memory.find(wme_ptr); entry != mem.memory.end()) {
@@ -76,10 +71,6 @@ void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Tok
 
     auto& mem = session.net_mem().terminal[mem_slot];
     auto const* rule = cached_rule_;
-    if (!rule) {
-        rule = session.get_knowledge_base()->find_rule_by_name(rule_name);
-        if (!rule) return;
-    }
 
     // PHREAK: pre-reserve memory for batch insert
     mem.memory.reserve(mem.memory.size() + tokens.size());

@@ -39,27 +39,25 @@ cannot duplicate the short name of an imported schema type.
 
 ## Complete Documents
 
-Use these functions when the complete payload is already in memory:
+Use the single unified `ruleforge_session_add_facts` entry point when the
+complete payload is already in memory:
 
-| Format | C API | Result |
-|---|---|---|
-| JSON object | `ruleforge_session_add_fact_json` | one fact |
-| first JSONPath match | `ruleforge_session_add_fact_json_path` | one fact |
-| all JSONPath matches | `ruleforge_session_add_facts_json_path` | zero or more facts |
-| YAML object | `ruleforge_session_add_fact_yaml` | one fact |
-| first YPath match | `ruleforge_session_add_fact_yaml_path` | one fact |
-| all YPath matches | `ruleforge_session_add_facts_yaml_path` | zero or more facts |
-| DataBind binary | `ruleforge_session_add_fact_binary` | one fact |
-| CSV document | `ruleforge_session_add_facts_csv` | zero or more facts |
-| CSVPath matches | `ruleforge_session_add_facts_csv_path` | zero or more facts |
-| XML document/path | `ruleforge_session_add_facts_xml` | zero or more facts |
+| `format` (`ruleforge_data_format_t`) | `path` | `select_all` | Result |
+|---|---|---|---|
+| `RULES_FORGE_FORMAT_JSON` | `NULL` / JSONPath | `0` / `1` | one fact or zero or more matches |
+| `RULES_FORGE_FORMAT_YAML` | `NULL` / YPath | `0` / `1` | one fact or zero or more matches |
+| `RULES_FORGE_FORMAT_BINARY` | `NULL` | `0` | one fact |
+| `RULES_FORGE_FORMAT_CSV` | `NULL` / CSVPath | `1` | zero or more rows |
+| `RULES_FORGE_FORMAT_XML` | `NULL` / XPath | `1` | zero or more elements |
 
-Multi-fact functions return an array only when requested. Release that array
-with `ruleforge_fact_array_free`; the inserted facts remain session-owned.
+`ruleforge_session_add_facts` returns an array only when `out_facts` is non-NULL.
+Release that array with `ruleforge_fact_array_free`; the inserted facts remain
+session-owned.
 
-For example, use `ruleforge_session_add_fact_json(session, "Order", json,
-&fact)`. The type must have been imported by the RFL rule pack. The KB is the
-unique schema source for session ingestion; callers do not pass a schema path.
+For example, use `ruleforge_session_add_facts(session, "Order",
+RULES_FORGE_FORMAT_JSON, json, strlen(json), NULL, 0, &facts, &count)`. The type
+must have been imported by the RFL rule pack. The KB is the unique schema source
+for session ingestion; callers do not pass a schema path.
 
 If the host already owns a parsed value, use
 `ruleforge_session_add_data_bind_object` or
@@ -68,12 +66,13 @@ session; the caller retains ownership of the source object or value.
 
 At startup, `ruleforge_kb_has_schema_type` can validate that an external type is
 available. For enum fields, `ruleforge_fact_get_field_as_enum` returns the
-numeric value and DataBind schema name together; `ruleforge_fact_get_enum_name`
-returns only the name.
+DataBind schema name (when `name_buffer`/`out_actual_length` are provided)
+and/or numeric value (when `out_value` is provided).
 
-Owned DataBind objects support JSON, YAML, XML, CSV, and schema binary
-serialization. Release text with `ruleforge_data_bind_serialized_free` and
-binary output with `ruleforge_data_bind_binary_free`.
+Owned DataBind objects support JSON, YAML, XML, CSV, and schema binary through
+`ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and
+`ruleforge_data_bind_object_write`. Release any serialized buffer with
+`ruleforge_data_bind_buffer_free`.
 
 For example, a JSONPath such as `$.customers[*]` can select customer records
 from an envelope. RFL may then match only `Customer(age >= 18)`. Both selected
@@ -81,25 +80,18 @@ customers are inserted; only adults satisfy that rule constraint.
 
 ## Incremental Streams
 
-Use streams when bytes arrive in chunks or the caller does not want to buffer
-the complete document itself:
+Use the single unified `ruleforge_data_bind_stream_create` constructor when
+bytes arrive in chunks or the caller does not want to buffer the complete
+document itself:
 
-| Input shape | Constructor |
-|---|---|
-| one JSON value | `ruleforge_data_bind_stream_json_create` |
-| all JSON values | `ruleforge_data_bind_stream_json_all_create` |
-| one JSON path value | `ruleforge_data_bind_stream_json_path_create` |
-| all JSON path values | `ruleforge_data_bind_stream_json_path_all_create` |
-| one YAML value | `ruleforge_data_bind_stream_yaml_create` |
-| all YAML values | `ruleforge_data_bind_stream_yaml_all_create` |
-| one YAML path value | `ruleforge_data_bind_stream_yaml_path_create` |
-| all YAML path values | `ruleforge_data_bind_stream_yaml_path_all_create` |
-| all CSV rows | `ruleforge_data_bind_stream_csv_all_create` |
-| CSV path rows | `ruleforge_data_bind_stream_csv_path_create` |
-| one XML value | `ruleforge_data_bind_stream_xml_create` |
-| all XML path values | `ruleforge_data_bind_stream_xml_path_all_create` |
+| `format` (`ruleforge_data_format_t`) | `path` | `select_all` | Input shape |
+|---|---|---|---|
+| `RULES_FORGE_FORMAT_JSON` | `NULL` / JSONPath | `0` / `1` | one or all JSON values |
+| `RULES_FORGE_FORMAT_YAML` | `NULL` / YPath | `0` / `1` | one or all YAML values |
+| `RULES_FORGE_FORMAT_CSV` | `NULL` / CSVPath | `1` | all or path-filtered CSV rows |
+| `RULES_FORGE_FORMAT_XML` | `NULL` / XPath | `0` / `1` | one XML root or all XPath elements |
 
-All constructors use the same lifecycle:
+All streams use the same lifecycle:
 
 ```text
 create -> feed memory and/or files -> finish -> destroy
@@ -117,8 +109,8 @@ ruleforge_data_bind_stream_t stream = NULL;
 ruleforge_fact_t *facts = NULL;
 int fact_count = 0;
 
-ruleforge_status_t status = ruleforge_data_bind_stream_json_create(
-    session, "Order", &stream);
+ruleforge_status_t status = ruleforge_data_bind_stream_create(
+    session, "Order", RULES_FORGE_FORMAT_JSON, NULL, 0, &stream);
 if (status == RULES_FORGE_OK) {
   status = ruleforge_data_bind_stream_feed(stream, first_chunk, first_len);
 }
@@ -151,10 +143,10 @@ Continuous sessions accept one JSON or YAML object with explicit event metadata,
 or a path-selected JSON, YAML, CSV, or XML batch whose records contain metadata
 fields.
 
-The single-event JSON/YAML lifecycle is:
+The single-event JSON/YAML lifecycle uses `ruleforge_continuous_stream_create`:
 
 ```text
-create(session, type, event_id, entry_point, event_time)
+create(session, type, format, event_id, entry_point, event_time)
   -> feed
   -> finish and commit exactly one event step
   -> inspect/acknowledge result
@@ -164,15 +156,10 @@ create(session, type, event_id, entry_point, event_time)
 The event is not accepted until `ruleforge_continuous_data_bind_stream_finish`
 succeeds.
 
-Path-selected batches use these complete-document APIs:
-
-- `ruleforge_continuous_push_json_path`
-- `ruleforge_continuous_push_yaml_path`
-- `ruleforge_continuous_push_csv_path`
-- `ruleforge_continuous_push_xml_path`
-
-Their incremental equivalents are the four
-`ruleforge_continuous_data_bind_stream_*_path_create` constructors. The caller
+Path-selected batches use `ruleforge_continuous_push_batch` (passing
+`RULES_FORGE_FORMAT_JSON`, `RULES_FORGE_FORMAT_YAML`, `RULES_FORGE_FORMAT_CSV`,
+or `RULES_FORGE_FORMAT_XML`) for complete documents, and
+`ruleforge_continuous_batch_stream_create` for incremental streams. The caller
 names the bound string field containing each event ID and the bound integer
 field containing each event timestamp. All selected records share one entry
 point and commit atomically through the continuous batch operation.

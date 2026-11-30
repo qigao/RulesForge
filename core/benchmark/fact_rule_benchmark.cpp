@@ -216,14 +216,6 @@ suite("Fact/Rule Benchmarks") {
                 printf("  expr_exec / error            = %llu / %llu\n",
                        (unsigned long long)st.expression_exec_count,
                        (unsigned long long)st.expression_error_count);
-                printf("  execution_mutex_wait_us      = %llu  (%.3f us/activation)\n",
-                       (unsigned long long)st.execution_mutex_wait_us,
-                       (double)st.execution_mutex_wait_us / activations);
-                printf("  api_mutex_wait_us            = %llu  (%.3f us/expr-eval)\n",
-                       (unsigned long long)st.api_mutex_wait_us,
-                       st.expression_exec_count > 0
-                           ? (double)st.api_mutex_wait_us / st.expression_exec_count
-                           : 0.0);
                 printf("---\n");
                 fflush(stdout);
             }
@@ -260,7 +252,7 @@ suite("Fact/Rule Benchmarks") {
                     }
 
                     std::vector<StructuredError> errors;
-                    parser_state state = DirectTableCompiler::compile(
+                    parser_state state = DecisionTableCompiler::compile(
                         table, "fact_rule_benchmark_decision_table", errors);
                     if (!errors.empty() || state.parsed_rules.empty()) {
                         throw std::runtime_error("Failed to compile decision table");

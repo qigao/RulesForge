@@ -58,8 +58,6 @@ public:
 
   std::unique_ptr<StatefulSession> create_session();
   ParsedRule const *find_rule_by_name(std::string const &name) const;
-  void set_phreak_experimental(bool enabled) { phreak_experimental_ = enabled; }
-  bool is_phreak_experimental() const { return phreak_experimental_; }
 
   // --- API ---
 
@@ -144,7 +142,6 @@ private:
   std::vector<NativeFunction> native_predicates_;
   std::unique_ptr<CompiledNetwork> compiled_network_;
   std::unique_ptr<rulesforge::RhsBackendPlan> rhs_backend_plan_;
-  bool phreak_experimental_ = false;
 };
 
 #endif // KNOWLEDGE_BASE_HPP

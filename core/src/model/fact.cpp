@@ -309,16 +309,6 @@ std::optional<ConstraintValue> Fact::get_field(std::string_view name) const {
         return std::nullopt;
     }
 
-    if (has_path_sep || has_index) {
-        auto segments = parse_field_path(name);
-        return get_field(segments);
-    }
-
-    // Simple field lookup (original behavior)
-    auto it = fields.find(name);
-    if (it != fields.end()) {
-        return it->second;
-    }
-
-    return std::nullopt;
+    auto segments = parse_field_path(name);
+    return get_field(segments);
 }

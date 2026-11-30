@@ -57,8 +57,9 @@ if (ruleforge_kb_create(&kb) != RULES_FORGE_OK) {
   return 1;
 }
 
+const char *rule_files[] = {"rules/main.rfl"};
 const char *search_dirs[] = {"rules"};
-if (ruleforge_kb_load_drl_file(kb, "rules/main.rfl", search_dirs, 1)
+if (ruleforge_kb_load_drl_files(kb, rule_files, 1, search_dirs, 1)
     != RULES_FORGE_OK) {
   fprintf(stderr, "%s\n", ruleforge_get_last_error_message());
   ruleforge_kb_destroy(kb);
@@ -106,8 +107,8 @@ input styles:
 - incremental stream functions accept chunks and commit only on `finish`.
 
 The Knowledge Base owns and reuses imported DataBind codecs. Use
-`ruleforge_session_add_fact_json` (or its YAML, CSV, XML, binary, and path
-variants) when inserting by imported type; callers do not pass a schema path to
+`ruleforge_session_add_facts` (passing `ruleforge_data_format_t`, optional path,
+and `select_all`) when inserting by imported type; callers do not pass a schema path to
 session insertion APIs. If the host already owns a parsed DataBind object or
 value, `ruleforge_session_add_data_bind_object` and
 `ruleforge_session_add_data_bind_value` copy it into the session.

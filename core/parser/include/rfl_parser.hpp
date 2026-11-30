@@ -6,11 +6,8 @@
 #include "runtime/knowledge_base.hpp"
 
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
-
-class ReteNetwork;
 
 
 /**
@@ -64,15 +61,6 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& file_path
 std::shared_ptr<KnowledgeBase> build_knowledge_base(std::vector<std::string> const& file_paths,
                                                     std::vector<std::string> const& base_dirs,
                                                     ParsingResult& result);
-
-/**
- * @brief Overload that parses a RFL file directly from its path.
- *
- * @param result Output parameter for the success status and a list of any errors.
- * @param file_path The path to the RFL file to be parsed.
- * @return A shared_ptr to the compiled KnowledgeBase, or nullptr on failure.
- */
-std::shared_ptr<KnowledgeBase> build_knowledge_base(ParsingResult& result, std::string const& file_path);
 
 /**
  * @brief Parses a RFL CSV decision table, compiles it, and builds a KnowledgeBase.

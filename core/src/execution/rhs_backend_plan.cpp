@@ -21,37 +21,16 @@ RhsBackendCoverage build_coverage(std::size_t rule_index,
     coverage.rule_index = rule_index;
     coverage.rule_name = rule.name;
     coverage.action_count = rule.compiled_actions.size();
-    coverage.cpp_action_plan_available = true;
 
     if (rule.rhs_code.empty() || rule.compiled_actions.empty()) {
-        coverage.backend = RhsBackendKind::None;
-        coverage.command_adapter_ready = true;
         return coverage;
     }
 
     std::string build_reason;
-    auto compiled_program = std::unique_ptr<RhsCompiledCommandProgram>{};
-
-    auto compile_command_program =
-        [&](auto const& self,
-            std::vector<CompiledAction> const& actions,
-            bool allow_loop_control,
-            std::string* reason_out) -> std::unique_ptr<RhsCompiledCommandProgram> {
-        auto program = std::make_unique<RhsCompiledCommandProgram>();
-        if (!CppRhsActionPlanBuilder::build(
-                actions, program->script, reason_out, allow_loop_control)) {
-            return nullptr;
-        }
-
-        (void)self;
-
-        return program;
-    };
-
-    compiled_program = compile_command_program(
-        compile_command_program, rule.compiled_actions, false, &build_reason);
-    if (!compiled_program) {
-        coverage.backend = RhsBackendKind::CompileError;
+    auto compiled_program = std::make_unique<RhsCompiledCommandProgram>();
+    if (!CppRhsActionPlanBuilder::build(
+            rule.compiled_actions, compiled_program->script, &build_reason, false)) {
+        coverage.compile_failed = true;
         if (!build_reason.empty()) {
             add_unique_reason(coverage.lowering_errors, build_reason.c_str());
         }
@@ -59,8 +38,7 @@ RhsBackendCoverage build_coverage(std::size_t rule_index,
         return coverage;
     }
 
-    coverage.backend = RhsBackendKind::CppActionPlan;
-    coverage.command_adapter_ready = true;
+    coverage.has_program = true;
     coverage.command_count = compiled_program->script.command_actions.size()
         + compiled_program->script.for_actions.size()
         + compiled_program->script.while_actions.size();
@@ -97,13 +75,12 @@ RhsCompiledCommandProgram const* RhsBackendPlan::command_program_for_rule(std::s
 
 RhsBackendPlanSummary RhsBackendPlan::summary() const {
     RhsBackendPlanSummary result;
-    result.cpp_action_plan_available = cpp_action_plan_available_;
     result.rule_coverage_count = coverages_.size();
 
     for (auto const& coverage : coverages_) {
-        if (coverage.backend == RhsBackendKind::CppActionPlan) {
-            ++result.cpp_action_plan_rule_count;
-        } else if (coverage.backend == RhsBackendKind::CompileError) {
+        if (coverage.has_program) {
+            ++result.compiled_rule_count;
+        } else if (coverage.compile_failed) {
             ++result.compile_error_rule_count;
         }
         result.command_count += coverage.command_count;
@@ -122,10 +99,8 @@ RhsBackendPlanSummary RhsBackendPlan::summary() const {
 std::string RhsBackendPlan::format_summary() const {
     auto const s = summary();
     std::ostringstream out;
-    out << "RHS backend summary: cpp_action_plan_available="
-        << (s.cpp_action_plan_available ? "true" : "false")
-        << ", rule_coverage=" << s.rule_coverage_count
-        << ", cpp_action_plan_rules=" << s.cpp_action_plan_rule_count
+    out << "RHS plan summary: rules=" << s.rule_coverage_count
+        << ", compiled_rules=" << s.compiled_rule_count
         << ", compile_error_rules=" << s.compile_error_rule_count
         << ", commands=" << s.command_count
         << ", conditions=" << s.condition_count
@@ -144,7 +119,7 @@ std::string RhsBackendPlan::format_summary() const {
 std::string RhsBackendPlan::format_debug_dump() const {
     std::ostringstream out;
     out << format_summary() << "\n";
-    out << "RHS backend coverage:\n";
+    out << "RHS plan coverage:\n";
     if (coverages_.empty()) {
         out << "  none\n";
         return out.str();
@@ -152,12 +127,10 @@ std::string RhsBackendPlan::format_debug_dump() const {
 
     for (auto const& coverage : coverages_) {
         out << "  rule[" << coverage.rule_index << "] \"" << coverage.rule_name << "\""
-            << ": backend=" << rhs_backend_kind_name(coverage.backend)
+            << ": compiled=" << (coverage.has_program ? "true" : "false")
             << ", actions=" << coverage.action_count
             << ", commands=" << coverage.command_count
             << ", conditions=" << coverage.condition_count
-            << ", cpp_action_plan_available=" << (coverage.cpp_action_plan_available ? "true" : "false")
-            << ", command_adapter_ready=" << (coverage.command_adapter_ready ? "true" : "false")
             << ", lowering_errors=";
         if (coverage.lowering_errors.empty()) {
             out << "none";
@@ -171,15 +144,6 @@ std::string RhsBackendPlan::format_debug_dump() const {
     }
 
     return out.str();
-}
-
-char const* rhs_backend_kind_name(RhsBackendKind kind) {
-    switch (kind) {
-        case RhsBackendKind::None: return "none";
-        case RhsBackendKind::CppActionPlan: return "cpp_action_plan";
-        case RhsBackendKind::CompileError: return "rhs_lowering_failed";
-    }
-    return "unknown";
 }
 
 } // namespace rulesforge

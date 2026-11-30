@@ -14,8 +14,6 @@
 
 using namespace rulesforge;
 
-using namespace rulesforge;
-
 namespace
 {
 int calculate_levenshtein_distance(std::string const& s1, std::string const& s2)
@@ -383,16 +381,6 @@ void SemanticAnalyzer::analyze_query(ParsedQuery& query)
   dummy_context.name = "query \"" + query.name + "\"";
   dummy_context.pos = query.pos;
   analyze_pattern_list(query.patterns, symbols, depth, dummy_context);
-
-  // This part for parameter types is now redundant if the main loop is correct,
-  // but leaving it is harmless.
-  for (auto& p_type : query.parameter_types) {
-    if (auto resolved =
-            resolve_type(p_type, query.source_package, query.source_imports))
-    {
-      p_type = *resolved;
-    }
-  }
 }
 
 void SemanticAnalyzer::analyze_pattern_list(
@@ -698,10 +686,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
     }
     logd("  -> Analyzing 'eval' expression: {}", code);
 
-    // Keep eval expression in DSL form ($var references stay unchanged).
-    std::string substituted_code = code;
-
-    // Simple variable substitution for eval (similar to RHS processing)
+    // Validate variable references in eval expression.
     std::regex var_regex(R"(\$([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*))");
     std::vector<std::string> unbound_variables;
 
@@ -742,11 +727,6 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
         add_error(pattern_pos, error_message);
       }
     }
-
-    if (errors_.empty()) {
-      code = substituted_code;
-      logd("    -> Substituted eval code: {}", code);
-    }
   }
 }
 
@@ -774,7 +754,7 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule, SymbolTable const& symbols)
   }
 
   std::string parse_error;
-  rule.compiled_actions = rulesforge::RhsParser::parse(rule.rhs_code, bindings, globals, &parse_error);
+  rule.compiled_actions = rulesforge::RhsParser::parse(rule.rhs_code, bindings, &parse_error, globals);
 
   if (rule.compiled_actions.empty() && !parse_error.empty()) {
     add_error(rule.pos, "In rule '" + rule.name + "', RHS parse error: " + parse_error);
@@ -795,16 +775,30 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule, SymbolTable const& symbols)
     }
   } catch (std::exception const& e) { add_error(rule.pos, e.what()); return; }
 
-  // Resolve type names in INSERT actions to fully qualified names
-  for (auto& action : rule.compiled_actions) {
-    if (action.type == RhsActionType::INSERT || action.type == RhsActionType::INSERT_LOGICAL) {
-      if (auto resolved = resolve_type(action.target_type, rule.source_package, rule.source_imports)) {
-        action.target_type = *resolved;
-      } else {
-        add_error(rule.pos, "In rule '" + rule.name + "', INSERT uses undeclared type '" + action.target_type + "'");
-        return;
+  // Recursively resolve type names in all INSERT / INSERT_LOGICAL actions (including nested control flow)
+  auto resolve_inserts = [&](auto const& self, std::vector<CompiledAction>& actions) -> bool {
+    for (auto& action : actions) {
+      if (action.type == RhsActionType::INSERT || action.type == RhsActionType::INSERT_LOGICAL) {
+        if (auto resolved = resolve_type(action.target_type, rule.source_package, rule.source_imports)) {
+          action.target_type = *resolved;
+        } else {
+          add_error(rule.pos, "In rule '" + rule.name + "', INSERT uses undeclared type '" + action.target_type + "'");
+          return false;
+        }
+      }
+      if (!self(self, action.then_actions) || !self(self, action.else_actions) || !self(self, action.body_actions)) {
+        return false;
+      }
+      for (auto& switch_case : action.switch_cases) {
+        if (!self(self, switch_case.actions)) {
+          return false;
+        }
       }
     }
+    return true;
+  };
+  if (!resolve_inserts(resolve_inserts, rule.compiled_actions)) {
+    return;
   }
 
   logd("Native RHS analysis completed successfully for rule '{}' with {} actions",

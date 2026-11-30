@@ -1,5 +1,6 @@
 #include "rules_forge.h"
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 int main(int argc, char **argv) {
@@ -14,7 +15,8 @@ int main(int argc, char **argv) {
   if (status == RULES_FORGE_OK)
     status = ruleforge_program_create_session(program, &session);
   if (status == RULES_FORGE_OK)
-    status = ruleforge_session_add_fact_json(session, argv[2], argv[3], nullptr);
+    status = ruleforge_session_add_facts(session, argv[2], RULES_FORGE_FORMAT_JSON, argv[3],
+                                         std::strlen(argv[3]), nullptr, 0, nullptr, nullptr);
   if (status == RULES_FORGE_OK)
     status = ruleforge_session_fire_all_rules(session, 1000, &fired);
   if (status != RULES_FORGE_OK)

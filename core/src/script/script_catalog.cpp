@@ -209,7 +209,6 @@ std::shared_ptr<ScriptCatalog const> load_script_catalog(std::string const &name
   if (json_type(document.get()) != JSON_OBJECT)
     invalid("Bundle root must be an object");
   reject_unknown(config.get(), "Bundle", document.get());
-  db(data_bind_validate_json(config.get(), "Bundle", json.data(), json.size(), &error), error);
   DataBindValue *value = nullptr;
   db(data_bind_parse_json(config.get(), "Bundle", json.data(), json.size(), &value, &error), error);
   Value bundle(value, data_bind_value_free);

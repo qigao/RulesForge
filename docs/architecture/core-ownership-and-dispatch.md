@@ -1,16 +1,20 @@
 # Core 字符串、解析与执行边界
 
 本文说明 `core` 的字符串所有权、统一解析前端、RETE/RHS 的 MIR 标量执行、
-SessionPool 和失败边界。对外安装的 C ABI 保持原声明；内部 C++ 类型不是安装
-接口。下面的设计约束描述当前实现，测量数据按日期单独记录。
+SessionPool 和失败边界。对外安装的 C ABI 已收敛为每类能力唯一入口，完整签名见
+`rulesforge/include/rules_forge.h`；内部 C++ 类型不是安装接口。下面的设计约束描述
+当前实现，测量数据按日期单独记录。
 
 ## 发现与选择
 
 - **HIGH，已修复**：旧 SessionPool 创建失败时跳过槽位；归还时创建失败又尝试 reset，且
   reset 失败仍重新发布。现在要求完整创建，失败直接传播；返回事务失败保留原
-  借用，旧会话不进入可用队列。
-- **HIGH，已修复**：旧默认 fire_all_rules 会吞掉 RHS 执行错误。两种现有 firing 名称现在
-  都在事务回滚后传播错误；失败不会触发 after_rule_fired 或继续后续规则。
+  借用，旧会话不进入可用队列；替换会话在锁外创建，退役会话在锁外销毁，并由
+  `SessionGuard::release()` 提供显式错误传播路径。
+- **HIGH，已修复**：旧默认 `fire_all_rules` 会吞掉 RHS 执行错误，且曾并存重复的
+  `fire_all_rules_fail_fast` 入口。现只保留唯一 `fire_all_rules`，所有 RHS 错误在
+  事务回滚后传播；失败不触发 `after_rule_fired`、不增加已触发计数，并通过 RAII
+  在正常与异常退出时统一清理本次 cycle 的 `no-loop`/`lock-on-active`/`focus` 状态。
 - **MED，已修复**：旧决策表有第二套正则/字符串语法，失败后整表改走 RFL parser。移除
   第二套编译器，统一前端；未知 directive 和非法 salience 均失败，不生成默认值。
 - **MED，已修复**：旧 RHS lexer 复制源码和普通 token，并串行比较关键字。改用 re2c、源码
@@ -38,8 +42,8 @@ flowchart LR
 裸布尔字段生成 bool 字面量。NOT 使用主语法的 nested_patterns 包装表示，后续
 统一由已有 AST transformer 降低；不再维护第二种 raw AST 形状。
 
-历史 DirectTableCompiler 名称保留，成功计入 parser_path_success；旧 direct 与
-按失败原因分类的计数恒为零。计数属于编译线程，避免并行构建 KB 时的数据竞争。
+决策表统一由 `DecisionTableCompiler` 经主 RFL parser 路径编译，已移除历史
+`DirectTableCompiler` 别名与恒为零的统计结构。
 
 ## 字符串所有权
 
@@ -85,8 +89,8 @@ ID 的 recency 排序，业务选择应使用明确 salience 和规则中的 ran
 内存地址。内部历史字段 hash_value 保存 ID，对外 C ABI 不变。
 
 ID 上限为 size_t 最大值，到达上限抛出 overflow_error，不环绕或重用；失败由现有
-网络一致性／RHS 事务边界传播。reset 先清理 agenda、网络内存和 TMS，再重新
-priming；计数不回退，事务失败也不回收已使用 ID。销毁要求 owner 已静默。terminal
+网络一致性／RHS 事务边界传播。reset 先清理 agenda、网络内存、TMS 与 `FactArena`／
+`TokenPool`，再重新 priming；计数不回退，事务失败也不回收已使用 ID。销毁要求 owner 已静默。terminal
 entry 数与原有 token 集合相同，每项增加一个 size_t；本次不改变现有 queue 容量
 或引入性能收益声明。回滚必须整体回退该网络内存布局及匹配二进制。
 
@@ -266,7 +270,7 @@ ctest --preset llvm-mingw-x64-release-user -L '^benchmark$' -j 1 -V --no-tests=e
 |---|---|
 | model | 值、事实、Token、约束、规则模型、解析结果与事实类型注册 |
 | text | 拥有型文本、interned key、比较期借用视图 |
-| memory | 事实／会话 arena 与 Token 存储 |
+| memory | `FactArena` 与 `TokenPool` 内存存储及实际峰值统计 |
 | runtime | KB、session、议程、工作内存、查询、TMS 与运行期回调 |
 | execution | RHS 计划和执行、谓词及聚合计算 |
 | script | Program、catalog、类型化值和 provider 服务契约 |

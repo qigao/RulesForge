@@ -251,7 +251,7 @@ void ContinuousSession::expire_dedup_entries() {
 }
 
 int ContinuousSession::fire_step() {
-  int const fired = session_->fire_all_rules_fail_fast(config_.max_rules_per_step);
+  int const fired = session_->fire_all_rules(config_.max_rules_per_step);
   return fired;
 }
 

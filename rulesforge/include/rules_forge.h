@@ -122,6 +122,14 @@ typedef enum {
   RULES_FORGE_VALIDATION_STRICT = 2,
 } ruleforge_validation_mode_t;
 
+typedef enum {
+  RULES_FORGE_FORMAT_JSON = 0,
+  RULES_FORGE_FORMAT_YAML = 1,
+  RULES_FORGE_FORMAT_XML = 2,
+  RULES_FORGE_FORMAT_CSV = 3,
+  RULES_FORGE_FORMAT_BINARY = 4,
+} ruleforge_data_format_t;
+
 // --- Global Initialization and Cleanup ---
 // Call these once at the start and end of your application.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_init(void);
@@ -136,46 +144,14 @@ RULES_FORGE_C_API const char *ruleforge_get_version(void);
 RULES_FORGE_C_API const char *ruleforge_get_last_error_message(void);
 
 // --- Schema-bound DataBind Objects ---
-// Each constructor loads schema_path and returns an independently owned object.
-// The returned handle retains the matching schema codec, so parsing and every
-// later serialization use one immutable schema snapshot even if schema_path is
-// changed or removed. Destroy it with ruleforge_data_bind_object_destroy().
-// Text inputs are length-delimited UTF-8 and need not be NUL-terminated.
-//
-// Common parameters:
-//   schema_path: trusted DataBind schema file used to bind the object.
-//   fact_type: schema message type copied into the returned object.
-//   data/text + len: length-delimited source payload.
-//   out_object: receives NULL on failure and a caller-owned handle on success.
-// Returns RULES_FORGE_OK, RULES_FORGE_ERROR_INVALID_ARGUMENT for schema/input
-// errors, RULES_FORGE_ERROR_MEMORY_ALLOCATION for allocation failure, or
-// RULES_FORGE_ERROR_GENERIC for runtime/I/O failure. Detailed diagnostics are
-// available through ruleforge_get_last_error_message().
-//
-// Example:
-//   ruleforge_data_bind_object_t object = NULL;
-//   const char json[] = "{\"id\":7}";
-//   if (ruleforge_data_bind_object_from_json(
-//           "item.schema", "Item", json, sizeof(json) - 1, &object)
-//       == RULES_FORGE_OK) {
-//     ruleforge_data_bind_object_destroy(object);
-//   }
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_from_binary(
-    const char *schema_path, const char *fact_type, const uint8_t *data,
-    size_t len, ruleforge_data_bind_object_t *out_object);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_from_json(
-    const char *schema_path, const char *fact_type, const char *json,
-    size_t len, ruleforge_data_bind_object_t *out_object);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_from_yaml(
-    const char *schema_path, const char *fact_type, const char *yaml,
-    size_t len, ruleforge_data_bind_object_t *out_object);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_from_xml(
-    const char *schema_path, const char *fact_type, const char *xml,
-    size_t len, ruleforge_data_bind_object_t *out_object);
-// csv must capi/include a header row; row is the zero-based data-row index.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_from_csv(
-    const char *schema_path, const char *fact_type, const char *csv,
-    size_t len, size_t row, ruleforge_data_bind_object_t *out_object);
+// Parses a single schema-bound object in the selected format (JSON, YAML, XML,
+// CSV, or BINARY). For CSV, `row` is the zero-based data-row index (header row
+// required); for non-CSV formats `row` must be 0. Text inputs are length-delimited
+// UTF-8 and need not be NUL-terminated.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_parse(
+    const char *schema_path, const char *fact_type, ruleforge_data_format_t format,
+    const void *data, size_t len, size_t row,
+    ruleforge_data_bind_object_t *out_object);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_clone(
     ruleforge_data_bind_object_t object,
     ruleforge_data_bind_object_t *out_object);
@@ -184,31 +160,17 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_clone(
 RULES_FORGE_C_API const char *ruleforge_data_bind_object_get_type_name(
     ruleforge_data_bind_object_t object);
 
-// Serialized text buffers are owned by the caller and must be released with
-// ruleforge_data_bind_serialized_free(). Binary buffers use
-// ruleforge_data_bind_binary_free(). out_len is optional for text formats; output
-// buffers are set to NULL on failure. Writers return RULES_FORGE_ERROR_GENERIC when the sink
-// rejects a chunk and otherwise use the same status mapping as serialization.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_serialize_json(
-    ruleforge_data_bind_object_t object, char **out_json, size_t *out_len);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_serialize_yaml(
-    ruleforge_data_bind_object_t object, char **out_yaml, size_t *out_len);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_serialize_xml(
-    ruleforge_data_bind_object_t object, char **out_xml, size_t *out_len);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_serialize_csv(
-    ruleforge_data_bind_object_t object, char **out_csv, size_t *out_len);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_serialize_binary(
-    ruleforge_data_bind_object_t object, uint8_t **out_binary, size_t *out_len);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_write_json(
-    ruleforge_data_bind_object_t object, ruleforge_write_fn write, void *user);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_write_yaml(
-    ruleforge_data_bind_object_t object, ruleforge_write_fn write, void *user);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_write_xml(
-    ruleforge_data_bind_object_t object, ruleforge_write_fn write, void *user);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_write_csv(
-    ruleforge_data_bind_object_t object, ruleforge_write_fn write, void *user);
-RULES_FORGE_C_API void ruleforge_data_bind_serialized_free(char *data);
-RULES_FORGE_C_API void ruleforge_data_bind_binary_free(void *data);
+// Serializes an object into a caller-owned buffer freed with
+// ruleforge_data_bind_buffer_free(). Text outputs are NUL-terminated; out_len is
+// required for BINARY and optional for text formats.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_serialize(
+    ruleforge_data_bind_object_t object, ruleforge_data_format_t format,
+    void **out_data, size_t *out_len);
+// Streams a text serialization (JSON, YAML, XML, CSV) to the write sink.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_write(
+    ruleforge_data_bind_object_t object, ruleforge_data_format_t format,
+    ruleforge_write_fn write, void *user);
+RULES_FORGE_C_API void ruleforge_data_bind_buffer_free(void *data);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_destroy(
     ruleforge_data_bind_object_t object);
 
@@ -248,22 +210,8 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_kb_create(ruleforge_knowledge_bas
 RULES_FORGE_C_API ruleforge_status_t ruleforge_kb_load_drl(ruleforge_knowledge_base_t kb,
                                                    const char *drl_source);
 
-// Loads a single RFL file into the Knowledge Base, resolving import statements.
-// file_path: Path to the root RFL file.
-// base_dirs: Array of directories to search for imported files (NULL = no import resolution).
-// base_dir_count: Number of entries in base_dirs.
-// Returns RULES_FORGE_OK on success.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_kb_load_drl_file(ruleforge_knowledge_base_t kb,
-                                                        const char *file_path,
-                                                        const char **base_dirs,
-                                                        int base_dir_count);
-
-// Loads multiple RFL files and merges them into the Knowledge Base.
-// file_paths: Array of RFL file paths.
-// file_count: Number of files.
-// base_dirs: Array of directories to search for imported files (NULL = no import resolution).
-// base_dir_count: Number of entries in base_dirs.
-// Returns RULES_FORGE_OK on success.
+// Loads one or more RFL files and merges them into the Knowledge Base,
+// resolving import statements against base_dirs (NULL = no extra search dirs).
 RULES_FORGE_C_API ruleforge_status_t ruleforge_kb_load_drl_files(ruleforge_knowledge_base_t kb,
                                                          const char **file_paths,
                                                          int file_count,
@@ -318,43 +266,21 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_data_bind_object(
     const char *entry_point, int64_t event_time_ms,
     ruleforge_continuous_result_t *out_result);
 
-// Parses one schema-bound JSON object and commits it as one event step.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_json(
+// Parses one schema-bound event payload (JSON or YAML) and commits one step.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push(
     ruleforge_continuous_session_t session, const char *fact_type,
-    const char *event_id, const char *entry_point,
-    int64_t event_time_ms, const char *fact_json,
+    ruleforge_data_format_t format, const void *data, size_t len,
+    const char *event_id, const char *entry_point, int64_t event_time_ms,
     ruleforge_continuous_result_t *out_result);
 
-// Parses one schema-bound YAML mapping and commits it as one event step.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_yaml(
+// Selects all matching records (JSON, YAML, CSV, or XML) via path, reads
+// per-event metadata from bound fields, and commits one atomic batch step.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_batch(
     ruleforge_continuous_session_t session, const char *fact_type,
-    const char *event_id, const char *entry_point,
-    int64_t event_time_ms, const char *fact_yaml,
+    ruleforge_data_format_t format, const void *data, size_t len,
+    const char *path, const char *event_id_field,
+    const char *event_time_field, const char *entry_point,
     ruleforge_continuous_result_t *out_result);
-
-// Selects all matching records, reads per-event metadata from bound fields,
-// and commits the selected records as one atomic continuous batch. YAML paths
-// use YPATH syntax (for example, /events/*).
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_json_path(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *json_source, const char *json_path,
-    const char *event_id_field, const char *event_time_field,
-    const char *entry_point, ruleforge_continuous_result_t *out_result);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_yaml_path(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *yaml_source, const char *yaml_path,
-    const char *event_id_field, const char *event_time_field,
-    const char *entry_point, ruleforge_continuous_result_t *out_result);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_csv_path(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *csv_source, const char *csv_path,
-    const char *event_id_field, const char *event_time_field,
-    const char *entry_point, ruleforge_continuous_result_t *out_result);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_push_xml_path(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *xml_source, const char *xml_path,
-    const char *event_id_field, const char *event_time_field,
-    const char *entry_point, ruleforge_continuous_result_t *out_result);
 
 RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_advance_watermark(
     ruleforge_continuous_session_t session, int64_t watermark_ms,
@@ -368,39 +294,18 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_get_metrics(
     ruleforge_continuous_session_t session,
     ruleforge_continuous_metrics_t *out_metrics);
 
-// Incremental JSON/YAML DataBind adapters. Event metadata is fixed at creation;
-// finish parses the complete object and commits exactly one event step.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_json_create(
+// Incremental single-event (JSON/YAML) and path-selected batch (JSON/YAML/CSV/XML)
+// continuous DataBind stream adapters.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_stream_create(
     ruleforge_continuous_session_t session, const char *fact_type,
-    const char *event_id, const char *entry_point,
-    int64_t event_time_ms, ruleforge_continuous_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_yaml_create(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *event_id, const char *entry_point,
-    int64_t event_time_ms, ruleforge_continuous_data_bind_stream_t *out_stream);
-
-// Incremental path-selected batch adapters. Metadata field names and entry
-// point are fixed at creation; finish atomically commits all selected events.
-// YAML paths use YPATH syntax.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_json_path_create(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *json_path, const char *event_id_field,
-    const char *event_time_field, const char *entry_point,
+    ruleforge_data_format_t format, const char *event_id,
+    const char *entry_point, int64_t event_time_ms,
     ruleforge_continuous_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_yaml_path_create(
+RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_batch_stream_create(
     ruleforge_continuous_session_t session, const char *fact_type,
-    const char *yaml_path, const char *event_id_field,
-    const char *event_time_field, const char *entry_point,
-    ruleforge_continuous_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_csv_path_create(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *csv_path, const char *event_id_field,
-    const char *event_time_field, const char *entry_point,
-    ruleforge_continuous_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_xml_path_create(
-    ruleforge_continuous_session_t session, const char *fact_type,
-    const char *xml_path, const char *event_id_field,
-    const char *event_time_field, const char *entry_point,
+    ruleforge_data_format_t format, const char *path,
+    const char *event_id_field, const char *event_time_field,
+    const char *entry_point,
     ruleforge_continuous_data_bind_stream_t *out_stream);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_data_bind_stream_feed(
     ruleforge_continuous_data_bind_stream_t stream, const void *data, size_t len);
@@ -449,127 +354,27 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_session_add_data_bind_value(
     ruleforge_stateful_session_t session, const char *fact_type,
     const DataBindValue *value, ruleforge_fact_t *out_fact);
 
-// Adds JSON using the schema already imported by the Knowledge Base.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_session_add_fact_json(
+// Parses and inserts one or more schema-bound facts in the selected format
+// (JSON, YAML, XML, CSV, or BINARY).
+// - path: optional JSONPath / YPATH / CSVPath / XPath (NULL or empty = root).
+// - select_all: 0 for single/first object; non-zero for all matching objects/rows
+//   (required for CSV and XML).
+// - out_facts: optional caller-freed array (release with ruleforge_fact_array_free()).
+// - out_loaded_count: optional count of inserted facts.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_session_add_facts(
     ruleforge_stateful_session_t session, const char *fact_type,
-    const char *fact_json, ruleforge_fact_t *out_fact);
+    ruleforge_data_format_t format, const void *data, size_t len,
+    const char *path, int select_all,
+    ruleforge_fact_t **out_facts, int *out_loaded_count);
 
-// Adds one schema-bound JSON fact.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_fact_json_path(ruleforge_stateful_session_t session,
-                                    const char *fact_type,
-                                    const char *fact_json,
-                                    const char *json_path,
-                                    ruleforge_fact_t *out_fact);
-
-// Adds the first schema-bound fact selected by a non-empty JSONPath expression.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_facts_json_path(ruleforge_stateful_session_t session,
-                                     const char *fact_type,
-                                     const char *fact_json,
-                                     const char *json_path,
-                                     ruleforge_fact_t **out_facts,
-                                     int *out_loaded_count);
-
-// Adds all schema-bound facts selected by a non-empty JSONPath expression.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_fact_yaml(ruleforge_stateful_session_t session,
-                                const char *fact_type,
-                                const char *fact_yaml,
-                                ruleforge_fact_t *out_fact);
-
-// Adds the first schema-bound fact selected by a non-empty YPATH expression.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_fact_yaml_path(ruleforge_stateful_session_t session,
-                                     const char *fact_type,
-                                     const char *fact_yaml,
-                                     const char *yaml_path,
-                                     ruleforge_fact_t *out_fact);
-
-// Adds all schema-bound facts selected by a non-empty YPATH expression.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_facts_yaml_path(ruleforge_stateful_session_t session,
-                                      const char *fact_type,
-                                      const char *fact_yaml,
-                                      const char *yaml_path,
-                                      ruleforge_fact_t **out_facts,
-                                      int *out_loaded_count);
-
-// Adds one schema-bound binary fact.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_fact_binary(ruleforge_stateful_session_t session,
-                                  const char *fact_type,
-                                  const uint8_t *fact_data,
-                                  size_t fact_len,
-                                  ruleforge_fact_t *out_fact);
-
-// Adds schema-bound CSV facts. csv_source must capi/include a header row.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_facts_csv(ruleforge_stateful_session_t session,
-                                const char *fact_type,
-                                const char *csv_source,
-                                ruleforge_fact_t **out_facts,
-                                int *out_loaded_count);
-
-// Adds schema-bound CSV rows selected by a non-empty CSVPath expression.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_facts_csv_path(ruleforge_stateful_session_t session,
-                                     const char *fact_type,
-                                     const char *csv_source,
-                                     const char *csv_path,
-                                     ruleforge_fact_t **out_facts,
-                                     int *out_loaded_count);
-
-// Adds schema-bound XML facts.
-// xpath may be NULL or empty to bind the document root.
-RULES_FORGE_C_API ruleforge_status_t
-ruleforge_session_add_facts_xml(ruleforge_stateful_session_t session,
-                                const char *fact_type,
-                                const char *xml_source,
-                                const char *xpath,
-                                ruleforge_fact_t **out_facts,
-                                int *out_loaded_count);
-
-// Creates incremental schema-bound input streams. YAML path parameters use
-// YPATH syntax. Feed chunks as they arrive,
-// then call finish to validate the complete result and batch-insert its facts.
+// Creates an incremental schema-bound input stream (JSON, YAML, CSV, or XML).
+// - path: optional JSONPath / YPATH / CSVPath / XPath (NULL or empty = root).
+// - select_all: 0 for root/first match; non-zero for all matches/rows.
 // A stream and its session must be used from the same thread. Destroying a
 // session with an active stream is rejected.
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_json_create(
+RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_create(
     ruleforge_stateful_session_t session, const char *fact_type,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_json_all_create(
-    ruleforge_stateful_session_t session, const char *fact_type,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_json_path_create(
-    ruleforge_stateful_session_t session, const char *fact_type, const char *json_path,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_json_path_all_create(
-    ruleforge_stateful_session_t session, const char *fact_type, const char *json_path,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_yaml_create(
-    ruleforge_stateful_session_t session, const char *fact_type,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_yaml_all_create(
-    ruleforge_stateful_session_t session, const char *fact_type,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_yaml_path_create(
-    ruleforge_stateful_session_t session, const char *fact_type, const char *yaml_path,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_yaml_path_all_create(
-    ruleforge_stateful_session_t session, const char *fact_type, const char *yaml_path,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_csv_all_create(
-    ruleforge_stateful_session_t session, const char *fact_type,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_csv_path_create(
-    ruleforge_stateful_session_t session, const char *fact_type, const char *csv_path,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_xml_create(
-    ruleforge_stateful_session_t session, const char *fact_type,
-    ruleforge_data_bind_stream_t *out_stream);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_stream_xml_path_all_create(
-    ruleforge_stateful_session_t session, const char *fact_type, const char *xml_path,
+    ruleforge_data_format_t format, const char *path, int select_all,
     ruleforge_data_bind_stream_t *out_stream);
 
 // Feeds memory or a file into an incremental stream. A failed feed makes the
@@ -732,12 +537,11 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_fact_get_field_as_bytes(
 RULES_FORGE_C_API ruleforge_status_t ruleforge_fact_get_field_as_bool(
     ruleforge_fact_t fact, const char *field_name, int *out_value);
 
+// Gets an enum field's symbolic name (when name_buffer and out_actual_length are
+// non-NULL) and/or numeric value (when out_value is non-NULL).
 RULES_FORGE_C_API ruleforge_status_t ruleforge_fact_get_field_as_enum(
     ruleforge_fact_t fact, const char *field_name, char *name_buffer,
     size_t buffer_size, size_t *out_actual_length, int64_t *out_value);
-RULES_FORGE_C_API ruleforge_status_t ruleforge_fact_get_enum_name(
-    ruleforge_fact_t fact, const char *field_name, char *name_buffer,
-    size_t buffer_size, size_t *out_actual_length);
 
 #ifdef __cplusplus
 }

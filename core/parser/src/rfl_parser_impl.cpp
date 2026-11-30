@@ -39,7 +39,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_EVAL:             return TOK_EVAL;
         case TokenType::TK_ENTRY_POINT:      return TOK_ENTRY_POINT;
         case TokenType::TK_IN:              return TOK_IN;
-        case TokenType::TK_FUNCTION:         return TOK_FUNCTION;
         case TokenType::TK_DECLARE:          return TOK_DECLARE;
         case TokenType::TK_ENUM:             return TOK_ENUM;
         case TokenType::TK_QUERY:            return TOK_QUERY;

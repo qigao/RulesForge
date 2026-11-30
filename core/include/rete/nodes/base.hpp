@@ -122,7 +122,6 @@ public:
   // Returns true if any work was done.
   virtual bool flush_pending(StatefulSession& session) { return false; }
   void add_child(std::shared_ptr<ReteNode> const& child);
-  void add_parent(std::shared_ptr<ReteNode> const& parent);
   virtual void print_node(std::ostream& os) const = 0;
 
   std::vector<std::weak_ptr<ReteNode>> const& get_children() const
@@ -137,8 +136,6 @@ public:
 
   int id = -1;
   int mem_slot = -1;
-
-  uintptr_t get_id() const { return reinterpret_cast<uintptr_t>(this); }
 
 protected:
   explicit ReteNode(NodeKind k) : kind(k) {}
@@ -212,19 +209,15 @@ public:
 protected:
   using ChildMap = std::unordered_map<TokenWME const*,
       std::vector<TokenWME const*>>;
-  using RightChildMap = std::unordered_map<int64_t,
-      std::vector<TokenWME const*>>;
 
   void propagate_assert(StatefulSession& session,
                         Token const& token,
                         Fact* fact,
-                        ChildMap& left_to_children,
-                        RightChildMap& right_to_children);
+                        ChildMap& left_to_children);
   void propagate_retract(StatefulSession& session,
                          TokenWME const* wme,
                          Fact* fact,
-                         ChildMap& left_to_children,
-                         RightChildMap& right_to_children);
+                         ChildMap& left_to_children);
 
   // Immutable config
   std::vector<ParsedConstraint> join_constraints_;

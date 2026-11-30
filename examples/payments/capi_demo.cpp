@@ -280,13 +280,16 @@ int load_facts_from_json(ruleforge_stateful_session_t session, const json_value_
     }
 
     std::string json_str(json_text.get(), json_len);
-    ruleforge_fact_t fact = nullptr;
-    if (check_result(ruleforge_session_add_fact_json(
-                         session, fact_type.c_str(), json_str.c_str(), &fact),
+    ruleforge_fact_t *facts = nullptr;
+    int count = 0;
+    if (check_result(ruleforge_session_add_facts(
+                         session, fact_type.c_str(), RULES_FORGE_FORMAT_JSON, json_str.data(),
+                         json_str.size(), nullptr, 0, &facts, &count),
                      "Add fact")) {
-      if (loaded_facts && fact) {
-        loaded_facts->push_back(fact);
+      if (loaded_facts && facts && count > 0 && facts[0]) {
+        loaded_facts->push_back(facts[0]);
       }
+      ruleforge_fact_array_free(facts);
       ++loaded;
     } else {
       throw std::runtime_error("JSON insertion failed at " + fact_type + "[" + std::to_string(i) + "]");
@@ -507,7 +510,8 @@ int main(int argc, char *argv[]) {
     if (!check_result(ruleforge_kb_create(&kb), "Create Knowledge Base")) {
       return 1;
     }
-    if (!check_result(ruleforge_kb_load_drl_file(kb, drl_path.c_str(), nullptr, 0),
+    char const *drl_file = drl_path.c_str();
+    if (!check_result(ruleforge_kb_load_drl_files(kb, &drl_file, 1, nullptr, 0),
                       "Load RFL rules")) {
       return 1;
     }
@@ -619,9 +623,9 @@ int main(int argc, char *argv[]) {
       std::string fact_type = cli.csv_type;
       std::string csv_content = read_file(csv_path);
       ruleforge_fact_t *csv_facts = nullptr;
-      if (!check_result(ruleforge_session_add_facts_csv(
-                            session, fact_type.c_str(), csv_content.c_str(),
-                            &csv_facts, &total_facts_loaded),
+      if (!check_result(ruleforge_session_add_facts(
+                            session, fact_type.c_str(), RULES_FORGE_FORMAT_CSV, csv_content.data(),
+                            csv_content.size(), nullptr, 1, &csv_facts, &total_facts_loaded),
                         "Load CSV facts")) {
 
         return 1;

@@ -45,30 +45,25 @@ suite("Engine failure policy") {
             if (fact->type == "Marker") sum += std::get<int64_t>(*fact->get_field("value"));
         check_equal(sum, 33);
     }
-    it("propagates RHS failure from both firing names after rolling back the transaction") {
-        for (bool compatibility_name : {false, true}) {
-            ParsingResult result;
-            auto kb = build_knowledge_base(R"(
-                declare Item value: long end
-                declare Marker value: long end
-                rule "Broken" salience 100 when $i: Item() then
-                    update $i { value = $i.value / 0 }
-                end
-                rule "Later" when Item() then insert Marker { value = 1 } end
-            )", result);
-            if (!result.success) throw_parse_failure(result);
-            auto session = kb->create_session();
-            auto* fact = session->create_fact("Item");
-            fact->fields["value"] = int64_t{7};
-            session->add_fact(fact);
-            if (compatibility_name) {
-                check_throws_as(session->fire_all_rules_fail_fast(), std::runtime_error);
-            } else {
-                check_throws_as(session->fire_all_rules(), std::runtime_error);
-            }
-            check_true(session->is_consistent());
-            check_equal(session->get_fact_count(), 1u);
-            check_equal(std::get<int64_t>(*fact->get_field("value")), 7);
-        }
+    it("propagates RHS failure after rolling back the transaction") {
+        ParsingResult result;
+        auto kb = build_knowledge_base(R"(
+            declare Item value: long end
+            declare Marker value: long end
+            rule "Broken" salience 100 when $i: Item() then
+                update $i { value = $i.value / 0 }
+            end
+            rule "Later" when Item() then insert Marker { value = 1 } end
+        )", result);
+        if (!result.success) throw_parse_failure(result);
+        auto session = kb->create_session();
+        auto* fact = session->create_fact("Item");
+        fact->fields["value"] = int64_t{7};
+        session->add_fact(fact);
+        check_throws_as(session->fire_all_rules(), std::runtime_error);
+        check_true(session->is_consistent());
+        check_equal(session->get_metrics().rules_fired_total, 0u);
+        check_equal(session->get_fact_count(), 1u);
+        check_equal(std::get<int64_t>(*fact->get_field("value")), 7);
     }
 }

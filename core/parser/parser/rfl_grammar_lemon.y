@@ -10,7 +10,9 @@
 %include {
 #include "rfl_parser_impl.hpp"
 #include "rfl_token.hpp"
+#include "execution/scalar_function.hpp"
 #include <cassert>
+#include <limits>
 #include <string>
 #include <vector>
 #include <memory>
@@ -105,29 +107,60 @@ static ParsedField convert_generic_to_field(std::string const& name, GenericType
     return field;
 }
 
-// Helper: parse integer from string_view
-static long long parse_int(std::string_view sv) {
-    try { return std::stoll(std::string(sv)); }
-    catch (...) { return 0; }
+// Helper: fail-fast integer parser with overflow checking
+static long long parse_int(RflParserContext* ctx, RflLemonToken const& tok) {
+    std::string_view sv = tok.as_sv();
+    long long value = 0;
+    auto const [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), value);
+    if (ec != std::errc{} || ptr != sv.data() + sv.size()) {
+        ctx->add_error(tok.line, tok.column, "Invalid or out-of-range integer literal: '" + std::string(sv) + "'");
+        return 0;
+    }
+    return value;
 }
 
-// Helper: parse double from string_view
-static double parse_dbl(std::string_view sv) {
-    try { return std::stod(std::string(sv)); }
-    catch (...) { return 0.0; }
+// Helper: fail-fast double parser using locale-independent scalar double parser
+static double parse_dbl(RflParserContext* ctx, RflLemonToken const& tok) {
+    std::string_view sv = tok.as_sv();
+    double value = 0.0;
+    auto const [ptr, ec] = rulesforge::parse_scalar_double(sv, value);
+    if (ec != std::errc{} || ptr != sv.data() + sv.size()) {
+        ctx->add_error(tok.line, tok.column, "Invalid or out-of-range floating-point literal: '" + std::string(sv) + "'");
+        return 0.0;
+    }
+    return value;
 }
 
-// Helper: parse duration string to milliseconds
-static long long parse_duration_ms(std::string_view sv) {
-    std::string s(sv);
-    size_t split = s.find_first_not_of("0123456789-");
-    if (split == std::string::npos) return parse_int(sv);
-    long long val = parse_int(s.substr(0, split));
-    std::string unit = s.substr(split);
-    if (unit == "h") return val * 3600000;
-    if (unit == "m") return val * 60000;
-    if (unit == "s") return val * 1000;
-    return val; // "ms"
+// Helper: fail-fast duration parser to milliseconds with overflow checking
+static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& tok) {
+    std::string_view sv = tok.as_sv();
+    size_t split = sv.find_first_not_of("0123456789-");
+    if (split == std::string_view::npos) {
+        return parse_int(ctx, tok);
+    }
+    std::string_view num_sv = sv.substr(0, split);
+    std::string_view unit = sv.substr(split);
+    long long val = 0;
+    auto const [ptr, ec] = std::from_chars(num_sv.data(), num_sv.data() + num_sv.size(), val);
+    if (ec != std::errc{} || ptr != num_sv.data() + num_sv.size()) {
+        ctx->add_error(tok.line, tok.column, "Invalid or out-of-range duration literal: '" + std::string(sv) + "'");
+        return 0;
+    }
+    long long mult = 1;
+    if (unit == "h") mult = 3600000;
+    else if (unit == "m") mult = 60000;
+    else if (unit == "s") mult = 1000;
+    else if (unit == "ms") mult = 1;
+    else {
+        ctx->add_error(tok.line, tok.column, "Invalid duration unit in literal: '" + std::string(sv) + "'");
+        return 0;
+    }
+    if (val > std::numeric_limits<long long>::max() / mult
+        || val < std::numeric_limits<long long>::min() / mult) {
+        ctx->add_error(tok.line, tok.column, "Duration literal overflows 64-bit milliseconds: '" + std::string(sv) + "'");
+        return 0;
+    }
+    return val * mult;
 }
 
 // Helper: normalize indentation of RHS code
@@ -291,7 +324,6 @@ stmt ::= global_stmt.
 stmt ::= declare_stmt.
 stmt ::= enum_stmt.
 stmt ::= query_stmt.
-stmt ::= function_stmt.
 stmt ::= rule_stmt.
 
 // --- Package ---
@@ -415,49 +447,6 @@ enum_body ::= enum_body IDENTIFIER(V) COMMA. {
     ctx->current_enum.values.push_back(V.as_string());
 }
 
-// ===================================================================
-// Part 3b: Function (stub — captures but doesn't deeply parse)
-// ===================================================================
-
-function_stmt ::= FUNCTION func_sig LPAREN func_params RPAREN func_body. {
-    ctx->state.parsed_functions.push_back(ParsedFunction{});
-}
-
-func_sig ::= IDENTIFIER.
-func_sig ::= func_sig IDENTIFIER.
-
-func_params ::= .
-func_params ::= func_params_inner.
-func_params_inner ::= IDENTIFIER.
-func_params_inner ::= func_params_inner COMMA IDENTIFIER.
-
-func_body ::= LBRACE func_body_content RBRACE.
-func_body_content ::= .
-func_body_content ::= func_body_content any_token_not_rbrace.
-any_token_not_rbrace ::= IDENTIFIER.
-any_token_not_rbrace ::= INTEGER.
-any_token_not_rbrace ::= DOUBLE.
-any_token_not_rbrace ::= STRING.
-any_token_not_rbrace ::= VARIABLE.
-any_token_not_rbrace ::= LPAREN.
-any_token_not_rbrace ::= RPAREN.
-any_token_not_rbrace ::= LBRACKET.
-any_token_not_rbrace ::= RBRACKET.
-any_token_not_rbrace ::= LBRACE func_body_content RBRACE.
-any_token_not_rbrace ::= SEMICOLON.
-any_token_not_rbrace ::= COMMA.
-any_token_not_rbrace ::= DOT.
-any_token_not_rbrace ::= COLON.
-any_token_not_rbrace ::= PLUS.
-any_token_not_rbrace ::= MINUS.
-any_token_not_rbrace ::= STAR.
-any_token_not_rbrace ::= SLASH.
-any_token_not_rbrace ::= EQ.
-any_token_not_rbrace ::= NE.
-any_token_not_rbrace ::= LT.
-any_token_not_rbrace ::= GT.
-any_token_not_rbrace ::= LE.
-any_token_not_rbrace ::= GE.
 rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN rhs_block END. {
     ctx->current_rule.name = strip_quotes(N.as_sv());
     ctx->current_rule.pos = {ctx->source_name, N.line, N.column};
@@ -496,7 +485,12 @@ opt_attrs ::= .
 opt_attrs ::= opt_attrs attribute.
 
 attribute ::= SALIENCE INTEGER(V). {
-    ctx->current_rule.salience = static_cast<int>(parse_int(V.as_sv()));
+    long long parsed = parse_int(ctx, V);
+    if (parsed < std::numeric_limits<int>::min() || parsed > std::numeric_limits<int>::max()) {
+        ctx->add_error(V.line, V.column, "Salience out of 32-bit int range: '" + V.as_string() + "'");
+    } else {
+        ctx->current_rule.salience = static_cast<int>(parsed);
+    }
     ctx->current_rule.salience_explicitly_set = true;
 }
 attribute ::= EXTENDS STRING(V). {
@@ -510,12 +504,12 @@ attribute ::= ACTIVATION_GROUP STRING(V). {
 }
 attribute ::= TIMER INTEGER(V1). {
     ctx->current_rule.timer.emplace();
-    ctx->current_rule.timer->initial_delay = parse_int(V1.as_sv());
+    ctx->current_rule.timer->initial_delay = parse_int(ctx, V1);
 }
 attribute ::= TIMER INTEGER(V1) COMMA INTEGER(V2). {
     ctx->current_rule.timer.emplace();
-    ctx->current_rule.timer->initial_delay = parse_int(V1.as_sv());
-    ctx->current_rule.timer->repeat_interval = parse_int(V2.as_sv());
+    ctx->current_rule.timer->initial_delay = parse_int(ctx, V1);
+    ctx->current_rule.timer->repeat_interval = parse_int(ctx, V2);
 }
 attribute ::= NO_LOOP. {
     ctx->current_rule.no_loop = true;
@@ -536,7 +530,7 @@ attribute ::= AUTO_FOCUS FALSE. {
     ctx->current_rule.auto_focus = false;
 }
 attribute ::= DURATION_KW INTEGER(V). {
-    ctx->current_rule.duration = parse_int(V.as_sv());
+    ctx->current_rule.duration = parse_int(ctx, V);
 }
 
 // --- When block ---
@@ -712,13 +706,13 @@ standard_pattern(A) ::= qualified_name(N) opt_pattern_constraints(C) opt_window_
 
 opt_window_decl(A) ::= . { A = nullptr; }
 opt_window_decl(A) ::= OVER WINDOW COLON TIME LPAREN DURATION(D) RPAREN. {
-    A = new ParsedWindow{WindowType::TIME, parse_duration_ms(D.as_sv())};
+    A = new ParsedWindow{WindowType::TIME, parse_duration_ms(ctx, D)};
 }
 opt_window_decl(A) ::= OVER WINDOW COLON TIME LPAREN INTEGER(I) RPAREN. {
-    A = new ParsedWindow{WindowType::TIME, parse_int(I.as_sv())};
+    A = new ParsedWindow{WindowType::TIME, parse_int(ctx, I)};
 }
 opt_window_decl(A) ::= OVER WINDOW COLON LENGTH LPAREN INTEGER(L) RPAREN. {
-    A = new ParsedWindow{WindowType::LENGTH, parse_int(L.as_sv())};
+    A = new ParsedWindow{WindowType::LENGTH, parse_int(ctx, L)};
 }
 
 // --- Optional pattern constraints ---
@@ -923,7 +917,7 @@ constraint_item(A) ::= WITHIN DURATION(D) OF VARIABLE(V). {
     tc.op = TemporalOp::Within;
     tc.lhs_field = "timestamp";
     tc.rhs_binding_and_field = {V.as_string(), "timestamp"};
-    tc.window_ms = parse_duration_ms(D.as_sv());
+    tc.window_ms = parse_duration_ms(ctx, D);
     A->constraint.temporal_constraint = tc;
 }
 
@@ -1116,8 +1110,8 @@ field_ref(A) ::= field_ref(B) LBRACKET STRING(S) RBRACKET. {
 }
 
 // --- Primary expression value ---
-primary_expr_val(A) ::= INTEGER(T). { A = new ConstraintValue(parse_int(T.as_sv())); }
-primary_expr_val(A) ::= DOUBLE(T). { A = new ConstraintValue(parse_dbl(T.as_sv())); }
+primary_expr_val(A) ::= INTEGER(T). { A = new ConstraintValue(parse_int(ctx, T)); }
+primary_expr_val(A) ::= DOUBLE(T). { A = new ConstraintValue(parse_dbl(ctx, T)); }
 primary_expr_val(A) ::= STRING(T). { A = new ConstraintValue(strip_quotes(T.as_sv())); }
 primary_expr_val(A) ::= TRUE. { A = new ConstraintValue(true); }
 primary_expr_val(A) ::= FALSE. { A = new ConstraintValue(false); }

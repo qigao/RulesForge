@@ -15,13 +15,11 @@ struct Fact;
 namespace rulesforge {
 
 struct CppRhsActionScript {
-    std::string script;
     std::vector<CompiledAction const*> root_actions;
     std::vector<CompiledAction const*> command_actions;
     std::vector<CompiledAction const*> for_actions;
     std::vector<CompiledAction const*> while_actions;
     std::vector<CompiledAction const*> condition_actions;
-    std::vector<std::size_t> condition_switch_case_indices;
 };
 
 class CppRhsActionPlanBuilder {

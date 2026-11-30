@@ -12,28 +12,20 @@ struct ParsedRule;
 
 namespace rulesforge {
 
-enum class RhsBackendKind {
-    None,
-    CppActionPlan,
-    CompileError
-};
-
 struct RhsBackendCoverage {
     std::size_t rule_index = 0;
     std::string rule_name;
-    RhsBackendKind backend = RhsBackendKind::None;
+    bool has_program = false;
+    bool compile_failed = false;
     std::size_t action_count = 0;
     std::size_t command_count = 0;
     std::size_t condition_count = 0;
-    bool cpp_action_plan_available = false;
-    bool command_adapter_ready = false;
     std::vector<std::string> lowering_errors;
 };
 
 struct RhsBackendPlanSummary {
-    bool cpp_action_plan_available = false;
     std::size_t rule_coverage_count = 0;
-    std::size_t cpp_action_plan_rule_count = 0;
+    std::size_t compiled_rule_count = 0;
     std::size_t compile_error_rule_count = 0;
     std::size_t command_count = 0;
     std::size_t condition_count = 0;
@@ -63,12 +55,9 @@ public:
 private:
     RhsBackendPlan() = default;
 
-    bool cpp_action_plan_available_ = true;
     std::vector<RhsBackendCoverage> coverages_;
     std::vector<std::unique_ptr<RhsCompiledCommandProgram>> command_programs_;
 };
-
-char const* rhs_backend_kind_name(RhsBackendKind kind);
 
 } // namespace rulesforge
 

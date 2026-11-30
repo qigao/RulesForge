@@ -18,11 +18,6 @@
 
 class Agenda {
 public:
-  struct PoppedActivationItem {
-    int salience;
-    Activation activation;
-  };
-
   struct DelayedActivation {
     std::chrono::steady_clock::time_point fire_time;
     Activation activation;
@@ -108,6 +103,15 @@ public:
       }
       if (in_focus) {
         Activation out = std::move(map_it->second);
+        if (out.rule->activation_group) {
+          auto group_it = activation_group_map_.find(*out.rule->activation_group);
+          if (group_it != activation_group_map_.end()) {
+            group_it->second.erase(activation_hash);
+            if (group_it->second.empty()) {
+              activation_group_map_.erase(group_it);
+            }
+          }
+        }
         agenda_map_.erase(map_it);
         for (auto const &entry : deferred) {
           agenda_queue_.push(entry);
@@ -123,99 +127,6 @@ public:
     }
     compact_if_needed(stale_skipped);
     return std::nullopt;
-  }
-
-  std::vector<PoppedActivationItem> pop_next_batch_activations(size_t max_items,
-                                                               uint64_t *select_us = nullptr,
-                                                               uint64_t *detach_us = nullptr) {
-    std::vector<PoppedActivationItem> out;
-    out.reserve(max_items);
-    if (select_us)
-      *select_us = 0;
-    if (detach_us)
-      *detach_us = 0;
-    if (max_items == 0)
-      return out;
-
-    size_t stale_skipped = 0;
-    std::vector<std::pair<int, size_t>> deferred;
-    deferred.reserve(16);
-    std::string const current_focus = get_focus();
-    bool const main_focus = (current_focus == "MAIN");
-    uint64_t select_acc = 0;
-    uint64_t detach_acc = 0;
-
-    while (!agenda_queue_.empty() && out.size() < max_items) {
-      auto sel_t0 = std::chrono::steady_clock::now();
-      auto [salience, activation_hash] = agenda_queue_.top();
-      agenda_queue_.pop();
-
-      auto map_it = agenda_map_.find(activation_hash);
-      if (map_it == agenda_map_.end()) {
-        stale_skipped++;
-        auto sel_t1 = std::chrono::steady_clock::now();
-        select_acc += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(sel_t1 - sel_t0).count());
-        continue;
-      }
-
-      Activation &candidate = map_it->second;
-      bool in_focus = false;
-      if (candidate.rule->agenda_group.has_value()) {
-        in_focus = (*candidate.rule->agenda_group == current_focus);
-      } else {
-        in_focus = main_focus;
-      }
-      auto sel_t1 = std::chrono::steady_clock::now();
-      select_acc += static_cast<uint64_t>(
-          std::chrono::duration_cast<std::chrono::microseconds>(sel_t1 - sel_t0).count());
-
-      if (in_focus) {
-        auto det_t0 = std::chrono::steady_clock::now();
-        Activation out_activation = std::move(map_it->second);
-        if (out_activation.rule->activation_group) {
-          auto group_it = activation_group_map_.find(*out_activation.rule->activation_group);
-          if (group_it != activation_group_map_.end()) {
-            group_it->second.erase(activation_hash);
-            if (group_it->second.empty()) {
-              activation_group_map_.erase(group_it);
-            }
-          }
-        }
-        agenda_map_.erase(map_it);
-        out.push_back({salience, std::move(out_activation)});
-        auto det_t1 = std::chrono::steady_clock::now();
-        detach_acc += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(det_t1 - det_t0).count());
-      } else {
-        deferred.push_back({salience, activation_hash});
-      }
-    }
-
-    for (auto const &entry : deferred) {
-      agenda_queue_.push(entry);
-    }
-    compact_if_needed(stale_skipped);
-    if (select_us)
-      *select_us += select_acc;
-    if (detach_us)
-      *detach_us += detach_acc;
-    return out;
-  }
-
-  void requeue_batch_activations(std::vector<PoppedActivationItem> const &batch,
-                                 size_t start_index = 0) {
-    if (start_index >= batch.size())
-      return;
-    for (size_t i = start_index; i < batch.size(); ++i) {
-      auto const &item = batch[i];
-      size_t const hash = item.activation.hash_value;
-      agenda_map_[hash] = item.activation;
-      agenda_queue_.push({item.salience, hash});
-      if (item.activation.rule->activation_group) {
-        activation_group_map_[*item.activation.rule->activation_group].insert(hash);
-      }
-    }
   }
 
   void set_focus(std::string const &group_name) { focus_stack_.push_back(group_name); }

@@ -24,7 +24,6 @@ public:
   bool flush_pending(StatefulSession &) override;
   void print_node(std::ostream &os) const override;
   friend class KnowledgeBase;
-  friend class ReteSerializer;
 
 private:
   bool check_source(StatefulSession &, Token const &, Fact const &) const;
@@ -57,7 +56,6 @@ public:
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
   void print_node(std::ostream &os) const override;
-  friend class ReteSerializer;
 
 private:
   // Immutable config
@@ -96,7 +94,6 @@ public:
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
   void print_node(std::ostream &os) const override;
-  friend class ReteSerializer;
 
 private:
   struct EvalResolvedVar {
@@ -129,7 +126,6 @@ public:
   std::size_t evaluate_expiration(StatefulSession &session);
 
   void print_node(std::ostream &os) const override;
-  friend class ReteSerializer;
 
 private:
   // Immutable config

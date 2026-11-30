@@ -36,7 +36,6 @@ enum class TokenType : uint8_t {
     TK_EVAL,
     TK_ENTRY_POINT,
     TK_IN,
-    TK_FUNCTION,
     TK_DECLARE,
     TK_ENUM,
     TK_QUERY,
@@ -167,7 +166,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_EVAL:             return "EVAL";
         case TokenType::TK_ENTRY_POINT:      return "ENTRY_POINT";
         case TokenType::TK_IN:              return "IN";
-        case TokenType::TK_FUNCTION:         return "FUNCTION";
         case TokenType::TK_DECLARE:          return "DECLARE";
         case TokenType::TK_ENUM:             return "ENUM";
         case TokenType::TK_QUERY:            return "QUERY";

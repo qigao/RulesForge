@@ -191,32 +191,3 @@ concept ConstraintValueMember =
     std::is_same_v<T, DecimalValue>                ||
     std::is_same_v<T, BigIntValue>                 ||
     std::is_same_v<T, MoneyValue>;
-
-/**
- * @brief 编译期检测 T 是否为 getFieldAs 支持的安全提取类型。
- *
- * 当前支持 ConstraintValue 的直接成员类型。
- */
-template <typename T>
-concept ConstraintValueExtractable = ConstraintValueMember<T>;
-
-/**
- * @brief 变参继承 Mixin（标准 overloaded 惯用法）。
- *
- * 用于以 lambda 列表直接访问 std::variant，消除手写 visitor 样板。
- *
- * 使用示例：
- * @code
- *   std::visit(overloaded{
- *       [](std::string const& s) { ... },
- *       [](int64_t i)            { ... },
- *       [](auto&&)               { ... },  // 兜底分支
- *   }, constraint_value);
- * @endcode
- */
-template <typename... Fs>
-struct overloaded : Fs... { using Fs::operator()...; };
-
-// C++17 推导指引（CTAD），C++20 中可省略但保留以兼容混合编译单元
-template <typename... Fs>
-overloaded(Fs...) -> overloaded<Fs...>;

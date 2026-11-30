@@ -688,7 +688,7 @@ suite("RFL Engine") {
             check(std::abs(std::get<double>(order->fields["total"]) - 37.5) < 0.0001);
             check(std::get<std::string>(order->fields["label"]) == "calculated");
             check(std::get<int64_t>(order->fields["count"]) == 4);
-            check(stats.expression_non_scalar_error_count == 0);
+            check(stats.expression_error_count == 0);
         }
 
         it("assigns non-scalar globals directly without using the expression backend") {
@@ -741,7 +741,7 @@ suite("RFL Engine") {
             auto item_count = snapshot->get_field("itemCount");
             check(item_count.has_value());
             check(std::get<int64_t>(*item_count) == 2);
-            check(stats.expression_non_scalar_error_count == 0);
+            check(stats.expression_error_count == 0);
         }
 
         it("filters alpha int fields with non-equality comparison") {
@@ -884,48 +884,6 @@ suite("RFL Engine") {
             session->add_facts(std::vector<std::shared_ptr<Fact>>{minor, adult, senior});
 
             check(session->fire_all_rules() == 2);
-        }
-
-        it("filters alpha numeric comparison through PHREAK deferred flush") {
-            ParsingResult result;
-            auto kb = build_knowledge_base(R"(
-                declare Person
-                    name: String
-                    age: int
-                end
-                rule "Find Adults"
-                when
-                    Person(age > 18)
-                then
-                end
-            )", result);
-            if (!result.success) throw_parse_failure(result);
-            check(kb != nullptr);
-            kb->set_phreak_experimental(true);
-
-            auto session = kb->create_session();
-            check(session != nullptr);
-
-            auto minor = std::make_shared<Fact>();
-            minor->type = "Person";
-            minor->fields["name"] = "Minor";
-            minor->fields["age"] = int64_t(18);
-
-            auto adult = std::make_shared<Fact>();
-            adult->type = "Person";
-            adult->fields["name"] = "Adult";
-            adult->fields["age"] = int64_t(19);
-
-            session->add_facts(std::vector<std::shared_ptr<Fact>>{minor, adult});
-
-            auto before_fire = session->runtime_counters();
-            check(before_fire.phreak_dirty_segment_marks > 0);
-            check(before_fire.phreak_dirty_path_marks > 0);
-
-            check(session->fire_all_rules() == 1);
-
-            auto after_fire = session->runtime_counters();
-            check(after_fire.phreak_flush_iterations > before_fire.phreak_flush_iterations);
         }
 
         it("filters alpha mixed int and double numeric comparison") {
@@ -1322,7 +1280,7 @@ suite("RFL Engine") {
                     insert Result { customerId = $o.customerId }
                 end
             )");
-            check(session->get_knowledge_base()->rhs_backend_summary().cpp_action_plan_rule_count == 1);
+            check(session->get_knowledge_base()->rhs_backend_summary().compiled_rule_count == 1);
             check(session->get_knowledge_base()->rhs_backend_summary().command_count == 1);
 
             auto customer = std::make_shared<Fact>();

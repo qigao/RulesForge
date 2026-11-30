@@ -279,7 +279,9 @@ int main(int argc, char **argv) {
   if (status == RULES_FORGE_OK)
     status = ruleforge_program_create_session(program, &session);
   if (status == RULES_FORGE_OK)
-    status = ruleforge_session_add_fact_json(session, argv[2], argv[3], nullptr);
+    status = ruleforge_session_add_facts(session, argv[2], RULES_FORGE_FORMAT_JSON,
+                                         argv[3], std::strlen(argv[3]), nullptr, 0,
+                                         nullptr, nullptr);
   if (status == RULES_FORGE_OK)
     status = ruleforge_session_fire_all_rules(session, 1000, &fired);
   if (status != RULES_FORGE_OK)
@@ -325,11 +327,16 @@ int main(int argc, char **argv) {
 ```c
 static ruleforge_status_t price_order(ruleforge_stateful_session_t session,
                                       double *out_total) {
-    ruleforge_fact_t order = NULL;
-    ruleforge_status_t status = ruleforge_session_add_fact_json(
-        session, "Order", "{\"amount\":15,\"total\":0,\"done\":false}", &order);
+    const char *payload = "{\"amount\":15,\"total\":0,\"done\":false}";
+    ruleforge_fact_t *facts = NULL;
+    int loaded = 0;
+    ruleforge_status_t status = ruleforge_session_add_facts(
+        session, "Order", RULES_FORGE_FORMAT_JSON, payload, strlen(payload),
+        NULL, 0, &facts, &loaded);
     if (status != RULES_FORGE_OK)
         return status;
+    ruleforge_fact_t order = facts[0];
+    ruleforge_fact_array_free(facts);
 
     int fired = 0;
     status = ruleforge_session_fire_all_rules(session, 1000, &fired);

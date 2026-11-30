@@ -23,19 +23,6 @@ struct TokenWME {
   int depth;
   size_t hash;
   bool operator==(TokenWME const &other) const;
-  uintptr_t get_id() const { return reinterpret_cast<uintptr_t>(this); }
-};
-
-struct TokenWMEPtrHasher {
-  size_t operator()(TokenWME const *wme) const { return wme ? wme->hash : 0; }
-};
-
-struct TokenWMEPtrEquals {
-  bool operator()(TokenWME const *a, TokenWME const *b) const {
-    if (!a || !b)
-      return !a && !b;
-    return *a == *b;
-  }
 };
 
 struct Token {

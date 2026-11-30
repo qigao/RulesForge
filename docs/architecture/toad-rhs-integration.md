@@ -1,6 +1,6 @@
 # Toad RHS 计算与 ACE 生命周期设计
 
-状态：首版 stateful Program 已实现，2026-11-15。本文保留架构决策及验收边界；
+状态：stateful 与 continuous Program 均已实现。本文保留架构决策及验收边界；
 实际配置、支持范围和使用方法见 [Script Programs](../SCRIPT_PROGRAM.md)，
 公开契约以 `rulesforge/include/rules_forge.h` 为准。
 
@@ -25,9 +25,9 @@ RETE 负责模式匹配、约束、agenda 和触发；Toad 执行 RHS 中的复�
 | 证据 | 实施前行为与接入点 |
 |---|---|
 | [RhsActionType / CompiledAction](../../core/include/model/rhs_actions.hpp) | 有 UPDATE、INSERT、控制流等，没有脚本调用；需新增 CALL 编译动作 |
-| [RhsBackendPlan](../../core/include/execution/rhs_backend_plan.hpp) | 当前为 C++ action plan；CALL 作为其中一种命令，不增加整套替代 RHS 后端 |
+| [RhsBackendPlan](../../core/include/execution/rhs_backend_plan.hpp) | 唯一编译后的 RHS command 计划；CALL 作为其中一种命令，不增加整套替代 RHS 后端 |
 | [RhsExecutor::execute](../../core/src/execution/rhs_executor.cpp) | begin → actions → commit，异常走 rollback；脚本错误必须穿过这一边界 |
-| [StatefulSession](../../core/src/runtime/stateful_session.cpp) | 拥有事实事务、执行重入 guard 和一致性状态；fire_activation 对部分 ReteExecutionException 可记录后继续 |
+| [StatefulSession](../../core/src/runtime/stateful_session.cpp) | 拥有事实事务、执行重入 guard 和一致性状态；`fire_all_rules` 统一 fail-fast，所有 RHS 错误均在回滚后向上传播 |
 | [ConstraintValue](../../core/include/model/value_types.hpp) | 拥有型 C++ variant，含 uint64、UUID、Money、Decimal 和集合；不能无损地统一转 double |
 | [KnowledgeBase](../../core/include/runtime/knowledge_base.hpp) | 现有 native predicate 是字符串参数/结果接口；不能代替类型化 RHS 计算接口 |
 | [公开 C API](../../rulesforge/include/rules_forge.h) | session 要求调用方串行化；只有连续会话明确要求固定线程；引入 Toad 后的 Program session 需要明确固定 owner 线程 |
@@ -102,10 +102,10 @@ generation backing storage、配置快照及 scope 均地址稳定。
 | risk.score | scripts/risk.toad | score | events: list(int64) | int64 |
 
 binding 名唯一，module/export 区分大小写；同一 module 可以有多个 export。
-签名是 RulesForge 的参数/结果 schema。Toad 0.1.0 export info 只提供名称和 arity，
+签名是 RulesForge 的参数/结果 schema。Toad 0.1.3 export info 只提供名称和 arity，
 不能据此宣称已静态验证返回字段或完整参数类型。值在调用前和返回时严格验证。
 
-1. 控制面串行读取部署描述和引用文件，形成有界、不可变快照，记录内容 SHA-256。
+1. 控制面串行读取部署描述和引用文件，形成有界、不可变快照。
    相对路径以 bundle 所在目录为基准，规范化后必须属于显式部署目录；原生 provider
    也由部署方显式选择。拒绝重复绑定、缺失类型、未知字段和超限输入。
 2. 通过 Plugin/ServiceHost 构建候选 Configurator 图。Toad provider 在控制线程完成
@@ -247,7 +247,7 @@ call views + copied result + live instance)`；乘以并发会话数时使用 ch
 这不是硬 RSS 保证：除非上游证明所有分配都受对应 policy 覆盖，否则仅声明已验证
 的对象/字节配额。内存峰值及实例初始化成本由实际消费方测试/测量决定。
 
-Toad 0.1.0 的 call options 含协作 interrupt；这只约束其覆盖的 call safe points，
+Toad 0.1.3 的 call options 含协作 interrupt；这只约束其覆盖的 call safe points，
 不等于 RETE 总预算、硬 CPU deadline 或抢占 native callback。实例初始化和编译的
 保障必须单独验证，不能把 instance_call 的预算套用到整个生命周期。
 首版只接收可信部署脚本；需要可中断初始化、全执行 deadline 或硬隔离而 SDK
@@ -291,9 +291,11 @@ ServiceHost 是唯一发布点。候选 bundle 包含同代规则、schema、脚
 回退是部署方显式用旧内容构建更大代号的新候选，不复用较小 generation ID；
 同样受两代限制。发布失败后保留当前代是原子发布语义，不是自动失败 fallback。
 
-关闭分为：停止新会话/新发布准入 → 现有 owner 完成在途 CALL → owner 销毁
-instance/result/modules/context → 销毁 session → 释放 scope → drain generation
-逆序停止组件和释放 ObjectRef → 释放模块 leases → Plugin stop/quiesce/unload →
+关闭分为：停止新会话/新发布准入 → 现有 owner 完成在途 CALL → owner 显式调用
+`close_runtime()` 销毁 instance/result/modules/context → 销毁 session 与 KB 引用 →
+显式调用 `release_scope()` 释放 scope（不依赖析构隐式 `std::terminate()`，且保留主错误
+与清理错误组合诊断）→ drain generation 逆序停止组件、释放 ObjectRef 并显式关闭
+`NativeModules::close()` → 释放模块 leases → Plugin stop/quiesce/unload →
 销毁 runtime/backing storage。ServiceHost close 本身不会取消或销毁已有 scope。
 不得从控制线程强行销毁其他线程的 Toad 对象；close/drain busy 返回给调用方处理。
 
@@ -308,17 +310,19 @@ runtime；不公开 C++ 内部对象或 ACE struct，不改变现有 KB/session 
 | program_create(bundle_path, out_program) | 同步校验/发布初代；成功返回调用方拥有的 Program，失败输出为空 |
 | program_reload(program, bundle_path) | 控制面串行，构建完整候选并显式发布；失败不改变当前代 |
 | program_create_session(program, out_session) | 在执行线程取得 scope、完成 owner runtime 准入后，返回现有 session handle |
+| program_create_continuous_session(program, config, out_session) | 先校验连续会话配置，再在执行线程取得 scope 并固定当前代次返回连续会话；拒绝含 `native_modules` 的 bundle |
 | program_close(program) | 撤销新会话和 reload 准入，已有 session 可完成/销毁；关闭为终态，不重开 |
 | program_destroy(program) | 要求已关闭且会话/在途操作归零，完成 drain 后释放；busy/清理失败保留 handle 所有权 |
 
 Program 的控制操作由调用方串行化；会话准入可与 reload 竞争，但只能取得完整旧代或
 完整新代，Program close 的准入由宿主生命周期锁保护；destroy 要求调用方排除所有并发 Program API 调用。
-现有 session_destroy 必须识别 Program session 的固定线程和执行中状态，错误前不释放
+现有 session_destroy 与 continuous_session_destroy 必须识别 Program session 的固定线程和执行中状态，错误前不释放
 任何资源。同步 C 接口只借用路径至返回；所有输出 view 均不泄漏到外部。
 
 普通无脚本 KB 的加载入口继续工作，不隐式加载配置或启动 ACE。遇到 CALL 却没有
-Program 绑定时在加载边界失败，不能忽略 CALL。首个公开交付支持 stateful Program
-session；continuous 的 replay、恢复和结果边界必须另由其正式测试证明后才开放入口。
+Program 绑定时在加载边界失败，不能忽略 CALL。stateful 与 continuous Program
+session 均已公开；含 `native_modules` 的 bundle 在连续会话创建时被拒绝，因为
+连续会话的恢复重放会再次执行 CALL。
 
 ## 候选方案与取舍
 

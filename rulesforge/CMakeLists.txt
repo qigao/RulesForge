@@ -20,8 +20,7 @@ install(TARGETS rulesforge_toad LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 
 # Add the shared library target
 add_library(
-    ${TARGET_NAME} SHARED src/rules_forge.cpp rfl_value_bridge.cpp
-
+    ${TARGET_NAME} SHARED src/rules_forge.cpp
 )
 
 target_compile_definitions(${TARGET_NAME} PRIVATE RULES_FORGE_BUILD)

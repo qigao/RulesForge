@@ -16,10 +16,6 @@ foreach(test_source ${PARSER_TEST_SOURCES})
         # Core domain types (parser_state, parsed_rule, errors, etc.)
         ${CMAKE_SOURCE_DIR}/core/include
         ${CMAKE_SOURCE_DIR}/core/src
-        # Internal rulesforge/parser headers: rfl_parser_impl.hpp, ast_transformer.hpp,
-        # semantic_analyzer.hpp, etc.  These are in rulesforge/parser/ itself (not capi/include/).
-        ${CMAKE_SOURCE_DIR}/core/parser/include
-        # Public rulesforge/parser API headers (rfl_parser.hpp, rfl_lexer.hpp, …)
         ${CMAKE_SOURCE_DIR}/core/parser/include
     )
     set_target_properties(${executable_name} PROPERTIES

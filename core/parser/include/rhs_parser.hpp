@@ -39,13 +39,8 @@ public:
     static std::vector<CompiledAction> parse(
         std::string const& rhs_code,
         std::map<std::string, int> const& bindings,
-        std::unordered_set<std::string> const& globals,
-        std::string* error_out = nullptr);
-
-    static std::vector<CompiledAction> parse(
-        std::string const& rhs_code,
-        std::map<std::string, int> const& bindings,
-        std::string* error_out = nullptr);
+        std::string* error_out = nullptr,
+        std::unordered_set<std::string> const& globals = {});
 
 private:
     struct Token {

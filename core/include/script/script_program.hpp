@@ -18,6 +18,7 @@ public:
   void end_rhs() noexcept override;
   bool owner_thread() const;
   void close_runtime();
+  void release_scope();
 
 private:
   friend class ScriptProgram;

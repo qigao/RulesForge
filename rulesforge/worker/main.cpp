@@ -165,9 +165,9 @@ void execute(ruleforge_continuous_session_t session, std::FILE *out, std::string
       write_error(out, RULES_FORGE_ERROR_INVALID_ARGUMENT);
       return;
     }
-    std::string payload(request);
-    status = ruleforge_continuous_push_json(session, fact_type.c_str(), event_id.c_str(),
-                                            entry_point.c_str(), time, payload.c_str(), &raw);
+    status = ruleforge_continuous_push(session, fact_type.c_str(), RULES_FORGE_FORMAT_JSON,
+                                       request.data(), request.size(), event_id.c_str(),
+                                       entry_point.c_str(), time, &raw);
     break;
   }
   case 'W': {

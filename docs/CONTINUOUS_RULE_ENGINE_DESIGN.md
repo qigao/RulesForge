@@ -78,9 +78,9 @@ Important fields:
 ## Event Commit
 
 Each event has a non-empty ID, an imported fact type, an entry point, and an
-event timestamp. `ruleforge_continuous_push_json` and
-`ruleforge_continuous_push_yaml` bind one complete JSON or YAML object using the
-KB's imported schema and commit one event step.
+event timestamp. `ruleforge_continuous_push` binds one complete JSON or YAML
+object (selected via `ruleforge_data_format_t`) using the KB's imported schema
+and commits one event step.
 
 JSONPath, YPath, CSVPath, and XMLPath adapters bind multiple records. Event ID
 and event time are read from caller-selected fields in each bound record; the
@@ -125,9 +125,9 @@ releases the session's pending-output accounting. Acknowledge batches in order.
 
 ```c
 ruleforge_continuous_result_t result = NULL;
-ruleforge_status_t status = ruleforge_continuous_push_json(
-    session, "Event", "event-42", "events", 1710000000000,
-    json, &result);
+ruleforge_status_t status = ruleforge_continuous_push(
+    session, "Event", RULES_FORGE_FORMAT_JSON, json, strlen(json),
+    "event-42", "events", 1710000000000, &result);
 
 while (status == RULES_FORGE_OK
        && ruleforge_continuous_result_get_status(result)

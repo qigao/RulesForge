@@ -88,24 +88,33 @@ struct NativeModules {
       ++started;
     }
   }
+  void close() {
+    if (!initialized)
+      return;
+    while (loaded > 0) {
+      size_t index = loaded - 1;
+      if (index < started) {
+        bool quiet = false;
+        plugin(cmeta_plugin_registry_request_stop(&registry, refs[index]));
+        plugin(cmeta_plugin_registry_poll_quiescent(&registry, refs[index], &quiet));
+        if (!quiet)
+          throw std::length_error("Native computation module is not quiescent");
+        started = index;
+      }
+      plugin(cmeta_plugin_registry_unload(&registry, refs[index]));
+      loaded = index;
+    }
+    plugin(cmeta_plugin_registry_destroy(&registry));
+    initialized = false;
+  }
   ~NativeModules() {
     if (!initialized)
       return;
-    for (size_t i = loaded; i > 0; --i) {
-      size_t index = i - 1;
-      if (index < started) {
-        bool quiet = false;
-        if (cmeta_plugin_registry_request_stop(&registry, refs[index]) != CMETA_PLUGIN_OK ||
-            cmeta_plugin_registry_poll_quiescent(&registry, refs[index], &quiet) !=
-                CMETA_PLUGIN_OK ||
-            !quiet)
-          std::terminate();
-      }
-      if (cmeta_plugin_registry_unload(&registry, refs[index]) != CMETA_PLUGIN_OK)
-        std::terminate();
-    }
-    if (cmeta_plugin_registry_destroy(&registry) != CMETA_PLUGIN_OK)
+    try {
+      close();
+    } catch (...) {
       std::terminate();
+    }
   }
 };
 
@@ -220,6 +229,7 @@ struct ScriptProgram::State {
         host(salts_service_host_generation_discard(&g->host));
       else if (g->host.state == SALTS_SERVICE_HOST_GENERATION_FAILED && g->host.module_count)
         host(salts_service_host_generation_recover(&g->host));
+      g->native.close();
       g.reset();
     }
     if (runtime.initialized)
@@ -315,6 +325,7 @@ void ScriptProgram::reload(std::string const &bundle) {
       auto &g = s.generations[i];
       if (g && &g->host != s.runtime.current && !g->sessions) {
         host(salts_service_host_generation_drain(&s.runtime, &g->host));
+        g->native.close();
         g.reset();
       }
       if (!g)
@@ -441,8 +452,24 @@ void ScriptProgramSession::close_runtime() {
   if (!s.runtime)
     return;
   rf_script_close close{sizeof(rf_script_close), s.runtime, {}};
-  script(rf_script_service_close(&s.generation->service, &close), close.diagnostic);
+  int status = rf_script_service_close(&s.generation->service, &close);
   s.runtime = close.session;
+  script(status, close.diagnostic);
+}
+void ScriptProgramSession::release_scope() {
+  auto &s = *state_;
+  if (!owner_thread())
+    throw std::logic_error("Program session owner thread mismatch");
+  if (s.runtime)
+    throw std::logic_error("Close script runtime before releasing generation scope");
+  if (!s.scope.live)
+    return;
+  std::lock_guard lock(s.program->mutex);
+  host(salts_service_host_scope_release(&s.scope));
+  if (s.counted) {
+    --s.generation->sessions;
+    s.counted = false;
+  }
 }
 std::unique_ptr<StatefulSession> ScriptProgramSession::create_engine() {
   auto result = knowledge_base()->create_session();
@@ -507,8 +534,20 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
                            &sink,
                            {}};
     int status = rf_script_service_invoke(&s.generation->service, &request);
-    if (sink.error)
+    if (sink.error) {
+      if (status && status != TOAD_SCRIPT_STATUS_VALIDATION_ERROR) {
+        std::string sink_message = "Script result rejected by host";
+        try {
+          std::rethrow_exception(sink.error);
+        } catch (std::exception const &e) {
+          sink_message = e.what();
+        }
+        throw ScriptStatusError(status, sink_message + " | cleanup status=" +
+                                            std::to_string(status) + ": " +
+                                            request.diagnostic.message);
+      }
       std::rethrow_exception(sink.error);
+    }
     script(status, request.diagnostic);
     if (!sink.accepted)
       throw std::runtime_error("Script provider omitted its result");

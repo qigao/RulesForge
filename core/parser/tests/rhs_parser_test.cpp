@@ -269,6 +269,7 @@ suite("RhsParser") {
             auto actions = RhsParser::parse(
                 R"(update $user { score = $threshold + 1 })",
                 make_bindings(),
+                nullptr,
                 std::unordered_set<std::string>{"$threshold"});
 
             check(actions.size() == 1);
@@ -322,7 +323,7 @@ suite("RhsParser") {
                 auto actions = RhsParser::parse(source, make_bindings(), &error);
                 check_empty(actions);
                 check_false(error.empty());
-                check_contains(error.c_str(), "Unknown parse_scalar_function");
+                check_contains(error.c_str(), "External function calls are not supported in RHS assignments");
             }
         }
 
@@ -423,6 +424,7 @@ suite("RhsParser") {
             auto actions = RhsParser::parse(
                 R"(for $x in $results { halt })",
                 make_bindings(),
+                nullptr,
                 std::unordered_set<std::string>{"$results"});
 
             check(actions.size() == 1);
@@ -457,8 +459,8 @@ suite("RhsParser") {
             auto actions = RhsParser::parse(
                 R"(update $results { count = 1 })",
                 make_bindings(),
-                std::unordered_set<std::string>{"$results"},
-                &err);
+                &err,
+                std::unordered_set<std::string>{"$results"});
 
             check(actions.empty());
             check(err.find("RHS uses undeclared variable '$results'") != std::string::npos);

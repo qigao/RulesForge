@@ -102,7 +102,6 @@ RflToken RflLexer::scan_normal() {
         [fF][oO][rR][aA][lL][lL]     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_FORALL, tok_); }
         "eval"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_EVAL, tok_); }
         [iI][nN]         / [^a-zA-Z0-9_] { return make_token(TokenType::TK_IN, tok_); }
-        "function"   / [^a-zA-Z0-9_] { return make_token(TokenType::TK_FUNCTION, tok_); }
         "declare"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_DECLARE, tok_); }
         "enum"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_ENUM, tok_); }
         "query"      / [^a-zA-Z0-9_] { return make_token(TokenType::TK_QUERY, tok_); }

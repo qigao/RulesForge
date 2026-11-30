@@ -81,8 +81,12 @@ struct Session {
   Session &operator=(Session const &) = delete;
   ~Session() { release(ruleforge_session_destroy(handle)); }
   ruleforge_fact_t insert(char const *type, std::string const &json) {
-    ruleforge_fact_t value = nullptr;
-    require(ruleforge_session_add_fact_json(handle, type, json.c_str(), &value));
+    ruleforge_fact_t *facts = nullptr;
+    int count = 0;
+    require(ruleforge_session_add_facts(handle, type, RULES_FORGE_FORMAT_JSON, json.data(),
+                                        json.size(), nullptr, 0, &facts, &count));
+    ruleforge_fact_t value = (facts && count > 0) ? facts[0] : nullptr;
+    ruleforge_fact_array_free(facts);
     return value;
   }
   void configure(bool permit = true, double inspection_cost = 4.0, double baseline = 1.0,

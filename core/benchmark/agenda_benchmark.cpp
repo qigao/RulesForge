@@ -72,17 +72,5 @@ suite("Agenda Benchmarks") {
             }
         }
         check_equal(mixed_agenda.size(), 5000);
-
-        auto batch_rules = make_mock_rules(operation_count);
-        Agenda batch_agenda;
-        fill_agenda(batch_agenda, batch_rules);
-        size_t batch_popped = 0;
-        benchmark_ops("batch pop 10k operations", 1, operation_count) {
-            for (size_t i = 0; i < 100; ++i) {
-                batch_popped += batch_agenda.pop_next_batch_activations(100).size();
-            }
-        }
-        check_equal(batch_popped, operation_count);
-        check_equal(batch_agenda.size(), 0);
     }
 }

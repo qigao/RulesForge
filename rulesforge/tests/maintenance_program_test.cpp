@@ -245,11 +245,14 @@ suite("Windowed predictive maintenance with Toad") {
     Session session(program);
     session.configure();
     int before = ruleforge_session_get_fact_count(session.handle);
-    ruleforge_fact_t value = nullptr;
-    check_not_equal(ruleforge_session_add_fact_json(session.handle, "Reading",
-        "{\"cell\":\"press-7\",\"ticket\":\"bad\",\"waveform\":{\"values\":[\"bad\",1,1,1]},\"processed\":false}",
-        &value), RULES_FORGE_OK);
-    check_null(value);
+    ruleforge_fact_t *facts = nullptr;
+    int loaded = 0;
+    char const payload[] =
+        "{\"cell\":\"press-7\",\"ticket\":\"bad\",\"waveform\":{\"values\":[\"bad\",1,1,1]},\"processed\":false}";
+    check_not_equal(ruleforge_session_add_facts(session.handle, "Reading", RULES_FORGE_FORMAT_JSON,
+        payload, sizeof(payload) - 1, nullptr, 0, &facts, &loaded), RULES_FORGE_OK);
+    check_null(facts);
+    check_equal(loaded, 0);
     check_equal(ruleforge_session_get_fact_count(session.handle), before);
   }
   it("keeps window and script results independent in two concurrent owner sessions") {

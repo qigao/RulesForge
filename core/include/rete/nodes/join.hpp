@@ -39,17 +39,11 @@ public:
   void right_activate_batch_deferred(StatefulSession &, std::vector<Fact *> &,
                                      PropagationType) override;
   void print_node(std::ostream &os) const override;
-
-  friend class ReteSerializer;
 };
 
 class HashedJoinNode : public BaseJoinNode {
 public:
   static constexpr NodeKind Kind = NodeKind::HashedJoin;
-  using HashedTokenMemory = std::unordered_map<ConstraintValue, std::vector<TokenWME const *>,
-                                               ConstraintValueHasher, ConstraintValueEquals>;
-  using HashedFactMemory = std::unordered_map<ConstraintValue, std::vector<Fact *>,
-                                              ConstraintValueHasher, ConstraintValueEquals>;
 
   HashedJoinNode(std::vector<ParsedConstraint> joins, std::map<std::string, int> bindings,
                  std::map<std::string, std::string> scalar_binding_fields,
@@ -66,8 +60,6 @@ public:
   bool flush_pending(StatefulSession &session) override;
   void print_node(std::ostream &os) const override;
 
-  friend class ReteSerializer;
-
 private:
   std::optional<ConstraintValue> get_key(Token const &token) const;
   std::optional<ConstraintValue> get_key(Fact const *fact) const;
@@ -79,8 +71,6 @@ private:
 class CrossProductJoinNode : public BaseJoinNode {
 public:
   static constexpr NodeKind Kind = NodeKind::CrossProductJoin;
-  using TokenMemory = std::unordered_map<TokenWME const *, TokenWME const *>;
-  using FactMemory = std::unordered_map<int64_t, Fact *>;
 
   CrossProductJoinNode(
       std::vector<ParsedConstraint> joins, std::map<std::string, int> bindings,
@@ -96,7 +86,6 @@ public:
                                      PropagationType p_type) override;
   bool flush_pending(StatefulSession &session) override;
   void print_node(std::ostream &os) const override;
-  friend class ReteSerializer;
 };
 
 class NotNode : public BetaConditionNode {

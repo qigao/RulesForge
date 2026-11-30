@@ -94,10 +94,18 @@ end
   void reload() {
     ok(ruleforge_program_reload(program, (directory / "bundle.json").string().c_str()));
   }
+  ruleforge_fact_t add_order(ruleforge_stateful_session_t s) {
+    static char const kOrder[] = "{\"amount\":15,\"total\":0,\"done\":false}";
+    ruleforge_fact_t *facts = nullptr;
+    int loaded = 0;
+    ok(ruleforge_session_add_facts(s, "Order", RULES_FORGE_FORMAT_JSON, kOrder, sizeof(kOrder) - 1,
+                                   nullptr, 0, &facts, &loaded));
+    ruleforge_fact_t fact = (facts && loaded > 0) ? facts[0] : nullptr;
+    ruleforge_fact_array_free(facts);
+    return fact;
+  }
   double run(ruleforge_stateful_session_t s) {
-    ruleforge_fact_t fact = nullptr;
-    ok(ruleforge_session_add_fact_json(s, "Order", "{\"amount\":15,\"total\":0,\"done\":false}",
-                                       &fact));
+    ruleforge_fact_t fact = add_order(s);
     int fired = 0;
     ok(ruleforge_session_fire_all_rules(s, 10, &fired));
     if (fired != 1)
@@ -113,9 +121,10 @@ using ContinuousResult = std::unique_ptr<ruleforge_continuous_result_handle_s,
 
 ContinuousResult push_order(ruleforge_continuous_session_t session, char const *id,
                             int64_t event_time) {
+  static char const kOrder[] = R"({"amount":15,"total":0,"done":false})";
   ruleforge_continuous_result_t result = nullptr;
-  ok(ruleforge_continuous_push_json(session, "Order", id, "orders", event_time,
-                                     R"({"amount":15,"total":0,"done":false})", &result));
+  ok(ruleforge_continuous_push(session, "Order", RULES_FORGE_FORMAT_JSON, kOrder,
+                               sizeof(kOrder) - 1, id, "orders", event_time, &result));
   return {result, ruleforge_continuous_result_destroy};
 }
 
@@ -166,8 +175,8 @@ suite("Toad script Program C API") {
     f.create_window_program();
     auto first = f.continuous_session();
     ruleforge_continuous_data_bind_stream_t stream = nullptr;
-    ok(ruleforge_continuous_data_bind_stream_json_create(first, "Order", "stream", "orders",
-                                                        100, &stream));
+    ok(ruleforge_continuous_stream_create(first, "Order", RULES_FORGE_FORMAT_JSON, "stream",
+                                          "orders", 100, &stream));
     std::unique_ptr<ruleforge_continuous_data_bind_stream_handle_s,
                     decltype(&ruleforge_continuous_data_bind_stream_destroy)>
         stream_owner(stream, ruleforge_continuous_data_bind_stream_destroy);
@@ -275,9 +284,7 @@ suite("Toad script Program C API") {
     write("pricing.toad", "func calculate(amount){throw \"failed\";};export(\"calculate\");");
     f.create();
     auto s = f.session();
-    ruleforge_fact_t fact = nullptr;
-    ok(ruleforge_session_add_fact_json(s, "Order", "{\"amount\":15,\"total\":0,\"done\":false}",
-                                       &fact));
+    ruleforge_fact_t fact = f.add_order(s);
     int fired = 123;
     check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
     check_contains(ruleforge_get_last_error_message(), "pricing.calculate");
@@ -416,9 +423,7 @@ suite("Toad script Program C API") {
     write("bundle.json", text);
     f.create();
     auto s = f.session();
-    ruleforge_fact_t fact = nullptr;
-    ok(ruleforge_session_add_fact_json(s, "Order", "{\"amount\":15,\"total\":0,\"done\":false}",
-                                       &fact));
+    ruleforge_fact_t fact = f.add_order(s);
     int fired = 0;
     check_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_ERROR_RESOURCE_LIMIT);
     double total = -1;
@@ -442,9 +447,7 @@ suite("Toad script Program C API") {
     write("pricing.rfl", f.rules);
     f.reload();
     auto s = f.session();
-    ruleforge_fact_t fact = nullptr;
-    ok(ruleforge_session_add_fact_json(s, "Order", "{\"amount\":15,\"total\":0,\"done\":false}",
-                                       &fact));
+    ruleforge_fact_t fact = f.add_order(s);
     int fired = 0;
     check_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_ERROR_RESOURCE_LIMIT);
     double total = -1;
@@ -457,9 +460,7 @@ suite("Toad script Program C API") {
           "func calculate(amount){return map {total:\"bad\"};};export(\"calculate\");");
     f.create();
     auto s = f.session();
-    ruleforge_fact_t fact = nullptr;
-    ok(ruleforge_session_add_fact_json(s, "Order", "{\"amount\":15,\"total\":0,\"done\":false}",
-                                       &fact));
+    ruleforge_fact_t fact = f.add_order(s);
     int fired = 0;
     check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
     double total = -1;

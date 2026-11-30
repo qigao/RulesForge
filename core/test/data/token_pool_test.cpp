@@ -1,5 +1,4 @@
 #include "memory/token_pool.hpp"
-#include "memory/token_arena.hpp"
 #include "model/token.hpp"
 #include "model/fact.hpp"
 
@@ -9,7 +8,7 @@
 
 using namespace rulesforge;
 
-suite("TokenPool vs TokenArena") {
+suite("TokenPool") {
     group("Correctness") {
         it("TokenPool creates and destroys tokens") {
             TokenPool pool(10);
@@ -66,30 +65,24 @@ suite("TokenPool vs TokenArena") {
             check_equal(pool.allocated_count(), 1);
         }
 
-        it("TokenArena cannot free individual tokens") {
-            TokenArena arena(1024);
+        it("TokenPool reset reclaims all allocated tokens") {
+            TokenPool pool(16);
 
-            Fact fact1;
-            fact1.id = 1;
-            Fact fact2;
-            fact2.id = 2;
+            Fact fact;
+            fact.id = 1;
+            for (int i = 0; i < 64; ++i) {
+                check(pool.create_token(nullptr, &fact) != nullptr);
+            }
+            check_equal(pool.allocated_count(), 65u);
 
-            TokenWME* token1 = arena.create_token(nullptr, &fact1);
-            TokenWME* token2 = arena.create_token(token1, &fact2);
-
-            size_t usage_before = arena.memory_usage();
-            check(token1 != nullptr);
-            check(token2 != nullptr);
-            check(usage_before > 0);
-
-            arena.reset();
-            size_t usage_after = arena.memory_usage();
-
-            check(usage_after < usage_before);
+            pool.reset();
+            check_equal(pool.allocated_count(), 1u);
+            check(pool.get_root() != nullptr);
+            check_equal(pool.get_root()->depth, 0);
         }
     }
 
-    group("Memory Leak Simulation") {
+    group("Memory Reuse") {
         it("TokenPool handles ASSERT/RETRACT cycles") {
             TokenPool pool(100);
 
@@ -112,28 +105,6 @@ suite("TokenPool vs TokenArena") {
 
             check(pool.allocated_count() == 1);
             check(pool.capacity() < 200);
-        }
-
-        it("TokenArena leaks memory in ASSERT/RETRACT cycles") {
-            TokenArena arena(1024);
-
-            std::vector<Fact> facts(100);
-            for (size_t i = 0; i < 100; ++i) {
-                facts[i].id = static_cast<int64_t>(i);
-            }
-
-            size_t initial_usage = arena.memory_usage();
-
-            for (int cycle = 0; cycle < 100; ++cycle) {
-                for (size_t i = 0; i < 10; ++i) {
-                    arena.create_token(nullptr, &facts[i]);
-                }
-            }
-
-            size_t final_usage = arena.memory_usage();
-
-            check(final_usage > initial_usage);
-            check(final_usage >= initial_usage + 100 * 10 * sizeof(TokenWME));
         }
     }
 }

@@ -629,51 +629,6 @@ ruleforge_status_t ruleforge_kb_load_drl(ruleforge_knowledge_base_t kb, const ch
   }
 }
 
-ruleforge_status_t ruleforge_kb_load_drl_file(ruleforge_knowledge_base_t kb, const char *file_path,
-                                              const char **base_dirs, int base_dir_count) {
-  if (!kb || !file_path) {
-    set_error("Knowledge Base handle or file_path is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper *>(kb);
-    std::vector<std::string> dirs;
-    for (int i = 0; i < base_dir_count; i++) {
-      if (base_dirs[i]) {
-        dirs.emplace_back(base_dirs[i]);
-      }
-    }
-
-    ParsingResult result;
-    std::shared_ptr<KnowledgeBase> compiled_kb;
-    if (dirs.empty()) {
-      compiled_kb = build_knowledge_base(result, std::string(file_path));
-    } else {
-      compiled_kb = build_knowledge_base(std::string(file_path), dirs, result);
-    }
-
-    if (!result.success || !compiled_kb) {
-      std::string error_msg = "RFL compilation failed: ";
-      for (const auto &err : result.errors) {
-        error_msg += err.to_string() + "; ";
-      }
-      if (result.errors.empty()) {
-        error_msg += "Unknown compilation error.";
-      }
-      fmt(last_error, sizeof(last_error), "{}", error_msg);
-      return RULES_FORGE_ERROR_COMPILATION_FAILED;
-    }
-
-    kb_wrapper->kb = std::move(compiled_kb);
-
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (const std::exception &e) {
-    set_error_fmt("Failed to load RFL file: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
 ruleforge_status_t ruleforge_kb_load_drl_files(ruleforge_knowledge_base_t kb,
                                                const char **file_paths, int file_count,
                                                const char **base_dirs, int base_dir_count) {
@@ -698,7 +653,14 @@ ruleforge_status_t ruleforge_kb_load_drl_files(ruleforge_knowledge_base_t kb,
     }
 
     ParsingResult result;
-    auto compiled_kb = build_knowledge_base(files, dirs, result);
+    std::shared_ptr<KnowledgeBase> compiled_kb;
+    if (files.size() == 1 && dirs.empty()) {
+      compiled_kb = build_knowledge_base(result, files[0]);
+    } else if (files.size() == 1) {
+      compiled_kb = build_knowledge_base(files[0], dirs, result);
+    } else {
+      compiled_kb = build_knowledge_base(files, dirs, result);
+    }
 
     if (!result.success || !compiled_kb) {
       std::string error_msg = "RFL compilation failed: ";
@@ -1425,85 +1387,108 @@ static ruleforge_status_t publish_continuous_path_stream(
   return RULES_FORGE_OK;
 }
 
+static bool map_stream_format(ruleforge_data_format_t format, DataBindFormat *out_format) {
+  switch (format) {
+  case RULES_FORGE_FORMAT_JSON:
+    *out_format = DATA_BIND_FORMAT_JSON;
+    return true;
+  case RULES_FORGE_FORMAT_YAML:
+    *out_format = DATA_BIND_FORMAT_YAML;
+    return true;
+  case RULES_FORGE_FORMAT_XML:
+    *out_format = DATA_BIND_FORMAT_XML;
+    return true;
+  case RULES_FORGE_FORMAT_CSV:
+    *out_format = DATA_BIND_FORMAT_CSV;
+    return true;
+  case RULES_FORGE_FORMAT_BINARY:
+    return false;
+  }
+  return false;
+}
+
+static void *copy_to_owned_buffer(void const *src, size_t len, bool nul_terminate) {
+  size_t const alloc_size = nul_terminate ? (len + 1) : (len == 0 ? 1 : len);
+  auto *dst = static_cast<uint8_t *>(std::malloc(alloc_size));
+  if (!dst) {
+    return nullptr;
+  }
+  if (len != 0) {
+    std::memcpy(dst, src, len);
+  }
+  if (nul_terminate) {
+    dst[len] = '\0';
+  }
+  return dst;
+}
+
 } // namespace
 
-ruleforge_status_t
-ruleforge_data_bind_object_from_binary(char const *schema_path, char const *fact_type,
-                                       uint8_t const *data, size_t len,
-                                       ruleforge_data_bind_object_t *out_object) {
+ruleforge_status_t ruleforge_data_bind_object_parse(char const *schema_path, char const *fact_type,
+                                                    ruleforge_data_format_t format,
+                                                    void const *data, size_t len, size_t row,
+                                                    ruleforge_data_bind_object_t *out_object) {
   if (out_object) {
     *out_object = nullptr;
   }
-  if (!schema_path || !fact_type || !data || len == 0 || !out_object) {
-    set_error("Schema path, fact type, binary input, or output object is invalid");
+  if (!schema_path || !fact_type || !data || !out_object) {
+    set_error("Schema path, fact type, input payload, or output object is invalid");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  auto codec = create_data_bind_or_set_error(schema_path);
-  if (!codec) {
+  if (format != RULES_FORGE_FORMAT_CSV && row != 0) {
+    set_error("Row index is only supported for CSV format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  DataBindObject *raw_object = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status =
-      data_bind_object_from_bin(codec.get(), fact_type, data, len, &raw_object, &error);
-  DataBindObjectHandle object(raw_object);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error("DataBind binary object parse failed: ", status, error);
+  switch (format) {
+  case RULES_FORGE_FORMAT_JSON:
+    return create_text_data_bind_object(schema_path, fact_type, static_cast<char const *>(data),
+                                        len, out_object, data_bind_object_from_json,
+                                        "DataBind JSON object parse failed: ");
+  case RULES_FORGE_FORMAT_YAML:
+    return create_text_data_bind_object(schema_path, fact_type, static_cast<char const *>(data),
+                                        len, out_object, data_bind_object_from_yaml,
+                                        "DataBind YAML object parse failed: ");
+  case RULES_FORGE_FORMAT_XML:
+    return create_text_data_bind_object(schema_path, fact_type, static_cast<char const *>(data),
+                                        len, out_object, data_bind_object_from_xml,
+                                        "DataBind XML object parse failed: ");
+  case RULES_FORGE_FORMAT_CSV: {
+    auto codec = create_data_bind_or_set_error(schema_path);
+    if (!codec) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    DataBindObject *raw_object = nullptr;
+    DataBindError error = DATA_BIND_ERROR_INIT;
+    DataBindStatus status = data_bind_object_from_csv(
+        codec.get(), fact_type, static_cast<char const *>(data), len, row, &raw_object, &error);
+    DataBindObjectHandle object(raw_object);
+    if (status != DATA_BIND_OK) {
+      return map_data_bind_object_error("DataBind CSV object parse failed: ", status, error);
+    }
+    return publish_data_bind_object(std::move(codec), std::move(object), out_object);
   }
-  return publish_data_bind_object(std::move(codec), std::move(object), out_object);
-}
-
-ruleforge_status_t ruleforge_data_bind_object_from_json(char const *schema_path,
-                                                        char const *fact_type, char const *json,
-                                                        size_t len,
-                                                        ruleforge_data_bind_object_t *out_object) {
-  return create_text_data_bind_object(schema_path, fact_type, json, len, out_object,
-                                      data_bind_object_from_json,
-                                      "DataBind JSON object parse failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_from_yaml(char const *schema_path,
-                                                        char const *fact_type, char const *yaml,
-                                                        size_t len,
-                                                        ruleforge_data_bind_object_t *out_object) {
-  return create_text_data_bind_object(schema_path, fact_type, yaml, len, out_object,
-                                      data_bind_object_from_yaml,
-                                      "DataBind YAML object parse failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_from_xml(char const *schema_path,
-                                                       char const *fact_type, char const *xml,
-                                                       size_t len,
-                                                       ruleforge_data_bind_object_t *out_object) {
-  return create_text_data_bind_object(schema_path, fact_type, xml, len, out_object,
-                                      data_bind_object_from_xml,
-                                      "DataBind XML object parse failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_from_csv(char const *schema_path,
-                                                       char const *fact_type, char const *csv,
-                                                       size_t len, size_t row,
-                                                       ruleforge_data_bind_object_t *out_object) {
-  if (out_object) {
-    *out_object = nullptr;
+  case RULES_FORGE_FORMAT_BINARY: {
+    if (len == 0) {
+      set_error("Binary input length must be positive");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    auto codec = create_data_bind_or_set_error(schema_path);
+    if (!codec) {
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    DataBindObject *raw_object = nullptr;
+    DataBindError error = DATA_BIND_ERROR_INIT;
+    DataBindStatus status = data_bind_object_from_bin(
+        codec.get(), fact_type, static_cast<uint8_t const *>(data), len, &raw_object, &error);
+    DataBindObjectHandle object(raw_object);
+    if (status != DATA_BIND_OK) {
+      return map_data_bind_object_error("DataBind binary object parse failed: ", status, error);
+    }
+    return publish_data_bind_object(std::move(codec), std::move(object), out_object);
   }
-  if (!schema_path || !fact_type || !csv || !out_object) {
-    set_error("Schema path, fact type, CSV input, or output object is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  auto codec = create_data_bind_or_set_error(schema_path);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindObject *raw_object = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status =
-      data_bind_object_from_csv(codec.get(), fact_type, csv, len, row, &raw_object, &error);
-  DataBindObjectHandle object(raw_object);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error("DataBind CSV object parse failed: ", status, error);
-  }
-  return publish_data_bind_object(std::move(codec), std::move(object), out_object);
+  set_error("Unsupported DataBind format");
+  return RULES_FORGE_ERROR_INVALID_ARGUMENT;
 }
 
 ruleforge_status_t ruleforge_data_bind_object_clone(ruleforge_data_bind_object_t object,
@@ -1545,79 +1530,110 @@ char const *ruleforge_data_bind_object_get_type_name(ruleforge_data_bind_object_
   return type_name;
 }
 
-ruleforge_status_t ruleforge_data_bind_object_serialize_json(ruleforge_data_bind_object_t object,
-                                                             char **out_json, size_t *out_len) {
-  return serialize_data_bind_object(object, out_json, out_len, data_bind_object_serialize_json,
-                                    "DataBind JSON object serialization failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_serialize_yaml(ruleforge_data_bind_object_t object,
-                                                             char **out_yaml, size_t *out_len) {
-  return serialize_data_bind_object(object, out_yaml, out_len, data_bind_object_serialize_yaml,
-                                    "DataBind YAML object serialization failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_serialize_xml(ruleforge_data_bind_object_t object,
-                                                            char **out_xml, size_t *out_len) {
-  return serialize_data_bind_object(object, out_xml, out_len, data_bind_object_serialize_xml,
-                                    "DataBind XML object serialization failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_serialize_csv(ruleforge_data_bind_object_t object,
-                                                            char **out_csv, size_t *out_len) {
-  return serialize_data_bind_object(object, out_csv, out_len, data_bind_object_serialize_csv,
-                                    "DataBind CSV object serialization failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_serialize_binary(ruleforge_data_bind_object_t object,
-                                                               uint8_t **out_binary,
-                                                               size_t *out_len) {
-  if (out_binary) {
-    *out_binary = nullptr;
+ruleforge_status_t ruleforge_data_bind_object_serialize(ruleforge_data_bind_object_t object,
+                                                        ruleforge_data_format_t format,
+                                                        void **out_data, size_t *out_len) {
+  if (out_data) {
+    *out_data = nullptr;
   }
-  auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!handle || !handle->codec || !handle->object || !out_binary || !out_len) {
-    set_error("DataBind codec, object, or binary output is invalid");
+  if (out_len) {
+    *out_len = 0;
+  }
+  if (format == RULES_FORGE_FORMAT_BINARY) {
+    auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
+    if (!handle || !handle->codec || !handle->object || !out_data || !out_len) {
+      set_error("DataBind codec, object, or binary output is invalid");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    uint8_t *raw_binary = nullptr;
+    size_t binary_len = 0;
+    DataBindError error = DATA_BIND_ERROR_INIT;
+    DataBindStatus status = data_bind_object_serialize_bin(
+        handle->codec.get(), handle->object.get(), &raw_binary, &binary_len, &error);
+    if (status != DATA_BIND_OK) {
+      return map_data_bind_object_error("DataBind binary object serialization failed: ", status,
+                                        error);
+    }
+    void *owned = copy_to_owned_buffer(raw_binary, binary_len, false);
+    data_bind_binary_free(raw_binary);
+    if (!owned) {
+      set_error("Failed to allocate serialized binary buffer");
+      return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+    }
+    *out_data = owned;
+    *out_len = binary_len;
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  }
+
+  DataBindStatus (*serialize_fn)(DataBind *, DataBindObject const *, char **, size_t *,
+                                 DataBindError *) = nullptr;
+  char const *prefix = nullptr;
+  switch (format) {
+  case RULES_FORGE_FORMAT_JSON:
+    serialize_fn = data_bind_object_serialize_json;
+    prefix = "DataBind JSON object serialization failed: ";
+    break;
+  case RULES_FORGE_FORMAT_YAML:
+    serialize_fn = data_bind_object_serialize_yaml;
+    prefix = "DataBind YAML object serialization failed: ";
+    break;
+  case RULES_FORGE_FORMAT_XML:
+    serialize_fn = data_bind_object_serialize_xml;
+    prefix = "DataBind XML object serialization failed: ";
+    break;
+  case RULES_FORGE_FORMAT_CSV:
+    serialize_fn = data_bind_object_serialize_csv;
+    prefix = "DataBind CSV object serialization failed: ";
+    break;
+  default:
+    set_error("Unsupported DataBind format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_object_serialize_bin(handle->codec.get(), handle->object.get(),
-                                                         out_binary, out_len, &error);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error("DataBind binary object serialization failed: ", status,
-                                      error);
+
+  char *raw_text = nullptr;
+  size_t text_len = 0;
+  auto status = serialize_data_bind_object(object, &raw_text, &text_len, serialize_fn, prefix);
+  if (status != RULES_FORGE_OK) {
+    return status;
+  }
+  void *owned = copy_to_owned_buffer(raw_text, text_len, true);
+  data_bind_serialized_free(raw_text);
+  if (!owned) {
+    set_error("Failed to allocate serialized text buffer");
+    return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+  }
+  *out_data = owned;
+  if (out_len) {
+    *out_len = text_len;
   }
   last_error[0] = '\0';
   return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_data_bind_object_write_json(ruleforge_data_bind_object_t object,
-                                                         ruleforge_write_fn write, void *user) {
-  return write_data_bind_object(object, write, user, data_bind_object_write_json,
-                                "DataBind JSON object write failed: ");
+ruleforge_status_t ruleforge_data_bind_object_write(ruleforge_data_bind_object_t object,
+                                                    ruleforge_data_format_t format,
+                                                    ruleforge_write_fn write, void *user) {
+  switch (format) {
+  case RULES_FORGE_FORMAT_JSON:
+    return write_data_bind_object(object, write, user, data_bind_object_write_json,
+                                  "DataBind JSON object write failed: ");
+  case RULES_FORGE_FORMAT_YAML:
+    return write_data_bind_object(object, write, user, data_bind_object_write_yaml,
+                                  "DataBind YAML object write failed: ");
+  case RULES_FORGE_FORMAT_XML:
+    return write_data_bind_object(object, write, user, data_bind_object_write_xml,
+                                  "DataBind XML object write failed: ");
+  case RULES_FORGE_FORMAT_CSV:
+    return write_data_bind_object(object, write, user, data_bind_object_write_csv,
+                                  "DataBind CSV object write failed: ");
+  default:
+    set_error("Unsupported DataBind writer format");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
 }
 
-ruleforge_status_t ruleforge_data_bind_object_write_yaml(ruleforge_data_bind_object_t object,
-                                                         ruleforge_write_fn write, void *user) {
-  return write_data_bind_object(object, write, user, data_bind_object_write_yaml,
-                                "DataBind YAML object write failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_write_xml(ruleforge_data_bind_object_t object,
-                                                        ruleforge_write_fn write, void *user) {
-  return write_data_bind_object(object, write, user, data_bind_object_write_xml,
-                                "DataBind XML object write failed: ");
-}
-
-ruleforge_status_t ruleforge_data_bind_object_write_csv(ruleforge_data_bind_object_t object,
-                                                        ruleforge_write_fn write, void *user) {
-  return write_data_bind_object(object, write, user, data_bind_object_write_csv,
-                                "DataBind CSV object write failed: ");
-}
-
-void ruleforge_data_bind_serialized_free(char *data) { data_bind_serialized_free(data); }
-
-void ruleforge_data_bind_binary_free(void *data) { data_bind_binary_free(data); }
+void ruleforge_data_bind_buffer_free(void *data) { std::free(data); }
 
 ruleforge_status_t ruleforge_data_bind_object_destroy(ruleforge_data_bind_object_t object) {
   if (!object) {
@@ -1733,6 +1749,22 @@ static ruleforge_status_t create_continuous_session(ruleforge_knowledge_base_t k
       cpp_config.output_fact_types.emplace_back(config->output_fact_types[i]);
     }
 
+    if (cpp_config.max_active_events == 0 || cpp_config.max_dedup_entries == 0 ||
+        cpp_config.max_pending_result_batches == 0 || cpp_config.max_pending_results == 0 ||
+        cpp_config.max_input_batch_size == 0 || cpp_config.max_replay_steps == 0 ||
+        cpp_config.max_rules_per_step <= 0 || cpp_config.allowed_lateness_ms < 0 ||
+        cpp_config.event_retention_ms <= 0 || cpp_config.dedup_retention_ms <= 0 ||
+        cpp_config.max_event_time_lead_ms < 0) {
+      set_error("Continuous session limits must be positive and bounded");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    for (auto const &type : cpp_config.output_fact_types) {
+      if (type.empty()) {
+        set_error("Output fact type cannot be empty");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+    }
+
     auto wrapper = std::make_unique<ContinuousSessionWrapper>();
     if (program) {
       wrapper->program_session = program->program->create_session(/*require_replayable=*/true);
@@ -1785,6 +1817,9 @@ ruleforge_status_t ruleforge_continuous_session_destroy(ruleforge_continuous_ses
     return program_boundary(
         [&] {
           wrapper->program_session->close_runtime();
+          wrapper->session.reset();
+          wrapper->kb.reset();
+          wrapper->program_session->release_scope();
           delete wrapper;
         },
         RULES_FORGE_ERROR_GENERIC);
@@ -1825,16 +1860,16 @@ ruleforge_status_t ruleforge_continuous_push_data_bind_object(
                                       event_time_ms, out_result);
 }
 
-ruleforge_status_t ruleforge_continuous_push_json(ruleforge_continuous_session_t session,
-                                                  char const *fact_type, char const *event_id,
-                                                  char const *entry_point, int64_t event_time_ms,
-                                                  char const *fact_json,
-                                                  ruleforge_continuous_result_t *out_result) {
+ruleforge_status_t ruleforge_continuous_push(ruleforge_continuous_session_t session,
+                                             char const *fact_type, ruleforge_data_format_t format,
+                                             void const *data, size_t len, char const *event_id,
+                                             char const *entry_point, int64_t event_time_ms,
+                                             ruleforge_continuous_result_t *out_result) {
   if (out_result) {
     *out_result = nullptr;
   }
-  if (!session || !fact_type || !event_id || !entry_point || !fact_json || !out_result) {
-    set_error("Continuous JSON event arguments are invalid");
+  if (!session || !fact_type || !data || !event_id || !entry_point || !out_result) {
+    set_error("Continuous event arguments are invalid");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
@@ -1851,61 +1886,49 @@ ruleforge_status_t ruleforge_continuous_push_json(ruleforge_continuous_session_t
   }
   DataBindObject *raw_object = nullptr;
   DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus bind_status = data_bind_object_from_json(
-      codec.get(), fact_type, fact_json, std::strlen(fact_json), &raw_object, &error);
+  DataBindStatus bind_status = DATA_BIND_ERR_INVALID_ARG;
+  switch (format) {
+  case RULES_FORGE_FORMAT_JSON:
+    bind_status = data_bind_object_from_json(codec.get(), fact_type, static_cast<char const *>(data),
+                                             len, &raw_object, &error);
+    break;
+  case RULES_FORGE_FORMAT_YAML:
+    bind_status = data_bind_object_from_yaml(codec.get(), fact_type, static_cast<char const *>(data),
+                                             len, &raw_object, &error);
+    break;
+  case RULES_FORGE_FORMAT_XML:
+    bind_status = data_bind_object_from_xml(codec.get(), fact_type, static_cast<char const *>(data),
+                                            len, &raw_object, &error);
+    break;
+  case RULES_FORGE_FORMAT_BINARY:
+    if (len == 0) {
+      set_error("Binary payload length must be positive");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    bind_status = data_bind_object_from_bin(
+        codec.get(), fact_type, static_cast<uint8_t const *>(data), len, &raw_object, &error);
+    break;
+  default:
+    set_error("Unsupported continuous single-event format");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   DataBindObjectHandle object(raw_object);
   if (bind_status != DATA_BIND_OK) {
-    set_error_fmt("DataBind JSON parse failed: ", data_bind_error_detail(bind_status, error));
+    set_error_fmt("Continuous DataBind parse failed: ", data_bind_error_detail(bind_status, error));
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   return push_continuous_bound_object(wrapper, object.get(), event_id, entry_point, event_time_ms,
                                       out_result);
 }
 
-ruleforge_status_t ruleforge_continuous_push_yaml(ruleforge_continuous_session_t session,
-                                                  char const *fact_type, char const *event_id,
-                                                  char const *entry_point, int64_t event_time_ms,
-                                                  char const *fact_yaml,
-                                                  ruleforge_continuous_result_t *out_result) {
-  if (out_result) {
-    *out_result = nullptr;
-  }
-  if (!session || !fact_type || !event_id || !entry_point || !fact_yaml || !out_result) {
-    set_error("Continuous YAML event arguments are invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
-  if (!admit_program_session(wrapper)) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
-  if (type_status != RULES_FORGE_OK) {
-    return type_status;
-  }
-  auto codec = get_kb_data_bind_or_set_error(*wrapper->kb, fact_type);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindObject *raw_object = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus bind_status = data_bind_object_from_yaml(
-      codec.get(), fact_type, fact_yaml, std::strlen(fact_yaml), &raw_object, &error);
-  DataBindObjectHandle object(raw_object);
-  if (bind_status != DATA_BIND_OK) {
-    set_error_fmt("DataBind YAML parse failed: ", data_bind_error_detail(bind_status, error));
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return push_continuous_bound_object(wrapper, object.get(), event_id, entry_point, event_time_ms,
-                                      out_result);
-}
-
-ruleforge_status_t ruleforge_continuous_push_json_path(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *json_source,
-    char const *json_path, char const *event_id_field, char const *event_time_field,
-    char const *entry_point, ruleforge_continuous_result_t *out_result) {
-  auto validation =
-      validate_continuous_path_arguments(session, fact_type, json_source, json_path, event_id_field,
-                                         event_time_field, entry_point, out_result);
+ruleforge_status_t ruleforge_continuous_push_batch(
+    ruleforge_continuous_session_t session, char const *fact_type, ruleforge_data_format_t format,
+    void const *data, size_t len, char const *path, char const *event_id_field,
+    char const *event_time_field, char const *entry_point,
+    ruleforge_continuous_result_t *out_result) {
+  auto validation = validate_continuous_path_arguments(
+      session, fact_type, static_cast<char const *>(data), path, event_id_field, event_time_field,
+      entry_point, out_result);
   if (validation != RULES_FORGE_OK) {
     return validation;
   }
@@ -1916,99 +1939,32 @@ ruleforge_status_t ruleforge_continuous_push_json_path(
   }
   DataBindValue *raw_value = nullptr;
   DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_parse_json_path_all(
-      codec.get(), fact_type, json_source, std::strlen(json_source), json_path, &raw_value, &error);
+  DataBindStatus status = DATA_BIND_ERR_INVALID_ARG;
+  char const *source = static_cast<char const *>(data);
+  switch (format) {
+  case RULES_FORGE_FORMAT_JSON:
+    status = data_bind_parse_json_path_all(codec.get(), fact_type, source, len, path, &raw_value,
+                                           &error);
+    break;
+  case RULES_FORGE_FORMAT_YAML:
+    status = data_bind_parse_yaml_path_all(codec.get(), fact_type, source, len, path, &raw_value,
+                                           &error);
+    break;
+  case RULES_FORGE_FORMAT_CSV:
+    status =
+        data_bind_parse_csv_path(codec.get(), fact_type, source, len, path, &raw_value, &error);
+    break;
+  case RULES_FORGE_FORMAT_XML:
+    status = data_bind_parse_xml_path_all(codec.get(), fact_type, source, len, path, &raw_value,
+                                          &error);
+    break;
+  default:
+    set_error("Unsupported continuous batch format");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   DataBindValueHandle value(raw_value);
   if (status != DATA_BIND_OK) {
-    set_error_fmt("Continuous DataBind JSON path parse failed: ",
-                  data_bind_error_detail(status, error));
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return push_continuous_bound_list(wrapper, fact_type, event_id_field, event_time_field,
-                                    entry_point, value.get(), out_result);
-}
-
-ruleforge_status_t ruleforge_continuous_push_yaml_path(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *yaml_source,
-    char const *yaml_path, char const *event_id_field, char const *event_time_field,
-    char const *entry_point, ruleforge_continuous_result_t *out_result) {
-  auto validation =
-      validate_continuous_path_arguments(session, fact_type, yaml_source, yaml_path, event_id_field,
-                                         event_time_field, entry_point, out_result);
-  if (validation != RULES_FORGE_OK) {
-    return validation;
-  }
-  auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
-  auto codec = get_kb_data_bind_or_set_error(*wrapper->kb, fact_type);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindValue *raw_value = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_parse_yaml_path_all(
-      codec.get(), fact_type, yaml_source, std::strlen(yaml_source), yaml_path, &raw_value, &error);
-  DataBindValueHandle value(raw_value);
-  if (status != DATA_BIND_OK) {
-    set_error_fmt("Continuous DataBind YAML path parse failed: ",
-                  data_bind_error_detail(status, error));
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return push_continuous_bound_list(wrapper, fact_type, event_id_field, event_time_field,
-                                    entry_point, value.get(), out_result);
-}
-
-ruleforge_status_t ruleforge_continuous_push_csv_path(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *csv_source,
-    char const *csv_path, char const *event_id_field, char const *event_time_field,
-    char const *entry_point, ruleforge_continuous_result_t *out_result) {
-  auto validation =
-      validate_continuous_path_arguments(session, fact_type, csv_source, csv_path, event_id_field,
-                                         event_time_field, entry_point, out_result);
-  if (validation != RULES_FORGE_OK) {
-    return validation;
-  }
-  auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
-  auto codec = get_kb_data_bind_or_set_error(*wrapper->kb, fact_type);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindValue *raw_value = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_parse_csv_path(
-      codec.get(), fact_type, csv_source, std::strlen(csv_source), csv_path, &raw_value, &error);
-  DataBindValueHandle value(raw_value);
-  if (status != DATA_BIND_OK) {
-    set_error_fmt("Continuous DataBind CSV path parse failed: ",
-                  data_bind_error_detail(status, error));
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return push_continuous_bound_list(wrapper, fact_type, event_id_field, event_time_field,
-                                    entry_point, value.get(), out_result);
-}
-
-ruleforge_status_t ruleforge_continuous_push_xml_path(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *xml_source,
-    char const *xml_path, char const *event_id_field, char const *event_time_field,
-    char const *entry_point, ruleforge_continuous_result_t *out_result) {
-  auto validation =
-      validate_continuous_path_arguments(session, fact_type, xml_source, xml_path, event_id_field,
-                                         event_time_field, entry_point, out_result);
-  if (validation != RULES_FORGE_OK) {
-    return validation;
-  }
-  auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
-  auto codec = get_kb_data_bind_or_set_error(*wrapper->kb, fact_type);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindValue *raw_value = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_parse_xml_path_all(
-      codec.get(), fact_type, xml_source, std::strlen(xml_source), xml_path, &raw_value, &error);
-  DataBindValueHandle value(raw_value);
-  if (status != DATA_BIND_OK) {
-    set_error_fmt("Continuous DataBind XML path parse failed: ",
-                  data_bind_error_detail(status, error));
+    set_error_fmt("Continuous DataBind path parse failed: ", data_bind_error_detail(status, error));
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   return push_continuous_bound_list(wrapper, fact_type, event_id_field, event_time_field,
@@ -2104,9 +2060,9 @@ ruleforge_status_t ruleforge_continuous_get_metrics(ruleforge_continuous_session
   return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_continuous_data_bind_stream_json_create(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *event_id,
-    char const *entry_point, int64_t event_time_ms,
+ruleforge_status_t ruleforge_continuous_stream_create(
+    ruleforge_continuous_session_t session, char const *fact_type, ruleforge_data_format_t format,
+    char const *event_id, char const *entry_point, int64_t event_time_ms,
     ruleforge_continuous_data_bind_stream_t *out_stream) {
   if (out_stream) {
     *out_stream = nullptr;
@@ -2115,6 +2071,12 @@ ruleforge_status_t ruleforge_continuous_data_bind_stream_json_create(
     set_error("Continuous DataBind stream arguments are invalid");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
+  if (format != RULES_FORGE_FORMAT_JSON && format != RULES_FORGE_FORMAT_YAML) {
+    set_error("Unsupported continuous single-event stream format");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  DataBindFormat db_format{};
+  map_stream_format(format, &db_format);
   try {
     auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
     if (!admit_program_session(wrapper)) {
@@ -2135,8 +2097,8 @@ ruleforge_status_t ruleforge_continuous_data_bind_stream_json_create(
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
     handle->stream.reset(create_configured_data_bind_stream(
-        handle->codec.get(), DATA_BIND_FORMAT_JSON, DATA_BIND_STREAM_SELECT_ROOT, fact_type,
-        nullptr, &handle->output_value, &handle->error));
+        handle->codec.get(), db_format, DATA_BIND_STREAM_SELECT_ROOT, fact_type, nullptr,
+        &handle->output_value, &handle->error));
     if (!handle->stream) {
       set_error_fmt("DataBind stream creation failed: ",
                     data_bind_error_detail(DATA_BIND_ERR_INVALID_ARG, handle->error));
@@ -2151,118 +2113,27 @@ ruleforge_status_t ruleforge_continuous_data_bind_stream_json_create(
   }
 }
 
-ruleforge_status_t ruleforge_continuous_data_bind_stream_yaml_create(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *event_id,
-    char const *entry_point, int64_t event_time_ms,
-    ruleforge_continuous_data_bind_stream_t *out_stream) {
-  if (out_stream) {
-    *out_stream = nullptr;
-  }
-  if (!session || !fact_type || !event_id || !entry_point || !out_stream) {
-    set_error("Continuous DataBind stream arguments are invalid");
+ruleforge_status_t ruleforge_continuous_batch_stream_create(
+    ruleforge_continuous_session_t session, char const *fact_type, ruleforge_data_format_t format,
+    char const *path, char const *event_id_field, char const *event_time_field,
+    char const *entry_point, ruleforge_continuous_data_bind_stream_t *out_stream) {
+  DataBindFormat db_format{};
+  if (!map_stream_format(format, &db_format)) {
+    if (out_stream) {
+      *out_stream = nullptr;
+    }
+    set_error("Unsupported continuous batch stream format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  try {
-    auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
-    if (!admit_program_session(wrapper)) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto handle = std::make_unique<ruleforge_continuous_data_bind_stream_handle_s>();
-    handle->session_wrapper = wrapper;
-    handle->codec = get_kb_data_bind_or_set_error(*wrapper->kb, fact_type);
-    handle->fact_type = fact_type;
-    handle->event_id = event_id;
-    handle->entry_point = entry_point;
-    handle->event_time_ms = event_time_ms;
-    if (!handle->codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    handle->stream.reset(create_configured_data_bind_stream(
-        handle->codec.get(), DATA_BIND_FORMAT_YAML, DATA_BIND_STREAM_SELECT_ROOT, fact_type,
-        nullptr, &handle->output_value, &handle->error));
-    if (!handle->stream) {
-      set_error_fmt("DataBind stream creation failed: ",
-                    data_bind_error_detail(DATA_BIND_ERR_INVALID_ARG, handle->error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    ++wrapper->active_data_bind_streams;
-    *out_stream = handle.release();
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (std::exception const &e) {
-    return map_continuous_exception(e);
-  }
-}
-
-ruleforge_status_t ruleforge_continuous_data_bind_stream_json_path_create(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *json_path,
-    char const *event_id_field, char const *event_time_field, char const *entry_point,
-    ruleforge_continuous_data_bind_stream_t *out_stream) {
   std::unique_ptr<ruleforge_continuous_data_bind_stream_handle_s> handle;
-  auto status = prepare_continuous_path_stream(session, fact_type, json_path, event_id_field,
+  auto status = prepare_continuous_path_stream(session, fact_type, path, event_id_field,
                                                event_time_field, entry_point, out_stream, handle);
   if (status != RULES_FORGE_OK) {
     return status;
   }
   auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_JSON, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-      json_path, &handle->output_value, &handle->error, collect_continuous_stream_record,
-      handle.get());
-  return publish_continuous_path_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t ruleforge_continuous_data_bind_stream_yaml_path_create(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *yaml_path,
-    char const *event_id_field, char const *event_time_field, char const *entry_point,
-    ruleforge_continuous_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_continuous_data_bind_stream_handle_s> handle;
-  auto status = prepare_continuous_path_stream(session, fact_type, yaml_path, event_id_field,
-                                               event_time_field, entry_point, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_YAML, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-      yaml_path, &handle->output_value, &handle->error, collect_continuous_stream_record,
-      handle.get());
-  return publish_continuous_path_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t ruleforge_continuous_data_bind_stream_csv_path_create(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *csv_path,
-    char const *event_id_field, char const *event_time_field, char const *entry_point,
-    ruleforge_continuous_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_continuous_data_bind_stream_handle_s> handle;
-  auto status = prepare_continuous_path_stream(session, fact_type, csv_path, event_id_field,
-                                               event_time_field, entry_point, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_CSV,
-                                                    DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-                                                    csv_path, &handle->output_value, &handle->error,
-                                                    collect_continuous_stream_record, handle.get());
-  return publish_continuous_path_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t ruleforge_continuous_data_bind_stream_xml_path_create(
-    ruleforge_continuous_session_t session, char const *fact_type, char const *xml_path,
-    char const *event_id_field, char const *event_time_field, char const *entry_point,
-    ruleforge_continuous_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_continuous_data_bind_stream_handle_s> handle;
-  auto status = prepare_continuous_path_stream(session, fact_type, xml_path, event_id_field,
-                                               event_time_field, entry_point, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_XML,
-                                                    DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-                                                    xml_path, &handle->output_value, &handle->error,
-                                                    collect_continuous_stream_record, handle.get());
+      handle->codec.get(), db_format, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type, path,
+      &handle->output_value, &handle->error, collect_continuous_stream_record, handle.get());
   return publish_continuous_path_stream(std::move(handle), stream, out_stream);
 }
 
@@ -2504,222 +2375,62 @@ struct QueryResultWrapper {
   std::unique_ptr<QueryResult> query_result;
 };
 
-ruleforge_status_t
-ruleforge_data_bind_stream_json_create(ruleforge_stateful_session_t session, const char *fact_type,
-                                       ruleforge_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, false, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_JSON,
-                                                    DATA_BIND_STREAM_SELECT_ROOT, fact_type,
-                                                    nullptr, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_json_all_create(ruleforge_stateful_session_t session,
-                                           const char *fact_type,
-                                           ruleforge_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_JSON,
-                                                    DATA_BIND_STREAM_SELECT_ALL, fact_type, nullptr,
-                                                    &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_json_path_create(ruleforge_stateful_session_t session,
-                                            const char *fact_type, const char *json_path,
-                                            ruleforge_data_bind_stream_t *out_stream) {
-  if (!json_path || json_path[0] == '\0') {
+ruleforge_status_t ruleforge_data_bind_stream_create(ruleforge_stateful_session_t session,
+                                                     const char *fact_type,
+                                                     ruleforge_data_format_t format,
+                                                     const char *path, int select_all,
+                                                     ruleforge_data_bind_stream_t *out_stream) {
+  DataBindFormat db_format{};
+  if (!map_stream_format(format, &db_format)) {
     if (out_stream) {
       *out_stream = nullptr;
     }
-    set_error("JSON path is invalid");
+    set_error("Unsupported DataBind stream format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
+  bool const has_path = (path != nullptr && path[0] != '\0');
+  bool const multiple = (select_all != 0);
+  DataBindStreamSelection selection = DATA_BIND_STREAM_SELECT_ROOT;
+  if (format == RULES_FORGE_FORMAT_CSV) {
+    if (!multiple) {
+      if (out_stream) {
+        *out_stream = nullptr;
+      }
+      set_error("CSV DataBind streams require select_all != 0");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    selection = has_path ? DATA_BIND_STREAM_SELECT_PATH_ALL : DATA_BIND_STREAM_SELECT_ALL;
+  } else if (format == RULES_FORGE_FORMAT_XML) {
+    if (has_path && !multiple) {
+      if (out_stream) {
+        *out_stream = nullptr;
+      }
+      set_error("XML path DataBind streams require select_all != 0");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    if (!has_path && multiple) {
+      if (out_stream) {
+        *out_stream = nullptr;
+      }
+      set_error("XML root DataBind streams require select_all == 0");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    selection = has_path ? DATA_BIND_STREAM_SELECT_PATH_ALL : DATA_BIND_STREAM_SELECT_ROOT;
+  } else {
+    if (has_path) {
+      selection = multiple ? DATA_BIND_STREAM_SELECT_PATH_ALL : DATA_BIND_STREAM_SELECT_PATH_FIRST;
+    } else {
+      selection = multiple ? DATA_BIND_STREAM_SELECT_ALL : DATA_BIND_STREAM_SELECT_ROOT;
+    }
+  }
   std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, false, out_stream, handle);
+  auto status = prepare_data_bind_stream(session, fact_type, multiple, out_stream, handle);
   if (status != RULES_FORGE_OK) {
     return status;
   }
   auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_JSON, DATA_BIND_STREAM_SELECT_PATH_FIRST, fact_type,
-      json_path, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_json_path_all_create(ruleforge_stateful_session_t session,
-                                                const char *fact_type, const char *json_path,
-                                                ruleforge_data_bind_stream_t *out_stream) {
-  if (!json_path || json_path[0] == '\0') {
-    if (out_stream) {
-      *out_stream = nullptr;
-    }
-    set_error("JSON path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_JSON, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-      json_path, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_yaml_create(ruleforge_stateful_session_t session, const char *fact_type,
-                                       ruleforge_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, false, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_YAML,
-                                                    DATA_BIND_STREAM_SELECT_ROOT, fact_type,
-                                                    nullptr, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_yaml_all_create(ruleforge_stateful_session_t session,
-                                           const char *fact_type,
-                                           ruleforge_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_YAML,
-                                                    DATA_BIND_STREAM_SELECT_ALL, fact_type, nullptr,
-                                                    &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_yaml_path_create(ruleforge_stateful_session_t session,
-                                            const char *fact_type, const char *yaml_path,
-                                            ruleforge_data_bind_stream_t *out_stream) {
-  if (!yaml_path || yaml_path[0] == '\0') {
-    if (out_stream) {
-      *out_stream = nullptr;
-    }
-    set_error("YAML path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, false, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_YAML, DATA_BIND_STREAM_SELECT_PATH_FIRST, fact_type,
-      yaml_path, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_yaml_path_all_create(ruleforge_stateful_session_t session,
-                                                const char *fact_type, const char *yaml_path,
-                                                ruleforge_data_bind_stream_t *out_stream) {
-  if (!yaml_path || yaml_path[0] == '\0') {
-    if (out_stream) {
-      *out_stream = nullptr;
-    }
-    set_error("YAML path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_YAML, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-      yaml_path, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_csv_all_create(ruleforge_stateful_session_t session,
-                                          const char *fact_type,
-                                          ruleforge_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_CSV,
-                                                    DATA_BIND_STREAM_SELECT_ALL, fact_type, nullptr,
-                                                    &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_csv_path_create(ruleforge_stateful_session_t session,
-                                           const char *fact_type, const char *csv_path,
-                                           ruleforge_data_bind_stream_t *out_stream) {
-  if (!csv_path || csv_path[0] == '\0') {
-    if (out_stream) {
-      *out_stream = nullptr;
-    }
-    set_error("CSV path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_CSV, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-      csv_path, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t ruleforge_data_bind_stream_xml_create(ruleforge_stateful_session_t session,
-                                                         const char *fact_type,
-                                                         ruleforge_data_bind_stream_t *out_stream) {
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, false, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(handle->codec.get(), DATA_BIND_FORMAT_XML,
-                                                    DATA_BIND_STREAM_SELECT_ROOT, fact_type,
-                                                    nullptr, &handle->output_value, &handle->error);
-  return publish_data_bind_stream(std::move(handle), stream, out_stream);
-}
-
-ruleforge_status_t
-ruleforge_data_bind_stream_xml_path_all_create(ruleforge_stateful_session_t session,
-                                               const char *fact_type, const char *xml_path,
-                                               ruleforge_data_bind_stream_t *out_stream) {
-  if (!xml_path || xml_path[0] == '\0') {
-    if (out_stream) {
-      *out_stream = nullptr;
-    }
-    set_error("XML path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  std::unique_ptr<ruleforge_data_bind_stream_handle_s> handle;
-  auto status = prepare_data_bind_stream(session, fact_type, true, out_stream, handle);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  auto *stream = create_configured_data_bind_stream(
-      handle->codec.get(), DATA_BIND_FORMAT_XML, DATA_BIND_STREAM_SELECT_PATH_ALL, fact_type,
-      xml_path, &handle->output_value, &handle->error);
+      handle->codec.get(), db_format, selection, fact_type, has_path ? path : nullptr,
+      &handle->output_value, &handle->error);
   return publish_data_bind_stream(std::move(handle), stream, out_stream);
 }
 
@@ -2931,118 +2642,42 @@ ruleforge_status_t ruleforge_session_add_data_bind_value(ruleforge_stateful_sess
   }
 }
 
-ruleforge_status_t ruleforge_session_add_fact_json(ruleforge_stateful_session_t session,
-                                                   const char *fact_type, const char *fact_json,
-                                                   ruleforge_fact_t *out_fact) {
-  if (!session || !fact_type || !fact_json) {
-    set_error("Session handle, fact type, or fact JSON is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+static ruleforge_status_t publish_single_fact_array(ruleforge_fact_t fact,
+                                                    ruleforge_fact_t **out_facts,
+                                                    int *out_loaded_count) {
+  if (out_facts) {
+    auto *arr = static_cast<ruleforge_fact_t *>(std::calloc(1, sizeof(ruleforge_fact_t)));
+    if (!arr) {
+      set_error("Failed to allocate fact handle array");
+      return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+    }
+    arr[0] = fact;
+    *out_facts = arr;
   }
-  if (out_fact) {
-    *out_fact = nullptr;
+  if (out_loaded_count) {
+    *out_loaded_count = 1;
   }
-  try {
-    auto session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindObject *raw_object = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_object_from_json(
-        codec.get(), fact_type, fact_json, std::strlen(fact_json), &raw_object, &error);
-    DataBindObjectHandle object(raw_object);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind JSON parse failed: ", data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_object(*session_wrapper->session, object.get(), out_fact);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add schema-bound JSON fact: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
+  return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_session_add_fact_json_path(ruleforge_stateful_session_t session,
-                                                        const char *fact_type,
-                                                        const char *fact_json,
-                                                        const char *json_path,
-                                                        ruleforge_fact_t *out_fact) {
-  if (out_fact) {
-    *out_fact = nullptr;
-  }
-  if (!session || !fact_type || !fact_json || !json_path || json_path[0] == '\0') {
-    set_error("Session, fact type, JSON source, or JSON path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindValue *raw_value = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_json_path(
-        codec.get(), fact_type, fact_json, std::strlen(fact_json), json_path, &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind JSON path parse failed: ",
-                    data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status =
-        insert_data_bind_fact(*session_wrapper->session, fact_type, value.get(), out_fact);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add JSONPath-selected fact: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t
-ruleforge_session_add_facts_json_path(ruleforge_stateful_session_t session, const char *fact_type,
-                                      const char *fact_json, const char *json_path,
-                                      ruleforge_fact_t **out_facts, int *out_loaded_count) {
+ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t session,
+                                               const char *fact_type,
+                                               ruleforge_data_format_t format, const void *data,
+                                               size_t len, const char *path, int select_all,
+                                               ruleforge_fact_t **out_facts,
+                                               int *out_loaded_count) {
   if (out_facts) {
     *out_facts = nullptr;
   }
   if (out_loaded_count) {
     *out_loaded_count = 0;
   }
-  if (!session || !fact_type || !fact_json || !json_path || json_path[0] == '\0') {
-    set_error("Session, fact type, JSON source, or JSON path is invalid");
+  if (!session || !fact_type || !data) {
+    set_error("Session handle, fact type, or input payload is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
+  bool const has_path = (path != nullptr && path[0] != '\0');
+  bool const multiple = (select_all != 0);
   try {
     auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
     if (!admit_program_session(session_wrapper))
@@ -3057,382 +2692,183 @@ ruleforge_session_add_facts_json_path(ruleforge_stateful_session_t session, cons
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
 
-    DataBindValue *raw_value = nullptr;
     DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_json_path_all(
-        codec.get(), fact_type, fact_json, std::strlen(fact_json), json_path, &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind JSON path parse failed: ",
-                    data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
+    char const *text = static_cast<char const *>(data);
 
-    auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
-                                             out_facts, out_loaded_count);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
+    switch (format) {
+    case RULES_FORGE_FORMAT_BINARY: {
+      if (len == 0 || has_path || multiple) {
+        set_error("Binary fact insertion requires positive length, no path, and select_all == 0");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      DataBindObject *raw_object = nullptr;
+      DataBindStatus bind_status = data_bind_object_from_bin(
+          codec.get(), fact_type, static_cast<uint8_t const *>(data), len, &raw_object, &error);
+      DataBindObjectHandle object(raw_object);
+      if (bind_status != DATA_BIND_OK) {
+        set_error_fmt("DataBind binary parse failed: ", data_bind_error_detail(bind_status, error));
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      ruleforge_fact_t inserted = nullptr;
+      auto status = insert_data_bind_object(*session_wrapper->session, object.get(), &inserted);
+      if (status != RULES_FORGE_OK)
+        return status;
+      status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
+      if (status == RULES_FORGE_OK)
+        last_error[0] = '\0';
+      return status;
     }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add JSONPath-selected facts: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t ruleforge_session_add_fact_yaml(ruleforge_stateful_session_t session,
-                                                   const char *fact_type, const char *fact_yaml,
-                                                   ruleforge_fact_t *out_fact) {
-  if (!session || !fact_type || !fact_yaml) {
-    set_error("Session handle, fact type, or fact YAML is NULL");
+    case RULES_FORGE_FORMAT_JSON: {
+      if (!has_path && !multiple) {
+        DataBindObject *raw_object = nullptr;
+        DataBindStatus bind_status =
+            data_bind_object_from_json(codec.get(), fact_type, text, len, &raw_object, &error);
+        DataBindObjectHandle object(raw_object);
+        if (bind_status != DATA_BIND_OK) {
+          set_error_fmt("DataBind JSON parse failed: ", data_bind_error_detail(bind_status, error));
+          return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+        }
+        ruleforge_fact_t inserted = nullptr;
+        auto status = insert_data_bind_object(*session_wrapper->session, object.get(), &inserted);
+        if (status != RULES_FORGE_OK)
+          return status;
+        status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
+        if (status == RULES_FORGE_OK)
+          last_error[0] = '\0';
+        return status;
+      }
+      DataBindValue *raw_value = nullptr;
+      DataBindStatus bind_status = DATA_BIND_ERR_INVALID_ARG;
+      if (has_path && multiple) {
+        bind_status = data_bind_parse_json_path_all(codec.get(), fact_type, text, len, path,
+                                                    &raw_value, &error);
+      } else if (has_path) {
+        bind_status =
+            data_bind_parse_json_path(codec.get(), fact_type, text, len, path, &raw_value, &error);
+      } else {
+        bind_status = data_bind_parse_json_all(codec.get(), fact_type, text, len, &raw_value, &error);
+      }
+      DataBindValueHandle value(raw_value);
+      if (bind_status != DATA_BIND_OK) {
+        set_error_fmt("DataBind JSON parse failed: ", data_bind_error_detail(bind_status, error));
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      if (multiple) {
+        auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
+                                                 out_facts, out_loaded_count);
+        if (status == RULES_FORGE_OK)
+          last_error[0] = '\0';
+        return status;
+      }
+      ruleforge_fact_t inserted = nullptr;
+      auto status =
+          insert_data_bind_fact(*session_wrapper->session, fact_type, value.get(), &inserted);
+      if (status != RULES_FORGE_OK)
+        return status;
+      status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
+      if (status == RULES_FORGE_OK)
+        last_error[0] = '\0';
+      return status;
+    }
+    case RULES_FORGE_FORMAT_YAML: {
+      if (!has_path && !multiple) {
+        DataBindObject *raw_object = nullptr;
+        DataBindStatus bind_status =
+            data_bind_object_from_yaml(codec.get(), fact_type, text, len, &raw_object, &error);
+        DataBindObjectHandle object(raw_object);
+        if (bind_status != DATA_BIND_OK) {
+          set_error_fmt("DataBind YAML parse failed: ", data_bind_error_detail(bind_status, error));
+          return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+        }
+        ruleforge_fact_t inserted = nullptr;
+        auto status = insert_data_bind_object(*session_wrapper->session, object.get(), &inserted);
+        if (status != RULES_FORGE_OK)
+          return status;
+        status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
+        if (status == RULES_FORGE_OK)
+          last_error[0] = '\0';
+        return status;
+      }
+      DataBindValue *raw_value = nullptr;
+      DataBindStatus bind_status = DATA_BIND_ERR_INVALID_ARG;
+      if (has_path && multiple) {
+        bind_status = data_bind_parse_yaml_path_all(codec.get(), fact_type, text, len, path,
+                                                    &raw_value, &error);
+      } else if (has_path) {
+        bind_status =
+            data_bind_parse_yaml_path(codec.get(), fact_type, text, len, path, &raw_value, &error);
+      } else {
+        bind_status = data_bind_parse_yaml_all(codec.get(), fact_type, text, len, &raw_value, &error);
+      }
+      DataBindValueHandle value(raw_value);
+      if (bind_status != DATA_BIND_OK) {
+        set_error_fmt("DataBind YAML parse failed: ", data_bind_error_detail(bind_status, error));
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      if (multiple) {
+        auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
+                                                 out_facts, out_loaded_count);
+        if (status == RULES_FORGE_OK)
+          last_error[0] = '\0';
+        return status;
+      }
+      ruleforge_fact_t inserted = nullptr;
+      auto status =
+          insert_data_bind_fact(*session_wrapper->session, fact_type, value.get(), &inserted);
+      if (status != RULES_FORGE_OK)
+        return status;
+      status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
+      if (status == RULES_FORGE_OK)
+        last_error[0] = '\0';
+      return status;
+    }
+    case RULES_FORGE_FORMAT_CSV: {
+      if (!multiple) {
+        set_error("CSV fact insertion requires select_all != 0");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      DataBindValue *raw_value = nullptr;
+      DataBindStatus bind_status =
+          has_path ? data_bind_parse_csv_path(codec.get(), fact_type, text, len, path, &raw_value,
+                                              &error)
+                   : data_bind_parse_csv_all(codec.get(), fact_type, text, len, &raw_value, &error);
+      DataBindValueHandle value(raw_value);
+      if (bind_status != DATA_BIND_OK) {
+        set_error_fmt("DataBind CSV parse failed: ", data_bind_error_detail(bind_status, error));
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
+                                               out_facts, out_loaded_count);
+      if (status == RULES_FORGE_OK)
+        last_error[0] = '\0';
+      return status;
+    }
+    case RULES_FORGE_FORMAT_XML: {
+      if (!multiple) {
+        set_error("XML fact insertion requires select_all != 0");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      DataBindValue *raw_value = nullptr;
+      DataBindStatus bind_status = data_bind_parse_xml_path_all(
+          codec.get(), fact_type, text, len, has_path ? path : nullptr, &raw_value, &error);
+      DataBindValueHandle value(raw_value);
+      if (bind_status != DATA_BIND_OK) {
+        set_error_fmt("DataBind XML parse failed: ", data_bind_error_detail(bind_status, error));
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
+                                               out_facts, out_loaded_count);
+      if (status == RULES_FORGE_OK)
+        last_error[0] = '\0';
+      return status;
+    }
+    }
+    set_error("Unsupported DataBind format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  if (out_fact) {
-    *out_fact = nullptr;
-  }
-  try {
-    auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindObject *raw_object = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_object_from_yaml(
-        codec.get(), fact_type, fact_yaml, std::strlen(fact_yaml), &raw_object, &error);
-    DataBindObjectHandle object(raw_object);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind YAML parse failed: ", data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_object(*session_wrapper->session, object.get(), out_fact);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
   } catch (SessionInconsistentException const &e) {
     return map_session_inconsistent(e);
   } catch (std::exception const &e) {
-    set_error_fmt("Failed to add schema-bound YAML fact: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t ruleforge_session_add_fact_yaml_path(ruleforge_stateful_session_t session,
-                                                        const char *fact_type,
-                                                        const char *fact_yaml,
-                                                        const char *yaml_path,
-                                                        ruleforge_fact_t *out_fact) {
-  if (out_fact) {
-    *out_fact = nullptr;
-  }
-  if (!session || !fact_type || !fact_yaml || !yaml_path || yaml_path[0] == '\0') {
-    set_error("Session, fact type, YAML source, or YAML path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindValue *raw_value = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_yaml_path(
-        codec.get(), fact_type, fact_yaml, std::strlen(fact_yaml), yaml_path, &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind YAML path parse failed: ",
-                    data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status =
-        insert_data_bind_fact(*session_wrapper->session, fact_type, value.get(), out_fact);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add YPATH-selected fact: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t
-ruleforge_session_add_facts_yaml_path(ruleforge_stateful_session_t session, const char *fact_type,
-                                      const char *fact_yaml, const char *yaml_path,
-                                      ruleforge_fact_t **out_facts, int *out_loaded_count) {
-  if (out_facts) {
-    *out_facts = nullptr;
-  }
-  if (out_loaded_count) {
-    *out_loaded_count = 0;
-  }
-  if (!session || !fact_type || !fact_yaml || !yaml_path || yaml_path[0] == '\0') {
-    set_error("Session, fact type, YAML source, or YAML path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindValue *raw_value = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_yaml_path_all(
-        codec.get(), fact_type, fact_yaml, std::strlen(fact_yaml), yaml_path, &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind YAML path parse failed: ",
-                    data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
-                                             out_facts, out_loaded_count);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add YPATH-selected facts: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t ruleforge_session_add_fact_binary(ruleforge_stateful_session_t session,
-                                                     const char *fact_type,
-                                                     const uint8_t *fact_data, size_t fact_len,
-                                                     ruleforge_fact_t *out_fact) {
-  if (!session || !fact_type || !fact_data || fact_len == 0) {
-    set_error("Session handle, fact type, or binary payload is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  if (out_fact) {
-    *out_fact = nullptr;
-  }
-  try {
-    auto session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindObject *raw_object = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status =
-        data_bind_object_from_bin(codec.get(), fact_type, fact_data, fact_len, &raw_object, &error);
-    DataBindObjectHandle object(raw_object);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind binary parse failed: ", data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_object(*session_wrapper->session, object.get(), out_fact);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add schema-bound binary fact: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t ruleforge_session_add_facts_csv(ruleforge_stateful_session_t session,
-                                                   const char *fact_type, const char *csv_source,
-                                                   ruleforge_fact_t **out_facts,
-                                                   int *out_loaded_count) {
-  if (out_facts) {
-    *out_facts = nullptr;
-  }
-  if (out_loaded_count) {
-    *out_loaded_count = 0;
-  }
-  if (!session || !fact_type || !csv_source) {
-    set_error("Session handle, fact type, or CSV source is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindValue *raw_value = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_csv_all(
-        codec.get(), fact_type, csv_source, std::strlen(csv_source), &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind CSV parse failed: ", data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
-                                             out_facts, out_loaded_count);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add schema-bound CSV facts: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t
-ruleforge_session_add_facts_csv_path(ruleforge_stateful_session_t session, const char *fact_type,
-                                     const char *csv_source, const char *csv_path,
-                                     ruleforge_fact_t **out_facts, int *out_loaded_count) {
-  if (out_facts) {
-    *out_facts = nullptr;
-  }
-  if (out_loaded_count) {
-    *out_loaded_count = 0;
-  }
-  if (!session || !fact_type || !csv_source || !csv_path || csv_path[0] == '\0') {
-    set_error("Session, fact type, CSV source, or CSV path is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindValue *raw_value = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_csv_path(
-        codec.get(), fact_type, csv_source, std::strlen(csv_source), csv_path, &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind CSV path parse failed: ", data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
-                                             out_facts, out_loaded_count);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add CSVPath-selected facts: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
-  }
-}
-
-ruleforge_status_t ruleforge_session_add_facts_xml(ruleforge_stateful_session_t session,
-                                                   const char *fact_type, const char *xml_source,
-                                                   const char *xpath, ruleforge_fact_t **out_facts,
-                                                   int *out_loaded_count) {
-  if (out_facts) {
-    *out_facts = nullptr;
-  }
-  if (out_loaded_count) {
-    *out_loaded_count = 0;
-  }
-  if (!session || !fact_type || !xml_source) {
-    set_error("Session handle, fact type, or XML source is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
-    }
-    auto const kb = session_wrapper->session->get_knowledge_base();
-    auto codec = kb ? get_kb_data_bind_or_set_error(*kb, fact_type) : DataBindView{};
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    DataBindValue *raw_value = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus bind_status = data_bind_parse_xml_path_all(
-        codec.get(), fact_type, xml_source, std::strlen(xml_source), xpath, &raw_value, &error);
-    DataBindValueHandle value(raw_value);
-    if (bind_status != DATA_BIND_OK) {
-      set_error_fmt("DataBind XML parse failed: ", data_bind_error_detail(bind_status, error));
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto status = insert_data_bind_fact_list(*session_wrapper->session, fact_type, value.get(),
-                                             out_facts, out_loaded_count);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to add schema-bound XML facts: ", e.what());
+    set_error_fmt("Failed to add schema-bound facts: ", e.what());
     return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
   }
 }
@@ -3566,8 +3002,11 @@ ruleforge_status_t ruleforge_session_destroy(ruleforge_stateful_session_t sessio
       set_error("Cannot destroy session while DataBind streams are active");
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
-    if (session_wrapper->program_session)
+    if (session_wrapper->program_session) {
       session_wrapper->program_session->close_runtime();
+      session_wrapper->session.reset();
+      session_wrapper->program_session->release_scope();
+    }
     delete session_wrapper;
     last_error[0] = '\0';
     return RULES_FORGE_OK;
@@ -3884,71 +3323,64 @@ ruleforge_status_t ruleforge_fact_get_field_as_bool(ruleforge_fact_t fact, const
   }
 }
 
-ruleforge_status_t ruleforge_fact_get_enum_name(ruleforge_fact_t fact, char const *field_name,
-                                                char *name_buffer, size_t buffer_size,
-                                                size_t *out_actual_length) {
-  if (!fact || !field_name || !name_buffer || !out_actual_length) {
-    set_error("Fact handle, field name, name buffer, or actual length pointer is NULL");
+ruleforge_status_t ruleforge_fact_get_field_as_enum(ruleforge_fact_t fact, char const *field_name,
+                                                    char *name_buffer, size_t buffer_size,
+                                                    size_t *out_actual_length, int64_t *out_value) {
+  if (!fact || !field_name) {
+    set_error("Fact handle or field name is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  bool const want_name = (name_buffer != nullptr || out_actual_length != nullptr);
+  if (!want_name && !out_value) {
+    set_error("At least one enum output pointer is required");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (want_name && (!name_buffer || !out_actual_length)) {
+    set_error("Both name_buffer and out_actual_length are required to read enum name");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   try {
     auto const *typed_fact = reinterpret_cast<Fact const *>(fact);
     auto field = typed_fact->get_field(field_name);
     auto const *enum_value = field ? std::get_if<EnumValue>(&*field) : nullptr;
-    if (!enum_value || enum_value->item_name.empty()) {
-      set_error("Field is not an enum or has no schema enum name");
+    if (!enum_value) {
+      set_error("Field is not an enum");
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
-    *out_actual_length = enum_value->item_name.size();
-    if (buffer_size <= enum_value->item_name.size()) {
-      set_error("Buffer too small");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    int64_t value = 0;
+    if (out_value) {
+      if (auto const *signed_value = std::get_if<int64_t>(&enum_value->value)) {
+        value = *signed_value;
+      } else {
+        uint64_t const unsigned_value = std::get<uint64_t>(enum_value->value);
+        if (unsigned_value > static_cast<uint64_t>(INT64_MAX)) {
+          set_error("Enum value does not fit in int64");
+          return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+        }
+        value = static_cast<int64_t>(unsigned_value);
+      }
     }
-    std::memcpy(name_buffer, enum_value->item_name.c_str(), enum_value->item_name.size() + 1);
+    if (want_name) {
+      if (enum_value->item_name.empty()) {
+        set_error("Enum field has no schema enum name");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      *out_actual_length = enum_value->item_name.size();
+      if (buffer_size <= enum_value->item_name.size()) {
+        set_error("Buffer too small");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      std::memcpy(name_buffer, enum_value->item_name.c_str(), enum_value->item_name.size() + 1);
+    }
+    if (out_value) {
+      *out_value = value;
+    }
     last_error[0] = '\0';
     return RULES_FORGE_OK;
   } catch (std::exception const &e) {
-    set_error_fmt("Failed to get enum name: ", e.what());
+    set_error_fmt("Failed to get enum field: ", e.what());
     return RULES_FORGE_ERROR_GENERIC;
   }
-}
-
-ruleforge_status_t ruleforge_fact_get_field_as_enum(ruleforge_fact_t fact, char const *field_name,
-                                                    char *name_buffer, size_t buffer_size,
-                                                    size_t *out_actual_length, int64_t *out_value) {
-  if (!out_value) {
-    set_error("Enum value output pointer is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  if (!fact || !field_name) {
-    set_error("Fact handle or field name is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  auto const *typed_fact = reinterpret_cast<Fact const *>(fact);
-  auto field = typed_fact->get_field(field_name);
-  auto const *enum_value = field ? std::get_if<EnumValue>(&*field) : nullptr;
-  if (!enum_value) {
-    set_error("Field is not an enum");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  int64_t value = 0;
-  if (auto const *signed_value = std::get_if<int64_t>(&enum_value->value)) {
-    value = *signed_value;
-  } else {
-    uint64_t const unsigned_value = std::get<uint64_t>(enum_value->value);
-    if (unsigned_value > static_cast<uint64_t>(INT64_MAX)) {
-      set_error("Enum value does not fit in int64");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    value = static_cast<int64_t>(unsigned_value);
-  }
-  auto name_status =
-      ruleforge_fact_get_enum_name(fact, field_name, name_buffer, buffer_size, out_actual_length);
-  if (name_status != RULES_FORGE_OK) {
-    return name_status;
-  }
-  *out_value = value;
-  return RULES_FORGE_OK;
 }
 
 // --- Session Observability Functions ---
@@ -4061,7 +3493,7 @@ int64_t ruleforge_session_get_memory_used(ruleforge_stateful_session_t session) 
     if (!admit_program_session(session_wrapper))
       return -1;
     last_error[0] = '\0';
-    return static_cast<int64_t>(session_wrapper->session->get_arena().memory_used());
+    return static_cast<int64_t>(session_wrapper->session->memory_used_bytes());
   } catch (const std::exception &e) {
     set_error_fmt("Failed to get memory used: ", e.what());
     return -1;
@@ -4078,7 +3510,7 @@ int64_t ruleforge_session_get_memory_peak(ruleforge_stateful_session_t session) 
     if (!admit_program_session(session_wrapper))
       return -1;
     last_error[0] = '\0';
-    return static_cast<int64_t>(session_wrapper->session->get_arena().memory_peak());
+    return static_cast<int64_t>(session_wrapper->session->memory_peak_bytes());
   } catch (const std::exception &e) {
     set_error_fmt("Failed to get memory peak: ", e.what());
     return -1;

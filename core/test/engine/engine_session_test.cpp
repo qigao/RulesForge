@@ -84,8 +84,8 @@ struct ReentrantFireListener final : IEngineListener {
         if (attempted) return;
         attempted = true;
         try {
-            if (fail_fast) session.fire_all_rules_fail_fast();
-            else session.fire_all_rules();
+            (void)fail_fast;
+            session.fire_all_rules();
         } catch (std::logic_error const&) {
             rejected = true;
         }
@@ -455,7 +455,7 @@ suite("Engine Session") {
             session->addListener(listener);
             session->add_fact(fixture.make_person("John", 30));
 
-            check_throws_as(session->fire_all_rules_fail_fast(), std::runtime_error);
+            check_throws_as(session->fire_all_rules(), std::runtime_error);
             session->removeListener(listener);
             session->reset();
             session->add_fact(fixture.make_person("Jane", 31));
@@ -799,7 +799,6 @@ suite("Engine Session") {
             check(!fixture.session->is_consistent());
             check(fixture.session->get_fact_count() == 0);
             check_throws_as(fixture.session->fire_all_rules(), SessionInconsistentException);
-            check_throws_as(fixture.session->fire_all_rules_fail_fast(), SessionInconsistentException);
 
             auto another = std::make_shared<Fact>();
             another->type = "Person";

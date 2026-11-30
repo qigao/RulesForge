@@ -11,8 +11,6 @@
 
 struct MemSlotCounts {
   int alpha = 0;
-  int segment = 0;
-  int path = 0;
   int hashed_join = 0;
   int cross_product_join = 0;
   int beta_condition = 0;
@@ -26,20 +24,6 @@ struct MemSlotCounts {
 };
 
 struct NetworkMemory {
-  // --- PHREAK Segment state (skeleton; not wired to execution yet) ---
-  struct SegmentMem {
-    bool linked = true;
-    uint64_t dirty_mask = 0;
-    uint64_t dirty_epoch = 0;
-  };
-
-  // --- PHREAK Path state (skeleton; not wired to execution yet) ---
-  struct PathMem {
-    bool dirty = false;
-    uint64_t dirty_segments_mask = 0;
-    uint64_t eval_epoch = 0;
-  };
-
   // --- AlphaNode state ---
   struct AlphaMem {
     std::unordered_set<int64_t> passing_facts;
@@ -54,8 +38,6 @@ struct NetworkMemory {
                        ConstraintValueEquals>
         right;
     std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> left_to_children;
-    std::unordered_map<int64_t, std::vector<TokenWME const *>> right_to_children;
-    bool right_index_dirty = false; // PHREAK: lazy right_to_children rebuild
     // Deferred evaluation pending queue
     std::vector<Fact *> pending_facts;
     bool dirty = false;
@@ -66,8 +48,6 @@ struct NetworkMemory {
     std::unordered_map<TokenWME const *, TokenWME const *> left;
     std::unordered_map<int64_t, Fact *> right;
     std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> left_to_children;
-    std::unordered_map<int64_t, std::vector<TokenWME const *>> right_to_children;
-    bool right_index_dirty = false; // PHREAK: lazy right_to_children rebuild
     // Deferred evaluation pending queue
     std::vector<Fact *> pending_facts;
     bool dirty = false;
@@ -165,8 +145,6 @@ struct NetworkMemory {
 
   // Flat arrays — one entry per node of that kind, indexed by mem_slot
   std::vector<AlphaMem> alpha;
-  std::vector<SegmentMem> segment;
-  std::vector<PathMem> path;
   std::vector<HashedJoinMem> hashed_join;
   std::vector<CrossProductJoinMem> cross_product_join;
   std::vector<BetaConditionMem> beta_condition;
@@ -180,8 +158,6 @@ struct NetworkMemory {
 
   void allocate(MemSlotCounts const &counts) {
     alpha.resize(counts.alpha);
-    segment.resize(counts.segment);
-    path.resize(counts.path);
     hashed_join.resize(counts.hashed_join);
     cross_product_join.resize(counts.cross_product_join);
     beta_condition.resize(counts.beta_condition);

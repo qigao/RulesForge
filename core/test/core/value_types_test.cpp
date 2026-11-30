@@ -8,9 +8,9 @@
 #include <unordered_set>
 
 static_assert(ConstraintValueMember<UuidValue>);
-static_assert(ConstraintValueExtractable<UuidValue>);
+static_assert(ConstraintValueMember<UuidValue>);
 static_assert(ConstraintValueMember<bool>);
-static_assert(ConstraintValueExtractable<bool>);
+static_assert(ConstraintValueMember<bool>);
 static_assert(ConstraintValueMember<uint64_t>);
 static_assert(ConstraintValueMember<BytesValue>);
 static_assert(ConstraintValueMember<EnumValue>);

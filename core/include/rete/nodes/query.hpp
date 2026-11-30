@@ -14,7 +14,6 @@ public:
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
   void print_node(std::ostream &os) const override;
-  friend class ReteSerializer;
 
 private:
   // Immutable config
@@ -40,7 +39,6 @@ public:
   std::map<std::string, int> const &get_bindings() const { return binding_to_token_idx; }
 
   void print_node(std::ostream &os) const override;
-  friend class ReteSerializer;
 
 private:
   // Immutable config
@@ -60,7 +58,6 @@ public:
   void execute(StatefulSession &session, std::vector<Fact *> const &args);
   void print_node(std::ostream &os) const override;
   friend class KnowledgeBase;
-  friend class ReteSerializer;
 
 private:
   std::weak_ptr<QueryTerminalNode> terminal_node;

@@ -71,8 +71,7 @@ void AstTransformer::expand_foralls_in_list(std::vector<ParsedPattern>& patterns
         if (pattern.type == PatternType::FORALL) {
             logd("Expanding 'forall' pattern.");
             if (!pattern.forall_info || pattern.forall_info->patterns.size() < 2) {
-                logw("'forall' pattern is invalid or has fewer than two sub-patterns. Skipping.");
-                continue;   // Not a valid forall, leave it to the semantic analyzer
+                throw std::invalid_argument("'forall' pattern requires at least two sub-patterns");
             }
 
             auto& forall_patterns = pattern.forall_info->patterns;

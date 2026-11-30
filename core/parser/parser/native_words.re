@@ -184,57 +184,20 @@ bool is_rhs_builtin(std::string_view s) {
         "floor" { return accept(true); }
         "ceil" { return accept(true); }
         "abs" { return accept(true); }
-        "min" { return accept(true); }
-        "max" { return accept(true); }
         "round" { return accept(true); }
-        "pow" { return accept(true); }
         "sqrt" { return accept(true); }
-        "log" { return accept(true); }
-        "exp" { return accept(true); }
         "sin" { return accept(true); }
         "cos" { return accept(true); }
         "tan" { return accept(true); }
-        "fmod" { return accept(true); }
-        "trunc" { return accept(true); }
-        "asin" { return accept(true); }
         "acos" { return accept(true); }
+        "asin" { return accept(true); }
         "atan" { return accept(true); }
-        "atan2" { return accept(true); }
-        "sinh" { return accept(true); }
-        "cosh" { return accept(true); }
-        "tanh" { return accept(true); }
-        "sgn" { return accept(true); }
-        "root" { return accept(true); }
-        "erf" { return accept(true); }
-        "log2" { return accept(true); }
-        "log10" { return accept(true); }
-        "log1p" { return accept(true); }
-        "expm1" { return accept(true); }
-        "hypot" { return accept(true); }
-        "concat" { return accept(true); }
-        "strlen" { return accept(true); }
-        "substr" { return accept(true); }
-        "trim" { return accept(true); }
-        "replace" { return accept(true); }
-        "indexOf" { return accept(true); }
-        "contains" { return accept(true); }
-        "now_ms" { return accept(true); }
-        "upper" { return accept(true); }
-        "lower" { return accept(true); }
-        "toUpper" { return accept(true); }
-        "toLower" { return accept(true); }
-        "to_upper" { return accept(true); }
-        "to_lower" { return accept(true); }
-        "year" { return accept(true); }
-        "month" { return accept(true); }
-        "day" { return accept(true); }
-        "to_string" { return accept(true); }
-        "to_number" { return accept(true); }
-        "is_null" { return accept(true); }
-        "is_not_null" { return accept(true); }
-        "uuid" { return accept(true); }
-        "random" { return accept(true); }
-        "plugin_load" { return accept(true); }
+        "log" { return accept(true); }
+        "exp" { return accept(true); }
+        "min" { return accept(true); }
+        "max" { return accept(true); }
+        "pow" { return accept(true); }
+        "fmod" { return accept(true); }
         * { return false; }
         $ { return false; }
     */

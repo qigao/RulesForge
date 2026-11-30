@@ -26,9 +26,6 @@ struct ExternalEvalCall {
   std::vector<ExternalEvalArgument> arguments;
 };
 
-bool parse_external_eval_helper_name(std::string const &raw_name, std::string &predicate_name);
-bool split_external_eval_arg_text(std::string const &arg_text, std::vector<std::string> &out);
-std::optional<ConstraintValue> parse_external_eval_literal(std::string const &token);
 std::optional<ExternalEvalCall> parse_external_eval_call(std::string const &expression);
 
 } // namespace rulesforge

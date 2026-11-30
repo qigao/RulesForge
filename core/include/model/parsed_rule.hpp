@@ -89,13 +89,6 @@ struct ParsedQuery {
   ParsedQuery();
 };
 
-struct ParsedFunction {
-  std::string name;
-  std::string return_type;
-  std::string body;
-  std::string parameter_list;
-};
-
 struct ParsedGlobal {
   std::string type;
   std::string name;

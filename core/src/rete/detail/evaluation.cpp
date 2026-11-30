@@ -6,18 +6,12 @@
 #include "text/scalar_text.hpp"
 #include <algorithm>
 #include <atomic>
-#include <cctype>
-#include <charconv>
-#include <cmath>
-#include <cstdlib>
-#include <fstream>
-#include <iosfwd>
 #include <chrono>
-
+#include <cmath>
+#include <regex>
 #include <sstream>
 #include <span>
 #include <stdexcept>
-#include <typeinfo>
 #include <utility>
 
 using namespace rulesforge;
@@ -145,6 +139,10 @@ bool evaluate_compare(CompareOp op, ConstraintValue const& lhs, ConstraintValue 
             case CompareOp::EndsWith:
                 return lhs_str->size() >= rhs_str->size()
                     && lhs_str->compare(lhs_str->size() - rhs_str->size(), rhs_str->size(), *rhs_str) == 0;
+            case CompareOp::Matches:
+                return std::regex_match(lhs_str->begin(), lhs_str->end(), std::regex(rhs_str->begin(), rhs_str->end()));
+            case CompareOp::NotMatches:
+                return !std::regex_match(lhs_str->begin(), lhs_str->end(), std::regex(rhs_str->begin(), rhs_str->end()));
             default: return false;
         }
     }
@@ -389,7 +387,7 @@ bool check_all_join_conditions(StatefulSession& session, Token const& token, Fac
         } else if (join.right_literal) {
             rhs_val_opt = join.right_literal;
         } else {
-            continue;   // Should not happen for a join constraint
+            throw std::logic_error("Join constraint has neither right field, expression, nor literal");
         }
 
         if (!lhs_val_opt || !rhs_val_opt) {
@@ -452,29 +450,22 @@ std::optional<ConstraintValue> resolve_constraint_field(
 }
 
 bool check_all_runtime_constraints(
-    StatefulSession& session,
+    StatefulSession& /*session*/,
     Token const& token,
     Fact const& fact,
     std::span<ParsedConstraint const> constraints,
     std::map<std::string, int> const& bindings,
-    std::span<std::optional<rulesforge::RuntimePredicateRef> const> runtime_predicates,
+    std::span<std::optional<rulesforge::RuntimePredicateRef> const> /*runtime_predicates*/,
     std::map<std::string, std::string> const& scalar_binding_fields) {
     if (constraints.empty()) {
         return true;
     }
-
-    auto kb = session.get_knowledge_base();
 
     for (std::size_t index = 0; index < constraints.size(); ++index) {
         auto const& constraint = constraints[index];
         if (constraint.op == CompareOp::None) {
             continue;
         }
-        auto const* runtime_predicate = (index < runtime_predicates.size())
-            ? &runtime_predicates[index]
-            : nullptr;
-        bool const can_use_runtime_predicate =
-            runtime_predicate != nullptr && *runtime_predicate && kb && !(*runtime_predicate)->external_name.empty();
 
         if (constraint.temporal_constraint) {
             auto const& temporal = *constraint.temporal_constraint;
@@ -493,16 +484,6 @@ bool check_all_runtime_constraints(
             auto rhs = bound_fact->get_field(temporal.rhs_binding_and_field.second);
             if (!rhs) {
                 return false;
-            }
-            if (can_use_runtime_predicate) {
-                auto result = kb->runtime_predicate(*(*runtime_predicate), {*lhs, *rhs});
-                if (!result) {
-                    throw_lhs_runtime_predicate_failed(*(*runtime_predicate), "unnest temporal predicate");
-                }
-                if (!*result) {
-                    return false;
-                }
-                continue;
             }
             auto const* lhs_ts = std::get_if<std::int64_t>(&*lhs);
             auto const* rhs_ts = std::get_if<std::int64_t>(&*rhs);
@@ -523,39 +504,6 @@ bool check_all_runtime_constraints(
             continue;
         }
 
-        if (can_use_runtime_predicate) {
-            switch ((*runtime_predicate)->kind) {
-                case rulesforge::RuntimePredicateKind::NumericLiteral:
-                case rulesforge::RuntimePredicateKind::ValueList: {
-                    auto result = kb->runtime_predicate(*(*runtime_predicate), {*lhs});
-                    if (!result) {
-                        throw_lhs_runtime_predicate_failed(*(*runtime_predicate), "unnest unary predicate");
-                    }
-                    if (!*result) {
-                        return false;
-                    }
-                    continue;
-                }
-                case rulesforge::RuntimePredicateKind::CollectionContains:
-                    if (constraint.right_value_list) {
-                        auto rhs_list = make_typed_list(*constraint.right_value_list);
-                        auto result = kb->runtime_predicate(*(*runtime_predicate), {*lhs, rhs_list});
-                        if (!result) {
-                            throw_lhs_runtime_predicate_failed(
-                                *(*runtime_predicate),
-                                "unnest collection value-list predicate");
-                        }
-                        if (!*result) {
-                            return false;
-                        }
-                        continue;
-                    }
-                    break;
-                default:
-                    break;
-            }
-        }
-
         std::optional<ConstraintValue> rhs;
         if (constraint.right_bound_field) {
             rhs = resolve_constraint_field(constraint, false, fact, token, bindings);
@@ -571,16 +519,6 @@ bool check_all_runtime_constraints(
             return false;
         }
 
-        if (can_use_runtime_predicate) {
-            auto result = kb->runtime_predicate(*(*runtime_predicate), {*lhs, *rhs});
-            if (!result) {
-                throw_lhs_runtime_predicate_failed(*(*runtime_predicate), "unnest binary predicate");
-            }
-            if (!*result) {
-                return false;
-            }
-            continue;
-        }
         if (!evaluate_compare(constraint.op, *lhs, *rhs)) {
             return false;
         }

@@ -5,7 +5,6 @@
 #include "model/parsed_rule.hpp"
 #include "model/token.hpp"
 #include "runtime/agenda.hpp"
-#include "runtime/data_source.hpp"
 #include "runtime/i_engine_listener.hpp"
 #include "runtime/i_network_callback.hpp"
 #include "runtime/knowledge_base.hpp"
@@ -18,9 +17,8 @@
 #include "runtime/working_memory.hpp"
 #include "rete/network_memory.hpp"
 
-#include "memory/fact_arena.hpp" // Added for FactArena (if we use it internally)
-#include "memory/session_arena.hpp"
-#include "memory/token_pool.hpp" // Object pool for long-running engines
+#include "memory/fact_arena.hpp"
+#include "memory/token_pool.hpp"
 
 // Forward declarations
 class TruthMaintenanceSystem;
@@ -51,15 +49,10 @@ public:
     uint64_t fire_activation_calls = 0;
     uint64_t propagate_modify_calls = 0;
     uint64_t agenda_pop_time_us = 0;
-    uint64_t agenda_pop_select_time_us = 0;
-    uint64_t agenda_pop_detach_time_us = 0;
     uint64_t fire_activation_time_us = 0;
     uint64_t propagate_modify_time_us = 0;
     uint64_t rhs_execute_time_us = 0;
     uint64_t fire_bookkeeping_time_us = 0;
-    uint64_t phreak_dirty_segment_marks = 0;
-    uint64_t phreak_dirty_path_marks = 0;
-    uint64_t phreak_flush_iterations = 0;
   };
 
   StatefulSession(StatefulSession &&) = delete;
@@ -82,12 +75,6 @@ public:
   void add_facts(std::vector<std::shared_ptr<Fact>> const &facts);
 
   /**
-   * @brief Add already constructed fact data.
-   */
-  void add_data(rulesforge::DataSource const &source);
-  void add_data(Fact *fact) { add_fact(fact); }
-
-  /**
    * @brief Insert a fact into a named entry point stream.
    */
   void insert_into(std::string const &stream_name, Fact *fact);
@@ -99,17 +86,10 @@ public:
                                   std::string const &fact_type) const;
   /**
    * Execute pending rules and propagate RHS failures after transaction rollback.
-   * Sessions remain caller-serialized; this method does
-   * not make concurrent access safe. Reentry on this session throws
+   * Sessions remain caller-serialized; reentry on this session throws
    * std::logic_error before execution state is modified.
    */
   int fire_all_rules(int max_rules = -1);
-  /**
-   * Compatibility name for fire_all_rules; both propagate RHS failures. Sessions remain
-   * caller-serialized; reentry on this session throws std::logic_error before
-   * execution state is modified.
-   */
-  int fire_all_rules_fail_fast(int max_rules = -1);
   std::size_t advance_event_time(std::int64_t watermark_ms);
   void enable_event_time_mode() { event_time_mode_ = true; }
   bool is_event_time_mode() const { return event_time_mode_; }
@@ -191,9 +171,15 @@ public:
     return tracer_.format_trace(include_network);
   }
   std::string get_rule_performance_summary() const { return tracer_.format_rule_summary(); }
-  // Memory statistics
-  SessionArena &get_arena() { return arena_; }
-  std::string get_memory_stats() const { return arena_.format_stats(); }
+  // Memory statistics backed by FactArena + TokenPool
+  size_t memory_used_bytes() const {
+    return fact_arena_.memory_usage() + token_pool_.allocated_count() * sizeof(TokenWME);
+  }
+  size_t memory_peak_bytes() const {
+    return fact_arena_.peak_memory_usage() + token_pool_.peak_usage() * sizeof(TokenWME);
+  }
+  size_t memory_max_bytes() const { return fact_arena_.max_size(); }
+  std::string get_memory_stats() const;
 
   SessionMetrics get_metrics() const;
   std::string export_metrics(IMetricsExporter const &exporter) const {
@@ -208,16 +194,9 @@ public:
   std::vector<std::shared_ptr<IEngineListener>> &get_listeners() { return listeners_; }
 
   /**
-   * @brief Reset session state for reuse
-   *
-   * Clears all runtime state while preserving the knowledge base.
-   * Used by SessionPool to recycle sessions.
-   *
-   * WARNING: Does not reset network memory or compiled network.
-   * Only suitable for stateless rule processing.
-   *
-   * This session remains caller-serialized. Calling reset during rule execution
-   * on this session throws std::logic_error before session state is modified.
+   * @brief Reset session state, clearing working memory, agenda, TMS,
+   * network memory, fact arena, and token pool, then re-priming the network.
+   * Calling reset during rule execution throws std::logic_error.
    */
   void reset();
 
@@ -303,10 +282,6 @@ private:
   void fire_activation(Activation &activation);
   std::shared_ptr<ReteNode> require_entry_point_route(std::string const &stream_name,
                                                       std::string const &fact_type) const;
-  bool is_node_pending_dirty(ReteNode const &node) const;
-  void mark_phreak_dirty_for_node(int node_id);
-  void mark_phreak_dirty_for_type(std::string const &fact_type);
-  void clear_phreak_dirty_state();
 
   // Cache using raw pointers
   using TokenWMECache = std::unordered_map<size_t, std::vector<TokenWME const *>>;
@@ -319,11 +294,9 @@ private:
   std::unique_ptr<QueryEngine> query_engine_;
   std::unique_ptr<TruthMaintenanceSystem> tms_;
   RuleExecutionTracer tracer_;
-  SessionArena arena_;
   rulesforge::TokenPool token_pool_;
   rulesforge::FactArena fact_arena_;
 
-  // dummy_wme_ is managed by TokenArena (root)
   TokenWME const *dummy_wme_ = nullptr;
   TokenWMECache wme_cache_;
   WorkingMemory working_memory_;
@@ -338,7 +311,6 @@ private:
   bool in_rhs_transaction_ = false;
   bool is_consistent_ = true;
   bool deferred_mode_ = false;
-  bool phreak_experimental_ = false;
   std::map<std::string, ConstraintValue> globals_;
   std::vector<int64_t> transaction_inserted_facts_;
   std::vector<Fact *> transaction_retracted_facts_;
@@ -354,7 +326,6 @@ private:
   mutable int64_t facts_retracted_total_ = 0;
   RuntimeCounters runtime_counters_{};
   rulesforge::ModifiedFieldsHint const *current_modified_fields_ = nullptr;
-  uint64_t phreak_epoch_ = 0;
   std::optional<std::int64_t> event_time_watermark_ms_;
   bool event_time_mode_ = false;
   std::unordered_map<Fact const *, std::int64_t> fact_event_times_ms_;

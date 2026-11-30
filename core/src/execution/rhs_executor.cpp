@@ -10,28 +10,15 @@
 #include "diagnostics/exceptions.hpp"
 
 #include <atomic>
-#include <algorithm>
-#include <charconv>
 #include <chrono>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <ctime>
 #include <limits>
 #include <stdexcept>
 #include <variant>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 #include <string>
-#include <iostream>
-
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
 
 namespace rulesforge {
 namespace {
@@ -44,9 +31,6 @@ static std::atomic<uint64_t> g_cpp_action_plan_exec_count{0};
 static std::atomic<uint64_t> g_cpp_action_plan_error_count{0};
 static std::atomic<uint64_t> g_expression_exec_count{0};
 static std::atomic<uint64_t> g_expression_error_count{0};
-static std::atomic<uint64_t> g_expression_non_scalar_error_count{0};
-static std::atomic<uint64_t> g_execution_mutex_wait_us{0};
-static std::atomic<uint64_t> g_api_mutex_wait_us{0};
 
 class ScopedUsTimer {
 public:
@@ -209,9 +193,6 @@ void reset_stats() {
     g_cpp_action_plan_error_count.store(0, std::memory_order_relaxed);
     g_expression_exec_count.store(0, std::memory_order_relaxed);
     g_expression_error_count.store(0, std::memory_order_relaxed);
-    g_expression_non_scalar_error_count.store(0, std::memory_order_relaxed);
-    g_execution_mutex_wait_us.store(0, std::memory_order_relaxed);
-    g_api_mutex_wait_us.store(0, std::memory_order_relaxed);
 }
 
 Stats get_stats() {
@@ -225,10 +206,6 @@ Stats get_stats() {
     s.cpp_action_plan_error_count = g_cpp_action_plan_error_count.load(std::memory_order_relaxed);
     s.expression_exec_count = g_expression_exec_count.load(std::memory_order_relaxed);
     s.expression_error_count = g_expression_error_count.load(std::memory_order_relaxed);
-    s.expression_non_scalar_error_count =
-        g_expression_non_scalar_error_count.load(std::memory_order_relaxed);
-    s.execution_mutex_wait_us = g_execution_mutex_wait_us.load(std::memory_order_relaxed);
-    s.api_mutex_wait_us = g_api_mutex_wait_us.load(std::memory_order_relaxed);
     return s;
 }
 }  // namespace rhs_prof
@@ -380,7 +357,7 @@ void RhsExecutor::execute_action(CompiledAction const& action) {
                     continue;
                 }
                 if (!switch_case.value) {
-                    continue;
+                    throw std::runtime_error("RHS switch case is missing a comparison value");
                 }
                 auto case_value = evaluate_scalar_value(*switch_case.value);
                 if (!case_value) {
@@ -388,7 +365,7 @@ void RhsExecutor::execute_action(CompiledAction const& action) {
                     throw std::runtime_error("RHS switch case expression has no scalar value: "
                                              + switch_case.value->expression_string());
                 }
-                if (switch_value && case_value && values_equal_for_switch(*switch_value, *case_value)) {
+                if (values_equal_for_switch(*switch_value, *case_value)) {
                     execute_actions(switch_case.actions);
                     matched = true;
                     break;
@@ -756,7 +733,7 @@ ConstraintValue RhsExecutor::evaluate_assignment(FieldAssignment const& assign) 
             }
         }
     }
-    return NilValue{};
+    throw std::logic_error("Unhandled RhsValueType in RHS assignment evaluation");
 }
 
 ConstraintValue RhsExecutor::resolve_variable(ExpressionDescriptor::Variable const& access) {

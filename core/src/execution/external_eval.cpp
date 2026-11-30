@@ -1,10 +1,9 @@
 #include "execution/external_eval.hpp"
+#include "execution/scalar_function.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <cctype>
-#include <cerrno>
-#include <cstdlib>
 #include <string_view>
 #include <system_error>
 
@@ -56,8 +55,6 @@ std::optional<std::string> normalize_external_eval_variable(std::string const& t
     }
     return std::nullopt;
 }
-
-} // namespace
 
 bool parse_external_eval_helper_name(std::string const& raw_name, std::string& predicate_name) {
     std::vector<std::string> segments;
@@ -176,14 +173,15 @@ std::optional<ConstraintValue> parse_external_eval_literal(std::string const& to
     if (int_ec == std::errc() && int_ptr == token.data() + token.size()) {
         return ConstraintValue{int_value};
     }
-    char* double_end = nullptr;
-    errno = 0;
-    double const double_value = std::strtod(token.c_str(), &double_end);
-    if (errno == 0 && double_end != token.c_str() && double_end != nullptr && *double_end == '\0') {
+    double double_value = 0.0;
+    auto [double_ptr, double_ec] = parse_scalar_double(token, double_value);
+    if (double_ec == std::errc() && double_ptr == token.data() + token.size()) {
         return ConstraintValue{double_value};
     }
     return std::nullopt;
 }
+
+} // namespace
 
 std::optional<ExternalEvalCall> parse_external_eval_call(std::string const& expression) {
     std::string const trimmed = trim_copy(expression);

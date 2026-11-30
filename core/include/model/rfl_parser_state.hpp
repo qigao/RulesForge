@@ -37,7 +37,6 @@ struct parser_state {
     // All successfully parsed top-level items
     std::vector<ParsedRule> parsed_rules;
     std::vector<ParsedQuery> parsed_queries;
-    std::vector<ParsedFunction> parsed_functions;
     std::vector<ParsedDeclaration> parsed_declarations;
     std::vector<ParsedEnum> parsed_enums;
     std::vector<ParsedGlobal> parsed_globals;

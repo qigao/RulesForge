@@ -661,10 +661,8 @@ suite("RHS Control Flow") {
             check_equal(out.root_actions.empty(), true);
             check_equal(out.command_actions.empty(), true);
             check_equal(out.condition_actions.empty(), true);
-            check_equal(out.condition_switch_case_indices.empty(), true);
             check_equal(out.for_actions.empty(), true);
             check_equal(out.while_actions.empty(), true);
-            check_equal(out.script.empty(), true);
         }
 
         auto check_runtime_limit_rejected = [](int invalid_limit) {

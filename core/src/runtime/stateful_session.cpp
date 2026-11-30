@@ -93,7 +93,6 @@ StatefulSession::StatefulSession(private_key, std::shared_ptr<KnowledgeBase cons
 
     // Root WME is managed by TokenPool
     dummy_wme_ = token_pool_.get_root();
-    phreak_experimental_ = kb_->is_phreak_experimental();
 
     for (auto const& g : kb_->get_parser_state().parsed_globals) {
         globals_.emplace(g.name, default_global_value(g.type));
@@ -188,9 +187,7 @@ void StatefulSession::add_fact(Fact* fact) {
     working_memory_.insert(fact);
     auto it = kb_->network().alpha_entry_points.find(fact->type);
     if (it != kb_->network().alpha_entry_points.end()) {
-        if (phreak_experimental_) mark_phreak_dirty_for_type(fact->type);
         it->second->right_activate(*this, fact, PropagationType::ASSERT);
-    } else {
     }
     refresh_query_call_nodes();
 }
@@ -248,9 +245,7 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
     for (auto& [type, type_facts] : facts_by_type) {
         auto it = net.alpha_entry_points.find(type);
         if (it != net.alpha_entry_points.end()) {
-            if (phreak_experimental_) mark_phreak_dirty_for_type(type);
             it->second->right_activate_batch(*this, type_facts, PropagationType::ASSERT);
-        } else {
         }
     }
     refresh_query_call_nodes();
@@ -291,7 +286,6 @@ void StatefulSession::insert_into(std::string const& stream_name, Fact* fact) {
 
     working_memory_.insert(fact);
 
-    if (phreak_experimental_) mark_phreak_dirty_for_type(fact->type);
     entry_point->right_activate(*this, fact, PropagationType::ASSERT);
     refresh_query_call_nodes();
 }
@@ -319,7 +313,6 @@ void StatefulSession::insert_event_into(std::string const& stream_name,
     tracer_.trace_fact_added(fact->id, fact->type);
     facts_inserted_total_++;
     working_memory_.insert(fact.get());
-    if (phreak_experimental_) mark_phreak_dirty_for_type(fact->type);
     entry_point->right_activate(*this, fact.get(), PropagationType::ASSERT);
     retain_shared_fact(fact);
     refresh_query_call_nodes();
@@ -389,7 +382,6 @@ void StatefulSession::retract_facts(std::vector<Fact*> const& facts) {
     for (auto& [type, type_facts] : facts_by_type) {
         auto it = net.alpha_entry_points.find(type);
         if (it != net.alpha_entry_points.end()) {
-            if (phreak_experimental_) mark_phreak_dirty_for_type(type);
             it->second->right_activate_batch(*this, type_facts, PropagationType::RETRACT);
         }
     }
@@ -417,10 +409,6 @@ void StatefulSession::_internal_remove_fact(int64_t fact_id) {
 }
 
 int StatefulSession::fire_all_rules(int max_rules) {
-    return fire_all_rules_impl(max_rules);
-}
-
-int StatefulSession::fire_all_rules_fail_fast(int max_rules) {
     return fire_all_rules_impl(max_rules);
 }
 
@@ -456,109 +444,58 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
     } execution_scope(execution_active_);
 
     int total_fired_count = 0;
-    // A committed RHS may invalidate existing matches or enable higher-salience
-    // work. Keep unselected activations in the agenda so retractions can cancel
-    // them, and select again after every firing. Fact liveness alone is not enough.
-    constexpr size_t kAgendaBatchSize = 1;
+
+    struct CycleCleanup final {
+        Agenda& agenda;
+        ~CycleCleanup() noexcept {
+            agenda.clear_noloop();
+            agenda.clear_lock_on_active();
+            agenda.clear_activation_groups();
+            while (agenda.has_focus_override()) {
+                agenda.pop_focus();
+            }
+        }
+    } cycle_cleanup{agenda_};
 
     // Flush any pending facts from deferred batch insertion
     flush_pending_nodes();
 
-    // P1 FIX: Reset halt flag at start of each fire_all_rules cycle
     halt_requested_ = false;
-
-    // P1 FIX: Reset and seed lock-on-active state for current focus
     agenda_.seed_lock_on_active_for_focus();
 
-/*     logd("Starting fire_all_rules cycle. Focus: '{}', Agenda size: {}. Fact count: {}. Max rules: {}",
-         get_focus(), agenda_.size(), working_memory_.count(), max_rules); */
     while (true) {
         agenda_.flush_ready_delayed();
 
-        // P1 FIX: Check if rfl.halt() was called
         if (halt_requested_) {
             logi("Rule execution halted by rfl.halt() after {} rules fired.", total_fired_count);
             break;
         }
 
-        // Check max firing limit to prevent infinite loops
         if (max_rules >= 0 && total_fired_count >= max_rules) {
             logw("Reached max rule firing limit ({}). Stopping execution. "
                  "This may indicate an infinite loop in rules.", max_rules);
             break;
         }
-        size_t budget = kAgendaBatchSize;
-        if (max_rules >= 0) {
-            int remaining = max_rules - total_fired_count;
-            if (remaining <= 0) break;
-            budget = static_cast<size_t>(
-                remaining < static_cast<int>(kAgendaBatchSize) ? remaining : static_cast<int>(kAgendaBatchSize));
-        }
 
-        uint64_t pop_select_us = 0;
-        uint64_t pop_detach_us = 0;
-        auto batch = agenda_.pop_next_batch_activations(budget, &pop_select_us, &pop_detach_us);
-        runtime_counters_.agenda_pop_select_time_us += pop_select_us;
-        runtime_counters_.agenda_pop_detach_time_us += pop_detach_us;
-        runtime_counters_.agenda_pop_time_us += (pop_select_us + pop_detach_us);
-        runtime_counters_.agenda_pop_calls += batch.size();
+        auto pop_t0 = std::chrono::steady_clock::now();
+        auto activation = agenda_.pop_next();
+        auto pop_t1 = std::chrono::steady_clock::now();
+        runtime_counters_.agenda_pop_time_us +=
+            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(pop_t1 - pop_t0).count());
 
-        if (batch.empty()) {
+        if (!activation) {
             break;
         }
+        runtime_counters_.agenda_pop_calls++;
 
-        for (size_t i = 0; i < batch.size(); ++i) {
-            if (halt_requested_ || (max_rules >= 0 && total_fired_count >= max_rules)) {
-                agenda_.requeue_batch_activations(batch, i);
-                if (halt_requested_) {
-                    logi("Rule execution halted by rfl.halt() after {} rules fired.", total_fired_count);
-                }
-                break;
-            }
+        auto act_t0 = std::chrono::steady_clock::now();
+        fire_activation(*activation);
+        auto act_t1 = std::chrono::steady_clock::now();
+        runtime_counters_.fire_activation_time_us +=
+            std::chrono::duration_cast<std::chrono::microseconds>(act_t1 - act_t0).count();
 
-            // Activation might have been detached in this batch before a previous
-            // RHS action retracted one of its facts. Skip stale activations.
-            bool activation_valid = true;
-            if (batch[i].activation.token.wme) {
-                auto token_facts = batch[i].activation.token.get_facts();
-                for (auto* f : token_facts) {
-                    if (!f) continue;
-                    // Transient network facts (e.g., from JMESPath/accumulate) are not
-                    // inserted into working memory and typically keep id==0.
-                    if (f->id <= 0) continue;
-                    if (!working_memory_.contains_fact_pointer(f)) {
-                        activation_valid = false;
-                        break;
-                    }
-                }
-            }
-            if (!activation_valid) {
-                continue;
-            }
-
-            total_fired_count++;
-
-            // P1-002 FIX: Increment metrics counter
-            rules_fired_total_++;
-
-            auto act_t0 = std::chrono::steady_clock::now();
-            fire_activation(batch[i].activation);
-            auto act_t1 = std::chrono::steady_clock::now();
-            runtime_counters_.fire_activation_time_us +=
-                std::chrono::duration_cast<std::chrono::microseconds>(act_t1 - act_t0).count();
-        }
-
-        if (halt_requested_ || (max_rules >= 0 && total_fired_count >= max_rules)) {
-            break;
-        }
-    }
-    agenda_.clear_noloop();  // Reset no-loop blocking for next fire_all_rules cycle
-    agenda_.clear_lock_on_active();  // P1 FIX: Reset lock-on-active blocking
-    agenda_.clear_activation_groups();  // P1 FIX: Clear activation group tracking
-    // Clear the focus stack so the next fire_all_rules() cycle starts from MAIN.
-    // Callers who want persistent focus must call set_focus() again before the next cycle.
-    while (agenda_.has_focus_override()) {
-        agenda_.pop_focus();
+        total_fired_count++;
+        rules_fired_total_++;
     }
 
     return total_fired_count;
@@ -666,7 +603,6 @@ void StatefulSession::retract_fact(Fact* fact) {
 
     auto alpha_it = kb_->network().alpha_entry_points.find(fact_to_retract->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
-        if (phreak_experimental_) mark_phreak_dirty_for_type(fact_to_retract->type);
         alpha_it->second->right_activate(*this, fact_to_retract, PropagationType::RETRACT);
     }
     refresh_query_call_nodes();
@@ -702,7 +638,6 @@ void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifie
     modifier(*fact);
     auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
-        if (phreak_experimental_) mark_phreak_dirty_for_type(fact->type);
         alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
     }
     refresh_query_call_nodes();
@@ -732,7 +667,6 @@ void StatefulSession::propagate_modify(Fact* fact,
     } hint{current_modified_fields_};
     auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
-        if (phreak_experimental_) mark_phreak_dirty_for_type(fact->type);
         alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
     }
     current_modified_fields_ = nullptr;
@@ -943,6 +877,7 @@ void StatefulSession::end_rhs_transaction(bool commit) {
     in_rhs_transaction_ = false;
 
     if (commit) {
+        MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
         is_consistent_ = true;
 
         // Process deferred retractions now that the RHS has completed
@@ -956,7 +891,6 @@ void StatefulSession::end_rhs_transaction(bool commit) {
 
             auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
             if (alpha_it != kb_->network().alpha_entry_points.end()) {
-                if (phreak_experimental_) mark_phreak_dirty_for_type(fact->type);
                 alpha_it->second->right_activate(*this, fact, PropagationType::RETRACT);
             }
 
@@ -1056,6 +990,18 @@ void StatefulSession::end_rhs_transaction(bool commit) {
     }
 }
 
+std::string StatefulSession::get_memory_stats() const {
+    size_t const used = memory_used_bytes();
+    size_t const peak = memory_peak_bytes();
+    size_t const max_bytes = memory_max_bytes();
+    double const pct = max_bytes > 0 ? (static_cast<double>(used) * 100.0 / static_cast<double>(max_bytes)) : 0.0;
+    std::ostringstream oss;
+    oss << "SessionMemory: " << used << " / " << max_bytes << " bytes (" << pct
+        << "%, peak: " << peak << " bytes, facts: " << fact_arena_.memory_usage()
+        << " bytes, tokens: " << token_pool_.allocated_count() << ")";
+    return oss.str();
+}
+
 SessionMetrics StatefulSession::get_metrics() const {
     SessionMetrics metrics;
 
@@ -1066,9 +1012,11 @@ SessionMetrics StatefulSession::get_metrics() const {
 
     // Gauges
     metrics.facts_count = static_cast<int64_t>(working_memory_.count());
-    metrics.memory_used_bytes = arena_.memory_used();
-    metrics.memory_max_bytes = arena_.get_max_size();
-    metrics.memory_usage_percent = arena_.usage_percent();
+    metrics.memory_used_bytes = memory_used_bytes();
+    metrics.memory_max_bytes = memory_max_bytes();
+    metrics.memory_usage_percent = metrics.memory_max_bytes > 0
+        ? (static_cast<double>(metrics.memory_used_bytes) * 100.0 / static_cast<double>(metrics.memory_max_bytes))
+        : 0.0;
     metrics.activations_count = agenda_.size();
 
     // Per-rule metrics from tracer
@@ -1084,167 +1032,18 @@ SessionMetrics StatefulSession::get_metrics() const {
     return metrics;
 }
 
-bool StatefulSession::is_node_pending_dirty(ReteNode const& node) const {
-    if (node.mem_slot < 0) return false;
-    switch (node.kind) {
-        case NodeKind::HashedJoin:
-            return static_cast<size_t>(node.mem_slot) < net_mem_.hashed_join.size()
-                && net_mem_.hashed_join[node.mem_slot].dirty;
-        case NodeKind::CrossProductJoin:
-            return static_cast<size_t>(node.mem_slot) < net_mem_.cross_product_join.size()
-                && net_mem_.cross_product_join[node.mem_slot].dirty;
-        case NodeKind::Not:
-        case NodeKind::Exists:
-            return static_cast<size_t>(node.mem_slot) < net_mem_.beta_condition.size()
-                && net_mem_.beta_condition[node.mem_slot].dirty;
-        case NodeKind::Accumulate:
-            return static_cast<size_t>(node.mem_slot) < net_mem_.accumulate.size()
-                && net_mem_.accumulate[node.mem_slot].dirty;
-        default:
-            return false;
-    }
-}
-
-void StatefulSession::mark_phreak_dirty_for_node(int node_id) {
-    auto const& net = kb_->network();
-    auto it = net.node_to_segment_id.find(node_id);
-    if (it == net.node_to_segment_id.end()) return;
-
-    int seg_id = it->second;
-    if (seg_id < 0 || static_cast<size_t>(seg_id) >= net_mem_.segment.size()) return;
-
-    auto& seg = net_mem_.segment[seg_id];
-    if (seg.dirty_mask == 0) {
-        runtime_counters_.phreak_dirty_segment_marks++;
-    }
-    seg.dirty_mask = 1;
-    seg.dirty_epoch = ++phreak_epoch_;
-
-    if (seg_id < 0 || static_cast<size_t>(seg_id) >= net.segment_to_paths.size()) return;
-    for (int path_id : net.segment_to_paths[seg_id]) {
-        if (path_id < 0 || static_cast<size_t>(path_id) >= net_mem_.path.size()) continue;
-        auto& path = net_mem_.path[path_id];
-        if (!path.dirty) {
-            runtime_counters_.phreak_dirty_path_marks++;
-        }
-        path.dirty = true;
-        path.eval_epoch = phreak_epoch_;
-        uint64_t bit = static_cast<uint64_t>(1) << static_cast<uint64_t>(seg_id & 63);
-        path.dirty_segments_mask |= bit;
-    }
-}
-
-void StatefulSession::mark_phreak_dirty_for_type(std::string const& fact_type) {
-    auto const& net = kb_->network();
-    auto it_segs = net.type_to_segment_ids.find(fact_type);
-    if (it_segs != net.type_to_segment_ids.end()) {
-        for (int seg_id : it_segs->second) {
-            if (seg_id < 0 || static_cast<size_t>(seg_id) >= net_mem_.segment.size()) continue;
-            auto& seg = net_mem_.segment[seg_id];
-            if (seg.dirty_mask == 0) {
-                runtime_counters_.phreak_dirty_segment_marks++;
-            }
-            seg.dirty_mask = 1;
-            seg.dirty_epoch = ++phreak_epoch_;
-        }
-    }
-    auto it_paths = net.type_to_path_ids.find(fact_type);
-    if (it_paths != net.type_to_path_ids.end()) {
-        for (int path_id : it_paths->second) {
-            if (path_id < 0 || static_cast<size_t>(path_id) >= net_mem_.path.size()) continue;
-            auto& path = net_mem_.path[path_id];
-            if (!path.dirty) {
-                runtime_counters_.phreak_dirty_path_marks++;
-            }
-            path.dirty = true;
-            path.eval_epoch = phreak_epoch_;
-            // Keep mask generation cheap; path-level mask is diagnostic-only for now.
-            path.dirty_segments_mask = 1;
-        }
-    }
-}
-
-void StatefulSession::clear_phreak_dirty_state() {
-    for (auto& seg : net_mem_.segment) {
-        seg.dirty_mask = 0;
-    }
-    for (auto& path : net_mem_.path) {
-        path.dirty = false;
-        path.dirty_segments_mask = 0;
-    }
-}
-
 void StatefulSession::flush_pending_nodes() {
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     auto const& net = kb_->network();
-    if (!phreak_experimental_) {
-        bool any_flushed = true;
-        while (any_flushed) {
-            any_flushed = false;
-            for (auto const& node : net.all_nodes) {
-                if (node->flush_pending(*this)) {
-                    any_flushed = true;
-                }
-            }
-        }
-        return;
-    }
-
     bool any_flushed = true;
     while (any_flushed) {
-        runtime_counters_.phreak_flush_iterations++;
         any_flushed = false;
-
-        // Collect dirty segments via dirty paths first (PHREAK-style path-driven flush).
-        std::vector<uint8_t> dirty_segments(net.segment_descriptors.size(), 0);
-        bool has_dirty_paths = false;
-        for (size_t path_id = 0; path_id < net_mem_.path.size(); ++path_id) {
-            auto const& path_mem = net_mem_.path[path_id];
-            if (!path_mem.dirty) continue;
-            if (path_id >= net.path_descriptors.size()) continue;
-            has_dirty_paths = true;
-            auto const& path_desc = net.path_descriptors[path_id];
-            for (int seg_id : path_desc.segment_ids) {
-                if (seg_id < 0 || static_cast<size_t>(seg_id) >= dirty_segments.size()) continue;
-                dirty_segments[seg_id] = 1;
+        for (auto const& node : net.all_nodes) {
+            if (node->flush_pending(*this)) {
+                any_flushed = true;
             }
         }
-
-        bool flushed_this_round = false;
-
-        if (has_dirty_paths) {
-            // Flush only nodes that belong to dirty segments.
-            for (size_t seg_id = 0; seg_id < dirty_segments.size(); ++seg_id) {
-                if (!dirty_segments[seg_id]) continue;
-                auto const& seg_desc = net.segment_descriptors[seg_id];
-                for (int node_id : seg_desc.node_ids) {
-                    if (node_id < 0 || static_cast<size_t>(node_id) >= net.node_index.size()) continue;
-                    auto* node = net.node_index[node_id];
-                    if (!node) continue;
-                    if (node->flush_pending(*this)) {
-                        flushed_this_round = true;
-                    }
-                    if (is_node_pending_dirty(*node)) {
-                        mark_phreak_dirty_for_node(node_id);
-                    }
-                }
-            }
-        } else {
-            // Safety path: no dirty paths were marked, use full scan.
-            for (auto const& node : net.all_nodes) {
-                if (node->flush_pending(*this)) {
-                    flushed_this_round = true;
-                }
-                if (is_node_pending_dirty(*node)) {
-                    mark_phreak_dirty_for_node(node->id);
-                }
-            }
-        }
-
-        any_flushed = flushed_this_round;
     }
-
-    clear_phreak_dirty_state();
 }
 
 void StatefulSession::reset() {
@@ -1289,11 +1088,11 @@ void StatefulSession::reset() {
     net_mem_ = NetworkMemory{};
     allocate_network_memory(kb_->network().mem_slot_counts);
 
-    // Facts are session-owned; reset arena after clearing WM/agenda references.
+    // Facts and tokens are session-owned; reset both after clearing WM/agenda/network references.
     fact_arena_.reset();
+    token_pool_.reset();
     dummy_wme_ = token_pool_.get_root();
 
-    phreak_epoch_ = 0;
     prime_network_state();
 }
 
@@ -1305,14 +1104,4 @@ void StatefulSession::retain_shared_fact(std::shared_ptr<Fact> const& fact) {
 void StatefulSession::release_retained_fact(int64_t fact_id) {
     if (fact_id <= 0) return;
     retained_shared_facts_.erase(fact_id);
-}
-
-void StatefulSession::add_data(rulesforge::DataSource const& source) {
-    ensure_consistent_for_mutation("adding data");
-
-    switch (source.type()) {
-        case rulesforge::DataSourceType::FACT:
-            add_fact(source.get_fact());
-            break;
-    }
 }

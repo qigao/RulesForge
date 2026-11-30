@@ -194,76 +194,21 @@ bool AlphaNode::check_constraint(StatefulSession const& session, Fact const& fac
     }
 
     ConstraintValue const& lhs = *lhs_ptr;
-    auto kb = session.get_knowledge_base();
-
-    if (!runtime_predicate_ref_) {
-        static const ConstraintValue nil_value{NilValue{}};
-        std::optional<ConstraintValue> rhs_expr;
-        if (constraint.right_arith_expr) {
-            rhs_expr = evaluate_runtime_expression(constraint.right_arith_program, fact, nullptr, nullptr);
-            if (!rhs_expr) return false;
-        }
-        ConstraintValue const& rhs = rhs_expr.has_value()
-            ? *rhs_expr
-            : (constraint.right_literal.has_value() ? *constraint.right_literal : nil_value);
-        return evaluate_compare(constraint.op, lhs, rhs);
-    }
 
     if (constraint.op == CompareOp::In || constraint.op == CompareOp::NotIn) {
         return evaluate_literal_membership(constraint, lhs);
     }
-    if (!kb || runtime_predicate_ref_->external_name.empty()) {
-        static const ConstraintValue nil_value{NilValue{}};
-        std::optional<ConstraintValue> rhs_expr;
-        if (constraint.right_arith_expr) {
-            rhs_expr = evaluate_runtime_expression(constraint.right_arith_program, fact, nullptr, nullptr);
-            if (!rhs_expr) return false;
-        }
-        ConstraintValue const& rhs = rhs_expr.has_value()
-            ? *rhs_expr
-            : (constraint.right_literal.has_value() ? *constraint.right_literal : nil_value);
-        return evaluate_compare(constraint.op, lhs, rhs);
-    }
 
-    switch (runtime_predicate_ref_->kind) {
-        case rulesforge::RuntimePredicateKind::NumericLiteral:
-        case rulesforge::RuntimePredicateKind::ValueList: {
-            auto result = kb->runtime_predicate(*runtime_predicate_ref_, {lhs});
-            if (!result) {
-                throw_lhs_runtime_predicate_failed(*runtime_predicate_ref_, "alpha unary predicate");
-            }
-            return *result;
-        }
-        case rulesforge::RuntimePredicateKind::CollectionContains:
-            if (constraint.right_value_list) {
-                auto rhs_list = make_typed_list(*constraint.right_value_list);
-                auto result = kb->runtime_predicate(*runtime_predicate_ref_, {lhs, rhs_list});
-                if (!result) {
-                    throw_lhs_runtime_predicate_failed(
-                        *runtime_predicate_ref_,
-                        "alpha collection value-list predicate");
-                }
-                return *result;
-            }
-            {
-                static const ConstraintValue nil_value{NilValue{}};
-                ConstraintValue const& rhs = constraint.right_literal.has_value() ? *constraint.right_literal : nil_value;
-                auto result = kb->runtime_predicate(*runtime_predicate_ref_, {lhs, rhs});
-                if (!result) {
-                    throw_lhs_runtime_predicate_failed(*runtime_predicate_ref_, "alpha binary predicate");
-                }
-                return *result;
-            }
-        default: {
-            static const ConstraintValue nil_value{NilValue{}};
-            ConstraintValue const& rhs = constraint.right_literal.has_value() ? *constraint.right_literal : nil_value;
-            auto result = kb->runtime_predicate(*runtime_predicate_ref_, {lhs, rhs});
-            if (!result) {
-                throw_lhs_runtime_predicate_failed(*runtime_predicate_ref_, "alpha binary predicate");
-            }
-            return *result;
-        }
+    static const ConstraintValue nil_value{NilValue{}};
+    std::optional<ConstraintValue> rhs_expr;
+    if (constraint.right_arith_expr) {
+        rhs_expr = evaluate_runtime_expression(constraint.right_arith_program, fact, nullptr, nullptr);
+        if (!rhs_expr) return false;
     }
+    ConstraintValue const& rhs = rhs_expr.has_value()
+        ? *rhs_expr
+        : (constraint.right_literal.has_value() ? *constraint.right_literal : nil_value);
+    return evaluate_compare(constraint.op, lhs, rhs);
 }
 
 void AlphaNode::print_node(std::ostream& os) const {
@@ -344,7 +289,7 @@ void HashedJoinNode::left_activate(StatefulSession& session, Token const& token)
         }
         auto fact_it = mem.right.find(key);
         if (fact_it != mem.right.end()) {
-            for (auto const& fact : fact_it->second) { propagate_retract(session, token.wme, fact, mem.left_to_children, mem.right_to_children); }
+            for (auto const& fact : fact_it->second) { propagate_retract(session, token.wme, fact, mem.left_to_children); }
         }
         return;
     }
@@ -355,7 +300,7 @@ void HashedJoinNode::left_activate(StatefulSession& session, Token const& token)
         for (auto const& fact : it_right->second) {
             if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
                                           scalar_binding_to_field_, &runtime_predicates_)) {
-                propagate_assert(session, token, fact, mem.left_to_children, mem.right_to_children);
+                propagate_assert(session, token, fact, mem.left_to_children);
             }
         }
     }
@@ -375,7 +320,7 @@ void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, Propag
         }
         auto token_it = mem.left.find(key);
         if (token_it != mem.left.end()) {
-            for (auto const& wme : token_it->second) { propagate_retract(session, wme, fact, mem.left_to_children, mem.right_to_children); }
+            for (auto const& wme : token_it->second) { propagate_retract(session, wme, fact, mem.left_to_children); }
         }
         return;
     }
@@ -389,7 +334,7 @@ void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, Propag
             if (fact_it != mem_it->second.end()) {
                 auto token_it = mem.left.find(key);
                 if (token_it != mem.left.end()) {
-                    for (auto const& wme : token_it->second) { propagate_retract(session, wme, fact, mem.left_to_children, mem.right_to_children); }
+                    for (auto const& wme : token_it->second) { propagate_retract(session, wme, fact, mem.left_to_children); }
                 }
                 // Remove from memory - will be re-added below
                 remove_from_vector(mem_it->second, fact);
@@ -405,7 +350,7 @@ void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, Propag
             Token token{wme, PropagationType::ASSERT};
             if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
                                           scalar_binding_to_field_, &runtime_predicates_)) {
-                propagate_assert(session, token, fact, mem.left_to_children, mem.right_to_children);
+                propagate_assert(session, token, fact, mem.left_to_children);
             }
         }
     }
@@ -489,7 +434,7 @@ void CrossProductJoinNode::left_activate(StatefulSession& session, Token const& 
     auto& mem = session.net_mem().cross_product_join[mem_slot];
     if (token.type == PropagationType::RETRACT) {
         if (mem.left.erase(token.wme) > 0) {
-            for (auto const& [fact_id, fact] : mem.right) { propagate_retract(session, token.wme, fact, mem.left_to_children, mem.right_to_children); }
+            for (auto const& [fact_id, fact] : mem.right) { propagate_retract(session, token.wme, fact, mem.left_to_children); }
         }
         return;
     }
@@ -498,7 +443,7 @@ void CrossProductJoinNode::left_activate(StatefulSession& session, Token const& 
     for (auto const& [fact_id, fact] : mem.right) {
         if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
                                       scalar_binding_to_field_, &runtime_predicates_)) {
-            propagate_assert(session, token, fact, mem.left_to_children, mem.right_to_children);
+            propagate_assert(session, token, fact, mem.left_to_children);
         }
     }
 }
@@ -509,14 +454,14 @@ void CrossProductJoinNode::right_activate(StatefulSession& session, Fact* fact,
 
     if (p_type == PropagationType::RETRACT) {
         if (mem.right.erase(fact->id) > 0) {
-            for (auto const& [ptr, wme] : mem.left) { propagate_retract(session, wme, fact, mem.left_to_children, mem.right_to_children); }
+            for (auto const& [ptr, wme] : mem.left) { propagate_retract(session, wme, fact, mem.left_to_children); }
         }
         return;
     }
 
     // For MODIFY: first retract old matches, then assert new ones
     if (p_type == PropagationType::MODIFY && mem.right.count(fact->id) > 0) {
-        for (auto const& [ptr, wme] : mem.left) { propagate_retract(session, wme, fact, mem.left_to_children, mem.right_to_children); }
+        for (auto const& [ptr, wme] : mem.left) { propagate_retract(session, wme, fact, mem.left_to_children); }
     }
 
     mem.right[fact->id] = fact;
@@ -524,7 +469,7 @@ void CrossProductJoinNode::right_activate(StatefulSession& session, Fact* fact,
         Token token{wme, PropagationType::ASSERT};
         if (check_all_join_conditions(session, token, *fact, join_constraints_, binding_to_token_idx_,
                                       scalar_binding_to_field_, &runtime_predicates_)) {
-            propagate_assert(session, token, fact, mem.left_to_children, mem.right_to_children);
+            propagate_assert(session, token, fact, mem.left_to_children);
         }
     }
 }

@@ -127,21 +127,6 @@ struct BetaCacheHasher {
 } // namespace detail
 
 struct CompiledNetwork {
-  struct SegmentDescriptor {
-    int id = -1;
-    std::vector<int> node_ids;
-    bool linked = true;
-    uint64_t dirty_mask = 0;
-  };
-
-  struct PathDescriptor {
-    int id = -1;
-    int terminal_node_id = -1;
-    std::vector<int> segment_ids;
-    bool dirty = false;
-    uint64_t dirty_segments_mask = 0;
-  };
-
   std::vector<std::shared_ptr<ReteNode>> all_nodes;
   std::vector<ReteNode *> node_index;
   std::vector<ReteNode *> beta_root_nodes; // Optimization: only iterate these for priming
@@ -150,13 +135,6 @@ struct CompiledNetwork {
   std::map<std::string, std::shared_ptr<QueryTerminalNode>> query_nodes;
   std::map<std::string, std::shared_ptr<QueryInputNode>> parameterized_query_inputs;
   std::vector<QueryCallNode *> query_call_nodes;
-  std::vector<SegmentDescriptor> segment_descriptors;
-  std::vector<PathDescriptor> path_descriptors;
-  std::vector<std::vector<int>> segment_to_paths;
-  std::unordered_map<std::string, std::vector<int>> type_to_segment_ids;
-  std::unordered_map<std::string, std::vector<int>> type_to_path_ids;
-  std::unordered_map<int, int> node_to_segment_id;
-  std::unordered_map<int, int> terminal_to_path_id;
   MemSlotCounts mem_slot_counts;
   int next_node_id = 0;
 
@@ -171,13 +149,6 @@ struct CompiledNetwork {
     named_entry_points.clear();
     alpha_entry_points.clear();
     node_index.clear();
-    segment_descriptors.clear();
-    path_descriptors.clear();
-    segment_to_paths.clear();
-    type_to_segment_ids.clear();
-    type_to_path_ids.clear();
-    node_to_segment_id.clear();
-    terminal_to_path_id.clear();
     all_nodes.clear();
   }
 
@@ -220,132 +191,6 @@ struct CompiledNetwork {
     }
     node_index[static_cast<size_t>(node->id)] = node.get();
     return node;
-  }
-
-  // Build PHREAK skeleton metadata (segments + paths) without changing execution semantics.
-  // Current policy: one segment per beta node; each terminal/query-terminal owns one path.
-  void build_phreak_skeleton() {
-    segment_descriptors.clear();
-    path_descriptors.clear();
-    segment_to_paths.clear();
-    type_to_segment_ids.clear();
-    type_to_path_ids.clear();
-    node_to_segment_id.clear();
-    terminal_to_path_id.clear();
-
-    if (all_nodes.empty()) {
-      return;
-    }
-
-    // 1) Build segment descriptors for beta nodes.
-    for (auto const &node : all_nodes) {
-      if (!node) {
-        continue;
-      }
-      if (!node->is_beta_node()) {
-        continue;
-      }
-      int seg_id = static_cast<int>(segment_descriptors.size());
-      SegmentDescriptor seg;
-      seg.id = seg_id;
-      seg.node_ids.push_back(node->id);
-      segment_descriptors.push_back(std::move(seg));
-      node_to_segment_id[node->id] = seg_id;
-    }
-
-    // 2) Build path descriptors for each terminal.
-    for (auto const &node : all_nodes) {
-      if (!node) {
-        continue;
-      }
-      if (node->kind != NodeKind::Terminal && node->kind != NodeKind::QueryTerminal) {
-        continue;
-      }
-
-      PathDescriptor path;
-      path.id = static_cast<int>(path_descriptors.size());
-      path.terminal_node_id = node->id;
-
-      // Walk first-parent chain upward, collect beta-node segments.
-      std::shared_ptr<ReteNode> cursor = node;
-      while (cursor && !cursor->get_parents().empty()) {
-        auto const &parents = cursor->get_parents();
-        auto parent_sp = parents.front().lock();
-        if (!parent_sp) {
-          break;
-        }
-        if (parent_sp->is_beta_node()) {
-          auto it = node_to_segment_id.find(parent_sp->id);
-          if (it != node_to_segment_id.end()) {
-            path.segment_ids.push_back(it->second);
-          }
-        }
-        cursor = parent_sp;
-      }
-      std::reverse(path.segment_ids.begin(), path.segment_ids.end());
-
-      terminal_to_path_id[path.terminal_node_id] = path.id;
-      path_descriptors.push_back(std::move(path));
-    }
-
-    segment_to_paths.assign(segment_descriptors.size(), {});
-    for (auto const &path : path_descriptors) {
-      for (int seg_id : path.segment_ids) {
-        if (seg_id >= 0 && static_cast<size_t>(seg_id) < segment_to_paths.size()) {
-          segment_to_paths[seg_id].push_back(path.id);
-        }
-      }
-    }
-
-    // 3) Build type -> (segment,path) quick lookup for runtime dirty marking.
-    auto collect_for_entry = [&](std::string const &type, std::shared_ptr<ReteNode> const &entry) {
-      if (!entry)
-        return;
-      std::vector<int> segs;
-      std::vector<int> paths;
-      std::unordered_set<int> seen_nodes;
-      std::unordered_set<int> seen_segs;
-      std::unordered_set<int> seen_paths;
-      std::vector<ReteNode const *> stack;
-      stack.push_back(entry.get());
-      while (!stack.empty()) {
-        ReteNode const *node = stack.back();
-        stack.pop_back();
-        if (!node)
-          continue;
-        if (!seen_nodes.insert(node->id).second)
-          continue;
-        auto it_seg = node_to_segment_id.find(node->id);
-        if (it_seg != node_to_segment_id.end()) {
-          int seg_id = it_seg->second;
-          if (seen_segs.insert(seg_id).second) {
-            segs.push_back(seg_id);
-            if (seg_id >= 0 && static_cast<size_t>(seg_id) < segment_to_paths.size()) {
-              for (int path_id : segment_to_paths[seg_id]) {
-                if (seen_paths.insert(path_id).second) {
-                  paths.push_back(path_id);
-                }
-              }
-            }
-          }
-        }
-        for (auto const &child_w : node->get_children()) {
-          auto child = child_w.lock();
-          if (child)
-            stack.push_back(child.get());
-        }
-      }
-      type_to_segment_ids[type] = std::move(segs);
-      type_to_path_ids[type] = std::move(paths);
-    };
-
-    for (auto const &[type, entry] : alpha_entry_points) {
-      collect_for_entry(type, entry);
-    }
-
-    // Expose capacities for session memory allocation.
-    mem_slot_counts.segment = static_cast<int>(segment_descriptors.size());
-    mem_slot_counts.path = static_cast<int>(path_descriptors.size());
   }
 
   // Alpha node deduplication via structural hash — O(1) lookup

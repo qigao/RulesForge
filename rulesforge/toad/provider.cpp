@@ -54,6 +54,22 @@ int error(rf_script_session &s, rf_script_diagnostic &d, int status) {
   return status;
 }
 
+int combine_cleanup_error(rf_script_diagnostic &d, rf_script_diagnostic const &primary,
+                          rf_script_diagnostic const &cleanup_diag) {
+  if (!primary.status) {
+    d = cleanup_diag;
+    return cleanup_diag.status;
+  }
+  d = primary;
+  std::string merged(primary.message);
+  merged += " | cleanup status=";
+  merged += std::to_string(cleanup_diag.status);
+  merged += ": ";
+  merged += cleanup_diag.message;
+  std::snprintf(d.message, sizeof(d.message), "%s", merged.c_str());
+  return cleanup_diag.status;
+}
+
 bool deny_plugin(const char *, void *) { return false; }
 
 int cleanup(rf_script_session &s, rf_script_diagnostic &d) {
@@ -179,9 +195,13 @@ int open_impl(void *, rf_script_open *request) {
         toad_script_export_handle_t handle = 0;
         status = create_instance(*s, i, &instance, &handle, request->diagnostic);
         if (instance) {
+          rf_script_diagnostic destroy_diag{};
           int closed = toad_script_instance_destroy(instance, s->result);
           if (closed) {
-            status = error(*s, request->diagnostic, closed);
+            error(*s, destroy_diag, closed);
+            status = combine_cleanup_error(request->diagnostic,
+                                           status ? request->diagnostic : rf_script_diagnostic{},
+                                           destroy_diag);
             break;
           }
           instance = nullptr;
@@ -195,9 +215,10 @@ int open_impl(void *, rf_script_open *request) {
       return 0;
     }
     auto saved = request->diagnostic;
-    if (cleanup(*s, request->diagnostic)) {
+    rf_script_diagnostic cleanup_diag{};
+    if (cleanup(*s, cleanup_diag)) {
       request->session = s.release();
-      return request->diagnostic.status;
+      return combine_cleanup_error(request->diagnostic, saved, cleanup_diag);
     }
     request->diagnostic = saved;
     return status;
@@ -210,9 +231,10 @@ int open_impl(void *, rf_script_open *request) {
     diagnostic(request->diagnostic, TOAD_SCRIPT_STATUS_RUNTIME_ERROR, e.what());
   }
   auto saved = request->diagnostic;
-  if (cleanup(*s, request->diagnostic)) {
+  rf_script_diagnostic cleanup_diag{};
+  if (cleanup(*s, cleanup_diag)) {
     request->session = s.release();
-    return request->diagnostic.status;
+    return combine_cleanup_error(request->diagnostic, saved, cleanup_diag);
   }
   request->diagnostic = saved;
   return saved.status;
@@ -270,9 +292,13 @@ int invoke_impl(void *, rf_script_call *r) {
     status = diagnostic(r->diagnostic, TOAD_SCRIPT_STATUS_RUNTIME_ERROR, e.what());
   }
   if (instance) {
+    rf_script_diagnostic destroy_diag{};
     int closed = toad_script_instance_destroy(instance, s.result);
-    if (closed)
-      return error(s, r->diagnostic, closed);
+    if (closed) {
+      error(s, destroy_diag, closed);
+      return combine_cleanup_error(r->diagnostic, status ? r->diagnostic : rf_script_diagnostic{},
+                                   destroy_diag);
+    }
     instance = nullptr;
   }
   toad_script_result_reset(s.result);

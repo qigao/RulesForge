@@ -26,7 +26,6 @@ suite("MIR expressions in the rule engine") {
             }()), std::domain_error);
             check_false(session->is_consistent());
             check_throws_as(session->fire_all_rules(), SessionInconsistentException);
-            check_throws_as(session->fire_all_rules_fail_fast(), SessionInconsistentException);
             check_throws_as(session->add_fact(invalid), SessionInconsistentException);
             check_throws_as(session->execute_query("unused"), SessionInconsistentException);
             session->reset();

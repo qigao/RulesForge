@@ -85,10 +85,6 @@ struct Stats {
     uint64_t cpp_action_plan_error_count = 0;
     uint64_t expression_exec_count = 0;
     uint64_t expression_error_count = 0;
-    uint64_t expression_non_scalar_error_count = 0;
-    // Mutex contention timers — non-zero values indicate lock-wait overhead
-    uint64_t execution_mutex_wait_us = 0;
-    uint64_t api_mutex_wait_us = 0;
 };
 
 void reset_stats();
