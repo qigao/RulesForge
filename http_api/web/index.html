@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RulesForge Studio — RFL &amp; Schema Editor</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" id="healthDot" aria-hidden="true"></span>
+      <h1>RulesForge Studio</h1>
+      <span class="subtitle">CHttp Backend Validator · Full RFL &amp; DataBind Schema</span>
+    </div>
+    <div class="toolbar">
+      <label class="preset-label" for="presetSelect">Template</label>
+      <select id="presetSelect" aria-label="Load sample workspace">
+        <option value="ecommerce">1. RFL + DataBind .schema (Pricing)</option>
+        <option value="fraud">2. Temporal &amp; Sliding Windows (Fraud)</option>
+        <option value="multifile">3. Multi-File Import + Extends + Query</option>
+        <option value="decision_table">4. Decision Table CSV + .schema</option>
+      </select>
+      <label class="checkbox-label" title="Also construct full RETE KnowledgeBase on backend">
+        <input type="checkbox" id="verifyKbToggle" checked />
+        Full KB Verify
+      </label>
+      <button id="validateBtn" class="btn-primary" type="button">Validate (Ctrl+Enter)</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar" aria-label="Virtual Workspace Explorer">
+      <div class="panel-header">
+        <span>Workspace Files</span>
+        <div class="panel-actions">
+          <button id="addRflBtn" class="btn-ghost" type="button" title="Add .rfl file">+ .rfl</button>
+          <button id="addSchemaBtn" class="btn-ghost" type="button" title="Add .schema file">+ .schema</button>
+          <button id="addCsvBtn" class="btn-ghost" type="button" title="Add Decision Table .csv">+ .csv</button>
+        </div>
+      </div>
+      <ul id="fileList" class="file-list" role="listbox" aria-label="Workspace files"></ul>
+
+      <div class="panel-header symbols-header">
+        <span>Symbols Outline</span>
+        <span id="symbolCount" class="badge">0</span>
+      </div>
+      <div id="symbolsPanel" class="symbols-panel"></div>
+    </aside>
+
+    <section class="editor-column">
+      <div class="editor-tabs">
+        <div class="active-file-meta">
+          <span id="activeFileName" class="active-file-name">main.rfl</span>
+          <span id="activeFileKind" class="file-tag">RFL</span>
+        </div>
+        <div class="status-pills">
+          <span id="validationBadge" class="status-pill status-idle">Ready</span>
+          <span id="latencyBadge" class="latency-pill">-- ms</span>
+        </div>
+      </div>
+
+      <div id="editorContainer" class="editor-container">
+        <textarea id="fallbackEditor" class="fallback-editor" spellcheck="false" aria-label="Code editor"></textarea>
+      </div>
+
+      <div id="generatedRflPane" class="generated-pane hidden">
+        <div class="panel-header">
+          <span>Generated RFL Preview (from Decision Table CSV)</span>
+        </div>
+        <pre id="generatedRflCode" class="generated-code"></pre>
+      </div>
+
+      <section class="diagnostics-panel" aria-label="Compiler Diagnostics">
+        <div class="panel-header">
+          <span>Diagnostics</span>
+          <span id="errorCount" class="badge">0</span>
+        </div>
+        <div id="diagnosticsList" class="diagnostics-list">
+          <div class="empty-state">No errors. Edit RFL or .schema files to validate live against RulesForge CHttp backend.</div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/assets/rfl-language.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" async></script>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

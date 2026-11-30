@@ -295,24 +295,9 @@ bool is_declaration_kind(DataBindSchemaKind kind) {
       || kind == DATA_BIND_SCHEMA_UNION;
 }
 
-bool import_schema_file(std::filesystem::path const& schema_path,
-                        parser_state& state,
-                        std::vector<StructuredError>& errors,
-                        SchemaImport const& import)
-{
-  DataBind* raw_codec = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_create(schema_path.string().c_str(), &raw_codec, &error);
-  std::shared_ptr<DataBind> codec(raw_codec, data_bind_free);
-  if (status != DATA_BIND_OK) {
-    errors.push_back({.file_name = schema_path.string(),
-                      .line = import.line,
-                      .column = import.column,
-                      .message = "DataBind schema load failed: "
-                               + data_bind_error_message(status, error)});
-    return false;
-  }
-
+void populate_state_from_codec(std::shared_ptr<DataBind> codec,
+                               std::filesystem::path const& schema_path,
+                               parser_state& state) {
   std::map<std::string, std::string> enum_underlying_types;
   append_enums(codec.get(), schema_path, enum_underlying_types, state.parsed_enums);
 
@@ -326,7 +311,131 @@ bool import_schema_file(std::filesystem::path const& schema_path,
   }
   state.imported_data_bind_schemas.push_back(
       ImportedDataBindSchema{schema_path.string(), std::move(codec)});
+}
+
+bool import_schema_file(std::filesystem::path const& schema_path,
+                        parser_state& state,
+                        std::vector<StructuredError>& errors,
+                        SchemaImport const& import)
+{
+  DataBind* raw_codec = nullptr;
+  DataBindError error = DATA_BIND_ERROR_INIT;
+  DataBindStatus status = data_bind_create(schema_path.string().c_str(), &raw_codec, &error);
+  std::shared_ptr<DataBind> codec(raw_codec, data_bind_free);
+  if (status != DATA_BIND_OK) {
+    errors.push_back({.file_name = schema_path.string(),
+                      .line = error.line > 0 ? static_cast<std::size_t>(error.line) : import.line,
+                      .column = error.column > 0 ? static_cast<std::size_t>(error.column) : import.column,
+                      .message = "DataBind schema load failed: "
+                               + data_bind_error_message(status, error)});
+    return false;
+  }
+
+  populate_state_from_codec(std::move(codec), schema_path, state);
   return true;
+}
+
+std::string normalize_logical_path(std::string_view raw) {
+  std::string unified(raw);
+  for (char& ch : unified) {
+    if (ch == '\\') ch = '/';
+  }
+  std::filesystem::path p(unified);
+  std::string norm = p.lexically_normal().generic_string();
+  while (norm.size() >= 2 && norm[0] == '.' && norm[1] == '/') {
+    norm.erase(0, 2);
+  }
+  return norm;
+}
+
+std::optional<std::string> resolve_virtual_schema_key(
+    SchemaImport const& import,
+    std::map<std::string, std::string> const& virtual_schemas,
+    std::string const& default_source_name) {
+  if (import.path.empty() || import.path.find('\0') != std::string::npos) {
+    return std::nullopt;
+  }
+  // 1. Direct match on requested path.
+  if (virtual_schemas.find(import.path) != virtual_schemas.end()) {
+    return import.path;
+  }
+  // 2. Normalized direct match.
+  std::string const norm_req = normalize_logical_path(import.path);
+  if (virtual_schemas.find(norm_req) != virtual_schemas.end()) {
+    return norm_req;
+  }
+  // 3. Relative to importing source file's logical parent directory.
+  std::string const source_name = import.source_name.empty() ? default_source_name : import.source_name;
+  if (!source_name.empty()) {
+    std::filesystem::path const src_parent =
+        std::filesystem::path(normalize_logical_path(source_name)).parent_path();
+    if (!src_parent.empty()) {
+      std::string const rel = normalize_logical_path((src_parent / norm_req).generic_string());
+      if (virtual_schemas.find(rel) != virtual_schemas.end()) {
+        return rel;
+      }
+    }
+  }
+  // 4. Match normalized keys in virtual_schemas.
+  for (auto const& [k, v] : virtual_schemas) {
+    (void)v;
+    if (normalize_logical_path(k) == norm_req) {
+      return k;
+    }
+  }
+  return std::nullopt;
+}
+
+bool import_schema_text(std::string const& logical_name,
+                        std::string const& schema_text,
+                        parser_state& state,
+                        std::vector<StructuredError>& errors,
+                        SchemaImport const& import) {
+  if (schema_text.find('\0') != std::string::npos) {
+    errors.push_back({.file_name = logical_name,
+                      .line = import.line,
+                      .column = import.column,
+                      .message = "DataBind schema contains embedded NUL byte"});
+    return false;
+  }
+  DataBind* raw_codec = nullptr;
+  DataBindError error = DATA_BIND_ERROR_INIT;
+  DataBindStatus status =
+      data_bind_create_from_text(schema_text.data(), schema_text.size(), &raw_codec, &error);
+  std::shared_ptr<DataBind> codec(raw_codec, data_bind_free);
+  if (status != DATA_BIND_OK) {
+    errors.push_back({.file_name = logical_name,
+                      .line = error.line > 0 ? static_cast<std::size_t>(error.line) : import.line,
+                      .column = error.column > 0 ? static_cast<std::size_t>(error.column) : import.column,
+                      .message = "DataBind schema load failed: "
+                               + data_bind_error_message(status, error)});
+    return false;
+  }
+  populate_state_from_codec(std::move(codec), std::filesystem::path(logical_name), state);
+  return true;
+}
+
+std::string unqualified_type_name(std::string const& type_name) {
+  auto const dot = type_name.find_last_of('.');
+  return dot == std::string::npos ? type_name : type_name.substr(dot + 1);
+}
+
+bool has_schema_source(std::map<std::string, std::string> const& annotations) {
+  return annotations.find("schema_source") != annotations.end();
+}
+
+std::string declaration_display_name(ParsedDeclaration const& decl) {
+  if (decl.type_name.find('.') != std::string::npos || decl.source_package.empty()) {
+    return decl.type_name;
+  }
+  return decl.source_package + "." + decl.type_name;
+}
+
+std::string enum_display_name(ParsedEnum const& enum_decl) {
+  if (enum_decl.enum_name.find('.') != std::string::npos || enum_decl.source_package.empty()) {
+    return enum_decl.enum_name;
+  }
+  return enum_decl.source_package + "." + enum_decl.enum_name;
 }
 
 } // namespace
@@ -359,6 +468,87 @@ bool import_databind_schemas(parser_state& state,
       continue;
     }
     ok = import_schema_file(*resolved, state, errors, import) && ok;
+  }
+  return ok;
+}
+
+bool import_databind_schemas_from_memory(parser_state& state,
+                                         std::map<std::string, std::string> const& virtual_schemas,
+                                         std::vector<StructuredError>& errors,
+                                         std::string const& default_source_name)
+{
+  if (state.schema_imports.empty()) {
+    return true;
+  }
+
+  std::set<std::string> loaded;
+  bool ok = true;
+  for (auto const& import : state.schema_imports) {
+    auto resolved = resolve_virtual_schema_key(import, virtual_schemas, default_source_name);
+    if (!resolved) {
+      std::string source_name = import.source_name.empty() ? default_source_name : import.source_name;
+      errors.push_back({.file_name = source_name,
+                        .line = import.line,
+                        .column = import.column,
+                        .message = "Could not resolve DataBind schema import: " + import.path});
+      ok = false;
+      continue;
+    }
+
+    if (!loaded.insert(*resolved).second) {
+      continue;
+    }
+    ok = import_schema_text(*resolved, virtual_schemas.at(*resolved), state, errors, import) && ok;
+  }
+  return ok;
+}
+
+bool validate_schema_internal_type_names(parser_state const& state,
+                                         std::vector<StructuredError>& errors,
+                                         std::string const& source_name)
+{
+  std::map<std::string, std::string> schema_types;
+  for (auto const& decl : state.parsed_declarations) {
+    if (has_schema_source(decl.annotations)) {
+      schema_types.emplace(unqualified_type_name(decl.type_name), decl.type_name);
+    }
+  }
+  for (auto const& enum_decl : state.parsed_enums) {
+    if (has_schema_source(enum_decl.annotations)) {
+      schema_types.emplace(unqualified_type_name(enum_decl.enum_name), enum_decl.enum_name);
+    }
+  }
+
+  bool ok = true;
+  for (auto const& decl : state.parsed_declarations) {
+    if (has_schema_source(decl.annotations)) {
+      continue;
+    }
+    auto const short_name = unqualified_type_name(decl.type_name);
+    if (schema_types.find(short_name) != schema_types.end()) {
+      errors.push_back({.file_name = source_name,
+                        .message = "RFL declare '" + declaration_display_name(decl)
+                                 + "' conflicts with DataBind schema type '"
+                                 + schema_types.at(short_name)
+                                 + "'. External input types must be described by .schema; "
+                                   "use a different name for internal facts."});
+      ok = false;
+    }
+  }
+  for (auto const& enum_decl : state.parsed_enums) {
+    if (has_schema_source(enum_decl.annotations)) {
+      continue;
+    }
+    auto const short_name = unqualified_type_name(enum_decl.enum_name);
+    if (schema_types.find(short_name) != schema_types.end()) {
+      errors.push_back({.file_name = source_name,
+                        .message = "RFL enum '" + enum_display_name(enum_decl)
+                                 + "' conflicts with DataBind schema type '"
+                                 + schema_types.at(short_name)
+                                 + "'. External input types must be described by .schema; "
+                                   "use a different name for internal enums."});
+      ok = false;
+    }
   }
   return ok;
 }

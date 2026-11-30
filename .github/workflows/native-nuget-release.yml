@@ -20,6 +20,7 @@ env:
   SALTS_UTILS_VERSION: ${{ vars.SALTS_UTILS_VERSION }}
   SALTS_CORE_VERSION: ${{ vars.SALTS_CORE_VERSION }}
   TOAD_VERSION: ${{ vars.TOAD_VERSION }}
+  CHTTP_VERSION: ${{ vars.CHTTP_VERSION }}
 jobs:
   metadata:
     runs-on: ubuntu-24.04

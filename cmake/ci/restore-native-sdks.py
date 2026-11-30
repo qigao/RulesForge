@@ -166,6 +166,7 @@ def main():
     sdk('salts-cnet', 'SALTS_CORE', 'lib/cmake/SaltsCNet/SaltsCNetConfig.cmake', cnet_profile)
     sdk('TurboScript', 'TOAD', 'lib/cmake/Toad/ToadConfig.cmake', profile,
         archive_name=f'toad-{versions["TurboScript"]}-{profile}.tar.gz', payload=args.rid)
+    sdk('chttp', 'CHTTP', 'lib/cmake/Chttp/ChttpConfig.cmake', profile)
     if host_rid != args.rid:
         host_profile, host_triplet = PROFILES[host_rid]
         sdk('salts-base', 'SALTS_BASE_HOST', 'lib/cmake/SaltsBase/SaltsBaseConfig.cmake',
@@ -209,7 +210,8 @@ def main():
 
 VERSIONS = {'vcpkg-cache': 'VCPKG_CACHE_VERSION', 'salts-base': 'SALTS_BASE_VERSION',
             'cmeta': 'CMETA_VERSION', 'salts-utils': 'SALTS_UTILS_VERSION',
-            'salts-cnet': 'SALTS_CORE_VERSION', 'TurboScript': 'TOAD_VERSION'}
+            'salts-cnet': 'SALTS_CORE_VERSION', 'TurboScript': 'TOAD_VERSION',
+            'chttp': 'CHTTP_VERSION'}
 PROFILES = {'windows-x64': ('windows-msvc-x64', 'x64-windows'),
             'linux-x64': ('linux-clang-x64', 'x64-linux'),
             'linux-arm64': ('linux-clang-arm64', 'arm64-linux'),

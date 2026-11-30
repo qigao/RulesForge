@@ -1,0 +1,278 @@
+#include "rfl_frontend.hpp"
+#include "tinytest.hpp"
+
+#include <string>
+
+namespace {
+
+char const* kOrderSchema = R"(
+schema Ecommerce [id(1), version(1), byte_order(little)];
+
+enum OrderStatus <uint8> {
+    PENDING = 0;
+    PAID = 1;
+    SHIPPED = 2;
+}
+
+message Order {
+    int64 id;
+    double total;
+    OrderStatus status;
+    string tier;
+}
+)";
+
+} // namespace
+
+suite("RflFrontend") {
+    it("compiles valid single-file RFL and serializes symbols") {
+        std::string const rfl = R"(
+package com.shop
+
+global List audit_log
+
+declare Order
+    id: int
+    total: double
+    tier: String
+end
+
+rule "VipTiering"
+salience 10
+agenda-group "pricing"
+no-loop
+when
+    $o: Order(total >= 1000.0)
+then
+    update $o { tier = "VIP" }
+end
+
+query "VipOrders"
+    $o: Order(tier == "VIP")
+end
+)";
+
+        auto result = rulesforge::compile_rfl_frontend(rfl, "pricing.rfl");
+        check(result.ok);
+        check(result.errors.empty());
+        check(result.package_name == "com.shop");
+        check(result.state.parsed_declarations.size() == 1);
+        check(result.state.parsed_globals.size() == 1);
+        check(result.state.parsed_rules.size() == 1);
+        check(result.state.parsed_queries.size() == 1);
+
+        std::string const json = rulesforge::serialize_frontend_result_json(result);
+        check(json.find("\"ok\":true") != std::string::npos);
+        check(json.find("\"package\":\"com.shop\"") != std::string::npos);
+        check(json.find("\"name\":\"VipTiering\"") != std::string::npos);
+        check(json.find("\"agenda_group\":\"pricing\"") != std::string::npos);
+        check(json.find("\"name\":\"VipOrders\"") != std::string::npos);
+    }
+
+    it("reports syntax, semantic, regex, and scalar expression errors with positions") {
+        // Syntax error
+        {
+            auto res = rulesforge::compile_rfl_frontend("rule \"Broken\"\nwhen\n    $o: Order(\nend\n",
+                                                        "broken.rfl");
+            check(!res.ok);
+            check(!res.errors.empty());
+            check(res.errors[0].file_name == "broken.rfl");
+            check(res.errors[0].line > 0);
+        }
+
+        // Semantic error (unknown field)
+        {
+            std::string const rfl = R"(
+declare Order
+    total: double
+end
+rule "BadField"
+when
+    $o: Order(nonexistent > 10)
+then
+    halt
+end
+)";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "semantic.rfl");
+            check(!res.ok);
+            check(!res.errors.empty());
+        }
+
+        // Invalid regex in matches constraint
+        {
+            std::string const rfl = R"(
+declare Order
+    code: String
+end
+rule "BadRegex"
+when
+    $o: Order(code matches "[unclosed")
+then
+    halt
+end
+)";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "regex.rfl");
+            check(!res.ok);
+            check(!res.errors.empty());
+            check(res.errors[0].message.find("regular expression") != std::string::npos);
+        }
+    }
+
+    it("imports DataBind .schema from memory and validates fields, enums, and conflicts") {
+        rulesforge::VirtualWorkspace ws;
+        ws.schemas["schemas/order.schema"] = kOrderSchema;
+
+        // Valid relative schema import from subdirectory RFL
+        {
+            std::string const rfl = R"(
+package com.shop
+import schema "../schemas/order.schema"
+
+declare Alert
+    message: String
+end
+
+rule "HighValuePaid"
+when
+    $o: Order(total > 500.0, status == PAID)
+then
+    insert Alert { message = "vip" }
+end
+)";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "rules/main.rfl", ws);
+            check(res.ok);
+            check(res.errors.empty());
+
+            std::string const json = rulesforge::serialize_frontend_result_json(res);
+            check(json.find("\"from_schema\":true") != std::string::npos);
+            check(json.find("\"name\":\"OrderStatus\"") != std::string::npos);
+        }
+
+        // Unknown field on schema type fails semantic analysis
+        {
+            std::string const rfl = R"(
+import schema "schemas/order.schema"
+rule "BadSchemaField"
+when
+    $o: Order(missing_field == 1)
+then
+    halt
+end
+)";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "main.rfl", ws);
+            check(!res.ok);
+            check(!res.errors.empty());
+        }
+
+        // Internal declare colliding with imported schema short type name fails
+        {
+            std::string const rfl = R"(
+import schema "schemas/order.schema"
+declare Order
+    x: int
+end
+)";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "conflict.rfl", ws);
+            check(!res.ok);
+            check(!res.errors.empty());
+            check(res.errors[0].message.find("conflicts with DataBind schema type") !=
+                  std::string::npos);
+        }
+
+        // Missing schema fails fast
+        {
+            std::string const rfl = "import schema \"missing.schema\"\n";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "missing.rfl", ws);
+            check(!res.ok);
+            check(!res.errors.empty());
+            check(res.errors[0].message.find("Could not resolve DataBind schema import") !=
+                  std::string::npos);
+        }
+
+        // Broken schema syntax reports schema file & error
+        {
+            rulesforge::VirtualWorkspace broken_ws;
+            broken_ws.schemas["bad.schema"] = "schema Broken [invalid syntax";
+            std::string const rfl = "import schema \"bad.schema\"\n";
+            auto res = rulesforge::compile_rfl_frontend(rfl, "main.rfl", broken_ws);
+            check(!res.ok);
+            check(!res.errors.empty());
+            check(res.errors[0].file_name == "bad.schema");
+        }
+    }
+
+    it("resolves virtual multi-file exact and wildcard imports") {
+        rulesforge::VirtualWorkspace ws;
+        ws.rfl_files["common/types.rfl"] = R"(
+declare Customer
+    id: int
+    vip: boolean
+end
+)";
+        ws.rfl_files["common/alerts.rfl"] = R"(
+declare AuditEvent
+    reason: String
+end
+)";
+
+        std::string const rfl = R"(
+package app
+import common.*
+
+rule "VipAudit"
+when
+    $c: Customer(vip == true)
+then
+    insert AuditEvent { reason = "vip" }
+end
+)";
+        auto res = rulesforge::compile_rfl_frontend(rfl, "main.rfl", ws);
+        check(res.ok);
+        check(res.errors.empty());
+        check(res.state.parsed_declarations.size() == 2);
+
+        // Missing virtual import fails fast
+        auto missing = rulesforge::compile_rfl_frontend("import missing.types\n", "main.rfl", ws);
+        check(!missing.ok);
+        check(!missing.errors.empty());
+        check(missing.errors[0].message.find("Could not resolve import") != std::string::npos);
+    }
+
+    it("compiles decision table CSV to RFL and validates with virtual declarations") {
+        std::string const csv =
+            "PACKAGE,com.example.dt\n"
+            "DECLARE,Customer,\"name: String, balance: double\"\n"
+            "DECLARE,Offer,\"message: String\"\n"
+            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            "High Balance Offer,5000,Approved\n";
+
+        auto res = rulesforge::compile_decision_table_frontend(csv, "offers.csv");
+        check(res.ok);
+        check(res.errors.empty());
+        check(!res.generated_rfl.empty());
+        check(res.state.parsed_rules.size() == 1);
+        check(res.state.parsed_rules[0].name == "High Balance Offer");
+
+        std::string const json = rulesforge::serialize_frontend_result_json(res);
+        check(json.find("\"generated_rfl\":") != std::string::npos);
+    }
+
+    it("tokenizes RFL source including THEN RHS code chunks") {
+        std::string const rfl =
+            "rule \"R1\"\nwhen\n    $o: Order(total > 10)\nthen\n    halt\nend\n";
+        auto tokens = rulesforge::tokenize_rfl_frontend(rfl, "tok.rfl");
+        check(!tokens.empty());
+        check(tokens[0].kind == "RULE");
+        bool saw_code_chunk = false;
+        for (auto const& tok : tokens) {
+            if (tok.kind == "CODE_CHUNK") {
+                saw_code_chunk = true;
+            }
+        }
+        check(saw_code_chunk);
+
+        std::string const json = rulesforge::serialize_tokens_json(tokens);
+        check(json.starts_with("{\"tokens\":["));
+        check(json.find("\"kind\":\"RULE\"") != std::string::npos);
+    }
+}

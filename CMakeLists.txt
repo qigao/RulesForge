@@ -43,9 +43,12 @@ find_package(SaltsUtils CONFIG REQUIRED PATHS "$ENV{SALTS_UTILS_ROOT}"
              NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 find_package(Toad 0.1.3 CONFIG REQUIRED PATHS "$ENV{TOAD_ROOT}"
              NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+find_package(Chttp CONFIG REQUIRED PATHS "$ENV{CHTTP_ROOT}"
+             NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 include(FindTools)
 add_subdirectory(core)
 add_subdirectory(rulesforge)
+add_subdirectory(http_api)
 add_subdirectory(examples)
 
 install(TARGETS RulesForge EXPORT RulesForgeTargets

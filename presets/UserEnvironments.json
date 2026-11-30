@@ -18,7 +18,9 @@
         "SALTS_CORE_VERSION": "$penv{SALTS_CORE_VERSION}",
         "SALTS_CORE_ROOT": "$penv{SALTS_CORE_ROOT}",
         "SALTS_UTILS_VERSION": "$penv{SALTS_UTILS_VERSION}",
-        "SALTS_UTILS_ROOT": "$penv{SALTS_UTILS_ROOT}"
+        "SALTS_UTILS_ROOT": "$penv{SALTS_UTILS_ROOT}",
+        "CHTTP_VERSION": "$penv{CHTTP_VERSION}",
+        "CHTTP_ROOT": "$penv{CHTTP_ROOT}"
       },
       "cacheVariables": {
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/${presetName}/stage",
