@@ -288,12 +288,14 @@ void HashedJoinNode::right_activate_deferred(StatefulSession& session, Fact* fac
     auto& mem = session.net_mem().hashed_join[mem_slot];
     mem.pending_facts.push_back(fact);
     mem.dirty = true;
+    session.mark_pending_deferred();
 }
 
 void HashedJoinNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
     auto& mem = session.net_mem().hashed_join[mem_slot];
     mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
     mem.dirty = true;
+    session.mark_pending_deferred();
 }
 
 bool HashedJoinNode::flush_pending(StatefulSession& session) {
@@ -411,12 +413,14 @@ void CrossProductJoinNode::right_activate_deferred(StatefulSession& session, Fac
     auto& mem = session.net_mem().cross_product_join[mem_slot];
     mem.pending_facts.push_back(fact);
     mem.dirty = true;
+    session.mark_pending_deferred();
 }
 
 void CrossProductJoinNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
     auto& mem = session.net_mem().cross_product_join[mem_slot];
     mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
     mem.dirty = true;
+    session.mark_pending_deferred();
 }
 
 bool CrossProductJoinNode::flush_pending(StatefulSession& session) {

@@ -14,9 +14,11 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <set>
 #include <span>
@@ -221,6 +223,54 @@ int64_t rf_rete_in_list(void const* raw_cv,
     return (negate != 0 ? !found : found) ? 1 : 0;
 }
 
+// Normalizes a non-Int64 slot (UInt64 or Double) to floor(x) in int64_t for exact
+// integer interval [lo, hi) or exact equality (require_exact != 0) dispatch.
+// Returns 1 if out_q is valid; returns 0 if the slot cannot match any integer predicate.
+int64_t rf_rete_slot_to_floor_i64(int64_t kind,
+                                  int64_t payload,
+                                  int64_t* out_q,
+                                  int64_t require_exact) noexcept {
+    if (kind == static_cast<int64_t>(ReteSlotKind::Int64)) {
+        *out_q = payload;
+        return 1;
+    }
+    if (kind == static_cast<int64_t>(ReteSlotKind::UInt64)) {
+        uint64_t const u = static_cast<uint64_t>(payload);
+        if (u <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+            *out_q = static_cast<int64_t>(u);
+            return 1;
+        }
+        if (require_exact != 0) {
+            return 0;
+        }
+        *out_q = std::numeric_limits<int64_t>::max();
+        return 1;
+    }
+    if (kind == static_cast<int64_t>(ReteSlotKind::Double)) {
+        double const d = std::bit_cast<double>(payload);
+        if (std::isnan(d)) {
+            return 0;
+        }
+        if (d < -9223372036854775808.0) {
+            if (require_exact != 0) return 0;
+            *out_q = std::numeric_limits<int64_t>::min();
+            return 1;
+        }
+        if (d >= 9223372036854775808.0) {
+            if (require_exact != 0) return 0;
+            *out_q = std::numeric_limits<int64_t>::max();
+            return 1;
+        }
+        double const fl = std::floor(d);
+        if (require_exact != 0 && fl != d) {
+            return 0;
+        }
+        *out_q = static_cast<int64_t>(fl);
+        return 1;
+    }
+    return 0;
+}
+
 bool is_complex_field_path(std::string_view name) {
     return name.find('.') != std::string_view::npos || name.find('[') != std::string_view::npos;
 }
@@ -305,6 +355,7 @@ struct ReteHelpers {
     Entry compare_raw_lit;
     Entry compare_slots;
     Entry in_list;
+    Entry slot_to_floor_i64;
 
     static Entry register_helper(MIR_context_t ctx,
                                  char const* name,
@@ -365,6 +416,10 @@ struct ReteHelpers {
             ctx, "rf_rete_in_list",
             reinterpret_cast<void*>(rf_rete_in_list),
             MIR_T_I64, {MIR_T_P, MIR_T_I64, MIR_T_I64, MIR_T_P, MIR_T_I64});
+        slot_to_floor_i64 = register_helper(
+            ctx, "rf_rete_slot_to_floor_i64",
+            reinterpret_cast<void*>(rf_rete_slot_to_floor_i64),
+            MIR_T_I64, {MIR_T_I64, MIR_T_I64, MIR_T_P, MIR_T_I64});
     }
 };
 
@@ -413,14 +468,17 @@ public:
         r0_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "r0");
         r1_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "r1");
         r2_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "r2");
+        q_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "q");
         d0_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_D, "d0");
         d1_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_D, "d1");
     }
 
-    MIR_item_t compile(EntryPointNode& entry_node) {
+    MIR_item_t compile(EntryPointNode& entry_node,
+                       std::unordered_set<ReteNode const*> const& beta_root_set,
+                       std::unordered_set<ReteNode const*>& bypassed_roots) {
         // Discover all AlphaExits in the tree rooted at entry_node.
         std::unordered_map<ReteNode const*, std::size_t> node_to_exit;
-        discover_exits(&entry_node, node_to_exit);
+        discover_exits(&entry_node, node_to_exit, beta_root_set, bypassed_roots);
 
         dispatch_label_ = MIR_new_label(ctx_);
         auto start = MIR_new_label(ctx_);
@@ -445,12 +503,7 @@ public:
             if (auto it = node_to_exit.find(&entry_node); it != node_to_exit.end()) {
                 emit_record_hit(it->second);
             }
-            for (auto const& child_weak : entry_node.get_children()) {
-                auto child = child_weak.lock();
-                if (child && child->kind == NodeKind::Alpha) {
-                    emit_alpha_subtree(static_cast<AlphaNode const*>(child.get()), node_to_exit);
-                }
-            }
+            emit_alpha_children(&entry_node, node_to_exit);
 
             emit(MIR_MOV, reg(r0_), cur_index());
             emit(MIR_ADD, reg(r0_), reg(r0_), imm(1));
@@ -476,22 +529,46 @@ public:
     }
 
 private:
+    static bool can_bypass_to_direct_terminals(ReteNode const* child,
+                                               std::unordered_set<ReteNode const*> const& beta_root_set) {
+        if (!child || child->kind != NodeKind::CrossProductJoin) return false;
+        if (beta_root_set.find(child) == beta_root_set.end()) return false;
+        if (child->get_parents().size() != 1) return false;
+        auto const* cpj = static_cast<CrossProductJoinNode const*>(child);
+        if (!cpj->is_unconstrained()) return false;
+        auto const& grandchildren = cpj->get_children_raw();
+        if (grandchildren.empty()) return false;
+        for (ReteNode const* gc : grandchildren) {
+            if (!gc || gc->kind != NodeKind::Terminal) return false;
+        }
+        return true;
+    }
+
     void discover_exits(ReteNode const* node,
-                        std::unordered_map<ReteNode const*, std::size_t>& node_to_exit) {
+                        std::unordered_map<ReteNode const*, std::size_t>& node_to_exit,
+                        std::unordered_set<ReteNode const*> const& beta_root_set,
+                        std::unordered_set<ReteNode const*>& bypassed_roots) {
+        std::vector<TerminalNode*> direct_terminals;
         std::vector<ReteNode*> non_alpha_children;
         for (auto const& child_weak : node->get_children()) {
             auto child = child_weak.lock();
             if (!child) continue;
             if (child->kind == NodeKind::Alpha) {
-                discover_exits(child.get(), node_to_exit);
+                discover_exits(child.get(), node_to_exit, beta_root_set, bypassed_roots);
+            } else if (can_bypass_to_direct_terminals(child.get(), beta_root_set)) {
+                bypassed_roots.insert(child.get());
+                for (ReteNode* gc : child->get_children_raw()) {
+                    direct_terminals.push_back(static_cast<TerminalNode*>(gc));
+                }
             } else {
                 non_alpha_children.push_back(child.get());
             }
         }
-        if (!non_alpha_children.empty()) {
+        if (!direct_terminals.empty() || !non_alpha_children.empty()) {
             std::size_t const exit_idx = router_.exits.size();
             AlphaExit exit;
             exit.exit_slot = network_.mem_slot_counts.alpha++;
+            exit.direct_terminals = std::move(direct_terminals);
             exit.beta_children = std::move(non_alpha_children);
             router_.exits.push_back(std::move(exit));
             node_to_exit[node] = exit_idx;
@@ -528,6 +605,7 @@ private:
     MIR_op_t request_kind() { return frame_i64(offsetof(ReteRouterFrame, request_kind)); }
     MIR_op_t request_index() { return frame_i64(offsetof(ReteRouterFrame, request_index)); }
     MIR_op_t flag_field() { return frame_i64(offsetof(ReteRouterFrame, flag)); }
+    MIR_op_t cached_q() { return frame_i64(offsetof(ReteRouterFrame, cached_q)); }
 
     MIR_op_t lhs_kind() { return frame_i64(offsetof(ReteRouterFrame, lhs) + offsetof(FactSlot, kind)); }
     MIR_op_t lhs_payload() { return frame_i64(offsetof(ReteRouterFrame, lhs) + offsetof(FactSlot, payload)); }
@@ -558,6 +636,9 @@ private:
         emit(MIR_MOV, reg(slots_), MIR_new_mem_op(ctx_, MIR_T_P, 0, r1_, r0_, 8));
         emit(MIR_MOV, reg(r1_), facts_arr());
         emit(MIR_MOV, reg(fact_), MIR_new_mem_op(ctx_, MIR_T_P, 0, r1_, r0_, 8));
+        if (active_q_) {
+            emit(MIR_MOV, reg(q_), cached_q());
+        }
     }
 
     void emit_host_request(ReteHostRequest req, int64_t idx) {
@@ -599,21 +680,299 @@ private:
         mark(after_flush);
     }
 
+    void emit_alpha_node_body(AlphaNode const* node,
+                              std::unordered_map<ReteNode const*, std::size_t> const& node_to_exit) {
+        if (auto it = node_to_exit.find(node); it != node_to_exit.end()) {
+            emit_record_hit(it->second);
+        }
+        emit_alpha_children(node, node_to_exit);
+    }
+
     void emit_alpha_subtree(AlphaNode const* node,
                             std::unordered_map<ReteNode const*, std::size_t> const& node_to_exit) {
         auto skip_label = MIR_new_label(ctx_);
         emit_alpha_constraint(node->get_constraint(), skip_label);
+        emit_alpha_node_body(node, node_to_exit);
+        mark(skip_label);
+    }
 
-        if (auto it = node_to_exit.find(node); it != node_to_exit.end()) {
-            emit_record_hit(it->second);
+    struct EqDispatchItem {
+        int64_t key = 0;
+        AlphaNode const* node = nullptr;
+    };
+
+    struct IntervalDispatchItem {
+        int64_t lo = 0;
+        int64_t hi = 0;
+        AlphaNode const* leaf = nullptr;
+    };
+
+    static bool is_safe_int_bound(int64_t v) noexcept {
+        return v > (std::numeric_limits<int64_t>::min() + 2)
+            && v < (std::numeric_limits<int64_t>::max() - 2);
+    }
+
+    void emit_load_floor_i64(int32_t slot_id, bool require_exact, MIR_label_t fail_label) {
+        auto non_i64 = MIR_new_label(ctx_);
+        auto loaded = MIR_new_label(ctx_);
+        emit(MIR_MOV, reg(r0_), slot_kind_op(ctx_, slots_, slot_id));
+        emit(MIR_BNE, label(non_i64), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Int64)));
+        emit(MIR_MOV, reg(q_), slot_i64_op(ctx_, slots_, slot_id));
+        emit(MIR_MOV, cached_q(), reg(q_));
+        jump(loaded);
+
+        mark(non_i64);
+        emit(MIR_MOV, reg(r1_), slot_i64_op(ctx_, slots_, slot_id));
+        emit(MIR_ADD, reg(r2_), reg(frame_), imm(static_cast<int64_t>(offsetof(ReteRouterFrame, cached_q))));
+        call(helpers_.slot_to_floor_i64, r0_, reg(r0_), reg(r1_), reg(r2_), imm(require_exact ? 1 : 0));
+        emit(MIR_BF, label(fail_label), reg(r0_));
+        emit(MIR_MOV, reg(q_), cached_q());
+
+        mark(loaded);
+    }
+
+    void emit_eq_tree(std::span<EqDispatchItem const> items,
+                      std::unordered_map<ReteNode const*, std::size_t> const& node_to_exit,
+                      MIR_label_t done_label) {
+        if (items.empty()) return;
+        if (items.size() <= 4) {
+            for (auto const& item : items) {
+                auto skip = MIR_new_label(ctx_);
+                emit(MIR_BNE, label(skip), reg(q_), imm(item.key));
+                emit_alpha_node_body(item.node, node_to_exit);
+                jump(done_label);
+                mark(skip);
+            }
+            return;
         }
-        for (auto const& child_weak : node->get_children()) {
-            auto child = child_weak.lock();
-            if (child && child->kind == NodeKind::Alpha) {
-                emit_alpha_subtree(static_cast<AlphaNode const*>(child.get()), node_to_exit);
+        std::size_t const mid = items.size() / 2;
+        auto left_lbl = MIR_new_label(ctx_);
+        auto right_lbl = MIR_new_label(ctx_);
+        emit(MIR_BLT, label(left_lbl), reg(q_), imm(items[mid].key));
+        emit(MIR_BGT, label(right_lbl), reg(q_), imm(items[mid].key));
+        emit_alpha_node_body(items[mid].node, node_to_exit);
+        jump(done_label);
+
+        mark(left_lbl);
+        emit_eq_tree(items.subspan(0, mid), node_to_exit, done_label);
+        jump(done_label);
+
+        mark(right_lbl);
+        emit_eq_tree(items.subspan(mid + 1), node_to_exit, done_label);
+    }
+
+    void emit_interval_tree(std::vector<IntervalDispatchItem> const& items,
+                            std::unordered_map<ReteNode const*, std::size_t> const& node_to_exit) {
+        if (items.empty()) return;
+        if (items.size() <= 4) {
+            for (auto const& item : items) {
+                auto skip = MIR_new_label(ctx_);
+                emit(MIR_BLT, label(skip), reg(q_), imm(item.lo));
+                emit(MIR_BGE, label(skip), reg(q_), imm(item.hi));
+                emit_alpha_node_body(item.leaf, node_to_exit);
+                mark(skip);
+            }
+            return;
+        }
+
+        // Choose median interval midpoint as split pivot for balanced O(log R) pruning.
+        std::vector<int64_t> mids;
+        mids.reserve(items.size());
+        for (auto const& it : items) {
+            mids.push_back(it.lo + (it.hi - it.lo) / 2);
+        }
+        std::nth_element(mids.begin(), mids.begin() + mids.size() / 2, mids.end());
+        int64_t const pivot = mids[mids.size() / 2];
+
+        std::vector<IntervalDispatchItem> left;
+        std::vector<IntervalDispatchItem> cross;
+        std::vector<IntervalDispatchItem> right;
+        for (auto const& it : items) {
+            if (it.hi <= pivot) {
+                left.push_back(it);
+            } else if (it.lo >= pivot) {
+                right.push_back(it);
+            } else {
+                cross.push_back(it);
             }
         }
-        mark(skip_label);
+
+        if (left.empty() && right.empty()) {
+            for (auto const& item : items) {
+                auto skip = MIR_new_label(ctx_);
+                emit(MIR_BLT, label(skip), reg(q_), imm(item.lo));
+                emit(MIR_BGE, label(skip), reg(q_), imm(item.hi));
+                emit_alpha_node_body(item.leaf, node_to_exit);
+                mark(skip);
+            }
+            return;
+        }
+
+        for (auto const& item : cross) {
+            auto skip = MIR_new_label(ctx_);
+            emit(MIR_BLT, label(skip), reg(q_), imm(item.lo));
+            emit(MIR_BGE, label(skip), reg(q_), imm(item.hi));
+            emit_alpha_node_body(item.leaf, node_to_exit);
+            mark(skip);
+        }
+
+        if (!left.empty() && !right.empty()) {
+            auto right_lbl = MIR_new_label(ctx_);
+            auto sub_done = MIR_new_label(ctx_);
+            emit(MIR_BGE, label(right_lbl), reg(q_), imm(pivot));
+            emit_interval_tree(left, node_to_exit);
+            jump(sub_done);
+            mark(right_lbl);
+            emit_interval_tree(right, node_to_exit);
+            mark(sub_done);
+        } else if (!left.empty()) {
+            auto sub_done = MIR_new_label(ctx_);
+            emit(MIR_BGE, label(sub_done), reg(q_), imm(pivot));
+            emit_interval_tree(left, node_to_exit);
+            mark(sub_done);
+        } else {
+            auto sub_done = MIR_new_label(ctx_);
+            emit(MIR_BLT, label(sub_done), reg(q_), imm(pivot));
+            emit_interval_tree(right, node_to_exit);
+            mark(sub_done);
+        }
+    }
+
+    void emit_alpha_children(ReteNode const* parent,
+                             std::unordered_map<ReteNode const*, std::size_t> const& node_to_exit) {
+        std::vector<AlphaNode const*> alpha_children;
+        for (auto const& child_weak : parent->get_children()) {
+            auto child = child_weak.lock();
+            if (child && child->kind == NodeKind::Alpha) {
+                alpha_children.push_back(static_cast<AlphaNode const*>(child.get()));
+            }
+        }
+        if (alpha_children.empty()) return;
+
+        if (active_q_ || alpha_children.size() < 4 || router_.layout == nullptr) {
+            for (AlphaNode const* child : alpha_children) {
+                emit_alpha_subtree(child, node_to_exit);
+            }
+            return;
+        }
+
+        // Partition sibling AlphaNodes into:
+        //   1. Exact Int64 equality groups (slot == K_i) -> O(log R) binary search tree
+        //   2. Half-open Int64 interval groups (slot >= lo_i -> slot < hi_i) -> O(log R + hits) interval tree
+        //   3. General linear subtrees
+        std::map<int32_t, std::vector<EqDispatchItem>> eq_groups;
+        std::map<int32_t, std::vector<IntervalDispatchItem>> interval_groups;
+        std::unordered_set<AlphaNode const*> classified;
+
+        for (AlphaNode const* child : alpha_children) {
+            auto const& c1 = child->get_constraint();
+            if (c1.right_arith_expr || !c1.cached_left_field_path.empty()
+                || !is_simple_layout_field(c1.left_field) || !c1.right_literal
+                || !std::holds_alternative<int64_t>(*c1.right_literal)) {
+                continue;
+            }
+            int32_t const slot_id = router_.layout->find_slot(c1.left_field);
+            if (slot_id < 0) continue;
+            int64_t const k1 = std::get<int64_t>(*c1.right_literal);
+            if (!is_safe_int_bound(k1)) continue;
+
+            if (c1.op == CompareOp::EQ) {
+                eq_groups[slot_id].push_back(EqDispatchItem{k1, child});
+                classified.insert(child);
+                continue;
+            }
+            if (c1.op == CompareOp::GE && node_to_exit.find(child) == node_to_exit.end()) {
+                AlphaNode const* only_alpha = nullptr;
+                std::size_t alpha_count = 0;
+                for (auto const& cw : child->get_children()) {
+                    auto gc = cw.lock();
+                    if (gc && gc->kind == NodeKind::Alpha) {
+                        only_alpha = static_cast<AlphaNode const*>(gc.get());
+                        ++alpha_count;
+                    }
+                }
+                if (alpha_count == 1 && only_alpha) {
+                    auto const& c2 = only_alpha->get_constraint();
+                    if (c2.op == CompareOp::LT && !c2.right_arith_expr
+                        && c2.cached_left_field_path.empty()
+                        && c2.left_field == c1.left_field
+                        && c2.right_literal && std::holds_alternative<int64_t>(*c2.right_literal)) {
+                        int64_t const k2 = std::get<int64_t>(*c2.right_literal);
+                        if (is_safe_int_bound(k2) && k1 < k2) {
+                            interval_groups[slot_id].push_back(IntervalDispatchItem{k1, k2, only_alpha});
+                            classified.insert(child);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Only emit tree dispatch for groups with >= 4 distinct branches; return smaller groups to linear.
+        for (auto it = eq_groups.begin(); it != eq_groups.end(); ) {
+            auto& vec = it->second;
+            std::sort(vec.begin(), vec.end(),
+                      [](EqDispatchItem const& a, EqDispatchItem const& b) { return a.key < b.key; });
+            bool distinct = true;
+            for (std::size_t i = 1; i < vec.size(); ++i) {
+                if (vec[i].key == vec[i - 1].key) {
+                    distinct = false;
+                    break;
+                }
+            }
+            if (vec.size() < 4 || !distinct) {
+                for (auto const& item : vec) classified.erase(item.node);
+                it = eq_groups.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = interval_groups.begin(); it != interval_groups.end(); ) {
+            if (it->second.size() < 4) {
+                // Re-enable parent AlphaNodes for linear emission (find via alpha_children below).
+                std::unordered_set<AlphaNode const*> leaves;
+                for (auto const& item : it->second) leaves.insert(item.leaf);
+                for (AlphaNode const* child : alpha_children) {
+                    if (classified.count(child) == 0) continue;
+                    for (auto const& cw : child->get_children()) {
+                        auto gc = cw.lock();
+                        if (gc && leaves.count(static_cast<AlphaNode const*>(gc.get())) > 0) {
+                            classified.erase(child);
+                            break;
+                        }
+                    }
+                }
+                it = interval_groups.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        // Emit indexed equality groups.
+        for (auto const& [slot_id, items] : eq_groups) {
+            auto done_group = MIR_new_label(ctx_);
+            emit_load_floor_i64(slot_id, /*require_exact=*/true, done_group);
+            active_q_ = true;
+            emit_eq_tree(items, node_to_exit, done_group);
+            active_q_ = false;
+            mark(done_group);
+        }
+
+        // Emit indexed interval groups.
+        for (auto const& [slot_id, items] : interval_groups) {
+            auto done_group = MIR_new_label(ctx_);
+            emit_load_floor_i64(slot_id, /*require_exact=*/false, done_group);
+            active_q_ = true;
+            emit_interval_tree(items, node_to_exit);
+            active_q_ = false;
+            mark(done_group);
+        }
+
+        // Emit remaining general Alpha subtrees.
+        for (AlphaNode const* child : alpha_children) {
+            if (classified.count(child) == 0) {
+                emit_alpha_subtree(child, node_to_exit);
+            }
+        }
     }
 
     // Copies a direct slot [slots_ + slot_id*24] into frame->lhs when needed by HostRequest/compare_slots.
@@ -1103,8 +1462,10 @@ private:
     MIR_reg_t r0_ = 0;
     MIR_reg_t r1_ = 0;
     MIR_reg_t r2_ = 0;
+    MIR_reg_t q_ = 0;
     MIR_reg_t d0_ = 0;
     MIR_reg_t d1_ = 0;
+    bool active_q_ = false;
     uint32_t tmp_dreg_seq_ = 0;
     MIR_label_t dispatch_label_ = nullptr;
     std::vector<MIR_label_t> continuations_;
@@ -2018,8 +2379,10 @@ private:
     MIR_reg_t r0_ = 0;
     MIR_reg_t r1_ = 0;
     MIR_reg_t r2_ = 0;
+    MIR_reg_t q_ = 0;
     MIR_reg_t d0_ = 0;
     MIR_reg_t d1_ = 0;
+    bool active_q_ = false;
     uint32_t tmp_dreg_seq_ = 0;
     MIR_label_t dispatch_label_ = nullptr;
     std::vector<MIR_label_t> continuations_;
@@ -2304,6 +2667,10 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
     ReteHelpers helpers(ctx);
 
     // Step 2: Compile one fused MIR Alpha router per EntryPointNode.
+    std::unordered_set<ReteNode const*> const beta_root_set(
+        network.beta_root_nodes.begin(), network.beta_root_nodes.end());
+    std::unordered_set<ReteNode const*> bypassed_roots;
+
     auto compile_entry = [&](std::string const& type, std::shared_ptr<ReteNode> const& entry_ptr) {
         if (!entry_ptr || entry_ptr->kind != NodeKind::EntryPoint) return;
         auto& entry = static_cast<EntryPointNode&>(*entry_ptr);
@@ -2311,7 +2678,10 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
         entry.alpha_router_.layout = network.layout_for_type(type);
         AlphaRouterMirCompiler compiler(
             ctx, helpers, "rete_router_" + std::to_string(entry.id), entry.alpha_router_, network);
-        pending_routers.push_back({&entry.alpha_router_, compiler.compile(entry)});
+        pending_routers.push_back({
+            &entry.alpha_router_,
+            compiler.compile(entry, beta_root_set, bypassed_roots),
+        });
     };
 
     for (auto const& [type, entry_ptr] : network.alpha_entry_points) {
@@ -2322,6 +2692,12 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
         for (auto const& [type, entry_ptr] : by_type) {
             compile_entry(type, entry_ptr);
         }
+    }
+
+    if (!bypassed_roots.empty()) {
+        std::erase_if(network.beta_root_nodes, [&](ReteNode* root) {
+            return bypassed_roots.count(root) > 0;
+        });
     }
 
     // Step 3: Compile direct-slot MIR kernels for Beta / Accumulate / Unnest nodes + hash key slots.
@@ -2474,6 +2850,9 @@ void dispatch_alpha_router_single(CompiledAlphaRouter const& router,
     if (p_type == PropagationType::RETRACT) {
         for (auto const& exit : router.exits) {
             if (alpha_mems[exit.exit_slot].test_and_clear(fact->id)) {
+                for (auto* term : exit.direct_terminals) {
+                    term->right_activate_direct(session, fact, PropagationType::RETRACT);
+                }
                 for (auto* child : exit.beta_children) {
                     child->right_activate(session, fact, PropagationType::RETRACT);
                 }
@@ -2507,10 +2886,16 @@ void dispatch_alpha_router_single(CompiledAlphaRouter const& router,
                 auto const& exit = router.exits[exit_idx];
                 alpha_mems[exit.exit_slot].set(fact->id);
                 if (deferred) {
+                    for (auto* term : exit.direct_terminals) {
+                        term->right_activate_direct_deferred(session, fact, PropagationType::ASSERT);
+                    }
                     for (auto* child : exit.beta_children) {
                         child->right_activate_deferred(session, fact, PropagationType::ASSERT);
                     }
                 } else {
+                    for (auto* term : exit.direct_terminals) {
+                        term->right_activate_direct(session, fact, PropagationType::ASSERT);
+                    }
                     for (auto* child : exit.beta_children) {
                         child->right_activate(session, fact, PropagationType::ASSERT);
                     }
@@ -2569,15 +2954,24 @@ void dispatch_alpha_router_single(CompiledAlphaRouter const& router,
         bool const now = now_passing[i] != 0;
         if (was && !now) {
             bits.test_and_clear(fact->id);
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct(session, fact, PropagationType::RETRACT);
+            }
             for (auto* child : exit.beta_children) {
                 child->right_activate(session, fact, PropagationType::RETRACT);
             }
         } else if (!was && now) {
             bits.set(fact->id);
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct(session, fact, PropagationType::ASSERT);
+            }
             for (auto* child : exit.beta_children) {
                 child->right_activate(session, fact, PropagationType::ASSERT);
             }
         } else if (was && now) {
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct(session, fact, PropagationType::MODIFY);
+            }
             for (auto* child : exit.beta_children) {
                 child->right_activate(session, fact, PropagationType::MODIFY);
             }
@@ -2655,10 +3049,16 @@ void dispatch_alpha_router_batch(CompiledAlphaRouter const& router,
 
         if (survivors.empty()) return;
         if (deferred) {
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct_batch_deferred(session, survivors, PropagationType::ASSERT);
+            }
             for (auto* child : exit.beta_children) {
                 child->right_activate_batch_deferred(session, survivors, PropagationType::ASSERT);
             }
         } else {
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct_batch(session, survivors);
+            }
             for (auto* child : exit.beta_children) {
                 child->right_activate_batch(session, survivors, PropagationType::ASSERT);
             }
@@ -2731,15 +3131,27 @@ void dispatch_alpha_router_batch(CompiledAlphaRouter const& router,
         uint32_t const begin = offsets[i];
         uint32_t const end = offsets[i + 1];
         if (begin == end) continue;
-        slice.assign(flat_facts.begin() + begin, flat_facts.begin() + end);
         auto const& exit = router.exits[i];
+        std::span<Fact* const> const exit_span(flat_facts.data() + begin, end - begin);
         if (deferred) {
-            for (auto* child : exit.beta_children) {
-                child->right_activate_batch_deferred(session, slice, PropagationType::ASSERT);
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct_batch_deferred(session, exit_span, PropagationType::ASSERT);
+            }
+            if (!exit.beta_children.empty()) {
+                slice.assign(exit_span.begin(), exit_span.end());
+                for (auto* child : exit.beta_children) {
+                    child->right_activate_batch_deferred(session, slice, PropagationType::ASSERT);
+                }
             }
         } else {
-            for (auto* child : exit.beta_children) {
-                child->right_activate_batch(session, slice, PropagationType::ASSERT);
+            for (auto* term : exit.direct_terminals) {
+                term->right_activate_direct_batch(session, exit_span);
+            }
+            if (!exit.beta_children.empty()) {
+                slice.assign(exit_span.begin(), exit_span.end());
+                for (auto* child : exit.beta_children) {
+                    child->right_activate_batch(session, slice, PropagationType::ASSERT);
+                }
             }
         }
     }

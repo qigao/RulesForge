@@ -30,11 +30,14 @@
 | `fire 1K complex rule` | `1,205.96 ns/op` (`829K/s`) | **`221.88 ns/op`** (`4.51M/s`) | **5.44x** |
 | `fire 1K alpha expression facts` | `987.85 ns/op` (`1.01M/s`) | **`199.25 ns/op`** (`5.02M/s`) | **4.96x** |
 | `fire 1K RHS insert facts` | `1,159.47 ns/op` (`862K/s`) | **`505.02 ns/op`** (`1.98M/s`) | **2.30x** |
-| `fire 1K facts / 10 rules` | `714.34 ns/op` (`1.40M/s`) | **`191.62 ns/op`** (`5.22M/s`) | **3.73x** |
-| `stream 1K insert+fire` | `761.32 ns/op` (`1.31M/s`) | **`331.20 ns/op`** (`3.02M/s`) | **2.30x** |
-| `stream 10K insert+fire` | `967.64 ns/op` (`1.03M/s`) | **`349.44 ns/op`** (`2.86M/s`) | **2.77x** |
-| `retract 1K facts` | `637.33 ns/op` (`1.57M/s`) | **`284.11 ns/op`** (`3.52M/s`) | **2.24x** |
-| `retract 10K facts` | `1,901.09 ns/op` (`526K/s`) | **`1,214.93 ns/op`** (`823K/s`) | **1.56x** |
+| `fire 1K facts / 10 rules` | `714.34 ns/op` (`1.40M/s`) | **`171.60 ns/op`** (`5.83M/s`) | **4.16x** |
+| `fire 1K facts / 50 rules` | （存在漏发 bug，不可比） | **`444.81 ns/op`** (`2.25M/s`, llvm-mingw) | 较 `222556f`（`854.44 ns`）再提速 **1.92x** |
+| `fire 1K facts / 100 rules` | （存在漏发 bug，不可比） | **`933.04 ns/op`** (`1.07M/s`, native) | 较 `222556f`（`1,884.40 ns`）再提速 **2.02x** |
+| `fire 100 facts / 1000 rules` | （存在漏发 bug，不可比） | **`7,584.50 ns/op`**（单激活 `~80 ns`） | 较 `222556f`（`11,054 ns`）再提速 **1.46x** |
+| `stream 1K insert+fire` | `761.32 ns/op` (`1.31M/s`) | **`233.47 ns/op`** (`4.28M/s`) | **3.26x** |
+| `stream 10K insert+fire` | `967.64 ns/op` (`1.03M/s`) | **`255.89 ns/op`** (`3.91M/s`) | **3.78x** |
+| `retract 1K facts` | `637.33 ns/op` (`1.57M/s`) | **`219.12 ns/op`** (`4.56M/s`, llvm-mingw) | **2.91x** |
+| `retract 10K facts` | `1,901.09 ns/op` (`526K/s`) | **`216.28 ns/op`** (`4.62M/s`, native) | **8.79x**（消除 `O(N²)` 撤回扫描） |
 | `create session x10K` | `1,453 ns/op` | **`1,430 ns/op`** | 1.02x（无回退） |
 | `build simple KB x100` | `17.62 μs/KB` | `413.70 μs/KB` | 一次性 KB 编译包含 RETE `MIR_init`/`MIR_gen_init`（`opt_level=1`） |
 
@@ -140,15 +143,17 @@ flowchart LR
 1. **不可变 `FactTypeLayout` 与会话级 `FactSlotStore`**（[rete_mir_plan.hpp](../../core/include/rete/compiler/rete_mir_plan.hpp)）：
    - `ReteMirPlan::build_fact_layouts()` 在 KB 编译期扫描全部 `EntryPoint`、Alpha 树、Join/Not/Exists/Accumulate/Unnest 约束及标量算术表达式引用字段，为每个事实类型生成按字典序排序、驻留字符串键的 `FactTypeLayout`。
    - `StatefulSession` 的 `NetworkMemory::fact_slots` 采用 4096-slot slab bump allocator（无逐 fact `malloc`），在事实插入/修改边界通过 O(F+N) 线性双指针合并将 `Fact::fields` 打包为连续 24 字节 `FactSlot { kind, payload, raw }`，并同步探测 `FactList` 嵌套事实。
-2. **融合 EntryPoint 原生批量 MIR 路由器（`AlphaRouterMirCompiler`）**：
-   - 每个 `EntryPointNode` 编译为单一原生函数 `rete_router_<id>(ReteRouterFrame*)`，在 MIR 循环内遍历整批 `fact_slots[0..N-1]`，直接通过 `[slots + slot_id*24]` 读取标量与字符串长度，沿共享 Alpha 树零中间分配完成全部过滤，并将 `(exit_idx << 32) | fact_idx` 写入栈上命中缓冲（配合 `FlatFactBitset` 与扁平 CSR 分发）。
+2. **融合 EntryPoint 原生批量 MIR 路由器 + 平衡决策树 + 单模式直连 Terminal（`AlphaRouterMirCompiler`）**：
+   - 每个 `EntryPointNode` 编译为单一原生函数 `rete_router_<id>(ReteRouterFrame*)`，在 MIR 循环内遍历整批 `fact_slots[0..N-1]`，直接通过 `[slots + slot_id*24]` 读取标量与字符串长度，沿共享 Alpha 树零中间分配完成全部过滤，并将 `(exit_idx << 32) | fact_idx` 写入栈上命中缓冲（配合 `FlatFactBitset` 与零拷贝 `std::span` 扁平 CSR 分发）。
+   - 对同一字段 `>= 4` 条兄弟 `AlphaNode` 自动编译为原生 MIR 决策树：等值扇出（`field == K_i`）编译为 `O(log R)` 平衡二叉搜索树，半开整型区间（`field >= lo_i && field < hi_i`）编译为 `O(log R + hits)` 平衡区间树（寄存器提升 `q = floor(x)`，热路径 2 指令直读 `Int64`，`UInt64`/`Double`/`NaN` 由精确无抛错 helper 归一化）。
+   - 对单模式无约束根连接（`AlphaExit -> root CrossProductJoinNode -> TerminalNode`），在编译期直接融合旁路为 `AlphaExit::direct_terminals`（并从 `beta_root_nodes` 移除），撤回由 `CrossProductJoinMem::left_to_children` 的 `O(N)` 线性扫描降为 `TerminalMem::direct_memory` 的 `O(1)` 哈希查找。
    - `AlphaNode::right_activate*` 不再承担运行时分发职责（若被误调直接 fail fast 抛 `std::logic_error`）。
 3. **直读槽位 Beta/Join MIR 内核与标量 f64 算术内联（`PredicateMirCompiler`）**：
    - `HashedJoinNode`、`CrossProductJoinNode`（空约束根连接零 MIR 调用）、`NotNode`/`ExistsNode`、`AccumulateNode`（源与结果 AND/OR 树）、`UnnestNode` 均编译为直读 `FactSlot` 的 MIR 原生谓词；`HashedJoinNode` 与 `BetaConditionNode` 在编译期解析 `left_hash_slot_`/`right_hash_slot_`。
    - `ExpressionDescriptor::inspect_ast()` 暴露只读 AST 视图；`AlphaRouterMirCompiler` 与 `PredicateMirCompiler` 将静态确定为 `double` 的算术表达式（如 `Order(amount > ($base * 1.2))`）直接内联为原生 MIR 浮点指令与 IEEE-754 有限性检查（冷错误路径仍通过 `HostRequest` 抛出精确 C++ 异常，无异常跨 JIT 帧）。
-4. **RETE / Session 热路径零逐条堆分配**：
-   - `Agenda`（[agenda.hpp](../../core/include/runtime/agenda.hpp)）：延迟队列空时跳过 `steady_clock::now()`，`pop_next()` 消除每激活 `deferred.reserve(8)` 分配与 `std::string` 拷贝，采用稠密槽位表替代 `unordered_map` 逐节点分配。
-   - `WorkingMemory`（[working_memory.hpp](../../core/include/runtime/working_memory.hpp)）与 `StatefulSession::retained_dense_`：稠密 ID 向量存储替代逐 fact `unordered_map` 分配；`add_facts()` 缓存批量规范化类型名；无追踪时跳过非必要 `steady_clock::now()`。
+4. **RETE / Session 热路径算法与零逐条堆分配**：
+   - `Agenda`（[agenda.hpp](../../core/include/runtime/agenda.hpp)）：延迟队列空时跳过 `steady_clock::now()`，`pop_next()` 消除每激活 `deferred.reserve(8)` 分配与 `std::string` 拷贝，采用稠密槽位表与**同 salience 单调 `O(1)` 栈快速路径**（遇不同 salience 或乱序 ID 自动提升为 `priority_queue`，保持完全一致的触发顺序）。
+   - `WorkingMemory`（[working_memory.hpp](../../core/include/runtime/working_memory.hpp)）、`FactSlotStore`（渐进式未初始化 slab + 驻留键指针比较 + `owner/cap` 冲突隔离）与 `StatefulSession`（`retained_dense_`、`has_pending_deferred_` 跳过空 `flush_pending_nodes()` 全图遍历、`wme_cache_` 空守卫、`TMS` 空守卫）。
    - `NetworkMemory`（[network_memory.hpp](../../core/include/rete/network_memory.hpp)）：引入开放寻址 `FlatHashMap`（`CrossProductJoinMem::right`/`left`、`TerminalMem::memory`、`BetaConditionMem`）、内联 0/1 元素 `SmallFactIdSet` 与 `SmallPtrList`，并为 `BetaConditionNode` 提供 `Int64` 扁平索引与 `left_activate_batch`。
 
 ---

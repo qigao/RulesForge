@@ -736,21 +736,23 @@ void StatefulSession::retract_fact(Fact* fact) {
     // Clean up any remaining WMEs that reference the retracted fact.
     // Note: RETE propagation above already invalidates WMEs it encounters,
     // so this loop only catches stragglers (e.g. orphaned cache entries).
-    for (auto it = wme_cache_.begin(); it != wme_cache_.end(); ) {
-        bool references_fact = false;
-        for (auto const* wme : it->second) {
-            if (wme_references_fact(wme, fact_to_retract->id)) {
-                references_fact = true;
-                break;
-            }
-        }
-        if (references_fact) {
+    if (!wme_cache_.empty()) {
+        for (auto it = wme_cache_.begin(); it != wme_cache_.end(); ) {
+            bool references_fact = false;
             for (auto const* wme : it->second) {
-                logical_retract(wme);
+                if (wme_references_fact(wme, fact_to_retract->id)) {
+                    references_fact = true;
+                    break;
+                }
             }
-            it = wme_cache_.erase(it);
-        } else {
-            ++it;
+            if (references_fact) {
+                for (auto const* wme : it->second) {
+                    logical_retract(wme);
+                }
+                it = wme_cache_.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
 
@@ -1176,6 +1178,10 @@ SessionMetrics StatefulSession::get_metrics() const {
 }
 
 void StatefulSession::flush_pending_nodes() {
+    if (!has_pending_deferred_) {
+        return;
+    }
+    has_pending_deferred_ = false;
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     auto const& net = kb_->network();
     bool any_flushed = true;
@@ -1196,6 +1202,7 @@ void StatefulSession::reset() {
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     halt_requested_ = false;
     deferred_mode_ = false;
+    has_pending_deferred_ = false;
     in_rhs_transaction_ = false;
     is_consistent_ = true;
     current_activation_ = nullptr;

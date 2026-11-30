@@ -4,6 +4,7 @@
 #include "tinytest.hpp"
 
 #include <chrono>
+#include <limits>
 #include <vector>
 #include <iostream>
 
@@ -282,5 +283,45 @@ suite("Agenda selection after each RHS commit") {
             threw = true;
         }
         check_true(threw);
+    }
+    it("routes equality and interval decision trees accurately for int64, double, modify, and retract") {
+        std::string drl = "declare Evt code: int, score: double end\ndeclare Out tag: String end\n";
+        for (int i = 0; i < 12; ++i) {
+            drl += "rule \"Eq_" + std::to_string(i) + "\" when Evt(code == " + std::to_string(i * 10)
+                + ") then insert Out { tag = \"eq_" + std::to_string(i) + "\" } end\n";
+            drl += "rule \"Rng_" + std::to_string(i) + "\" when Evt(score >= " + std::to_string(i * 5)
+                + ", score < " + std::to_string(i * 5 + 10)
+                + ") then insert Out { tag = \"rng_" + std::to_string(i) + "\" } end\n";
+        }
+        drl += "query \"Outs\" $o: Out() end\n";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        auto f1 = std::make_shared<Fact>();
+        f1->type = "Evt";
+        f1->fields["code"] = static_cast<int64_t>(50);   // matches Eq_5
+        f1->fields["score"] = 12.5;                      // matches Rng_1 [5,15) and Rng_2 [10,20)
+        auto f2 = std::make_shared<Fact>();
+        f2->type = "Evt";
+        f2->fields["code"] = 70.0;                       // exact double == 70 -> matches Eq_7
+        f2->fields["score"] = std::numeric_limits<double>::quiet_NaN(); // matches 0 ranges
+        auto f3 = std::make_shared<Fact>();
+        f3->type = "Evt";
+        f3->fields["code"] = 70.5;                       // fractional double -> matches 0 Eq rules
+        f3->fields["score"] = static_cast<int64_t>(0);   // matches Rng_0 [0,10)
+
+        session->add_facts({f1, f2, f3});
+        // Retract f3 before firing: removes Rng_0 activation through direct terminal O(1) retract.
+        session->retract_fact(f3.get());
+        // Modify f1 code 50 -> 60 before firing: retracts Eq_5, asserts Eq_6, keeps Rng_1/Rng_2.
+        session->update_fact(f1.get(), [](Fact& f) { f.fields["code"] = static_cast<int64_t>(60); });
+
+        int const fired = session->fire_all_rules();
+        check_equal(fired, 4); // Eq_6 + Rng_1 + Rng_2 (f1) + Eq_7 (f2)
+        check_equal(session->execute_query("Outs").size(), 4u);
     }
 }

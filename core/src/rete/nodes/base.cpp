@@ -547,12 +547,14 @@ void BetaConditionNode::right_activate_deferred(StatefulSession& session, Fact* 
     auto& mem = session.net_mem().beta_condition[mem_slot];
     mem.pending_facts.push_back(fact);
     mem.dirty = true;
+    session.mark_pending_deferred();
 }
 
 void BetaConditionNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
     auto& mem = session.net_mem().beta_condition[mem_slot];
     mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
     mem.dirty = true;
+    session.mark_pending_deferred();
 }
 
 bool BetaConditionNode::flush_pending(StatefulSession& session) {

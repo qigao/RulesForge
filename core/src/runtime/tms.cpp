@@ -22,7 +22,7 @@ void TruthMaintenanceSystem::add_logical_dependency(size_t activation_hash, int6
 }
 
 void TruthMaintenanceSystem::remove_justifications_by_token(TokenWME const* wme) {
-    if (!wme) return;
+    if (!wme || token_to_justified_facts_.empty()) return;
 
     auto it = token_to_justified_facts_.find(wme);
     if (it == token_to_justified_facts_.end()) {
@@ -55,6 +55,7 @@ void TruthMaintenanceSystem::remove_justifications_by_token(TokenWME const* wme)
 }
 
 void TruthMaintenanceSystem::on_activation_retracted(size_t activation_hash) {
+    if (activation_to_facts_.empty()) return;
     auto it = activation_to_facts_.find(activation_hash);
     if (it == activation_to_facts_.end()) return;
 
@@ -79,7 +80,7 @@ void TruthMaintenanceSystem::on_activation_retracted(size_t activation_hash) {
 }
 
 void TruthMaintenanceSystem::on_fact_retracted(Fact const* fact) {
-    if (!fact) return;
+    if (!fact || (justifications_.empty() && fact_to_activations_.empty())) return;
 
     // Clean up justifications
     auto just_it = justifications_.find(fact->id);

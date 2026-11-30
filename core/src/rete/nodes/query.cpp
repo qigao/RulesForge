@@ -114,6 +114,126 @@ void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Tok
     }
 }
 
+void TerminalNode::right_activate_direct(StatefulSession& session, Fact* fact, PropagationType p_type) {
+    if (!fact) return;
+    auto& mem = session.net_mem().terminal[mem_slot];
+    auto const* rule = cached_rule_;
+    auto& listeners = session.get_listeners();
+    bool const has_listeners = !listeners.empty();
+
+    auto retract_existing = [&]() {
+        if (auto entry = mem.direct_memory.find(fact->id); entry != mem.direct_memory.end()) {
+            size_t const act_id = entry->second.activation_id;
+            TokenWME const* wme = entry->second.wme;
+            mem.direct_memory.erase(entry);
+            session.remove_activation(act_id);
+            if (has_listeners && wme) {
+                Token tok{wme, PropagationType::RETRACT};
+                for (auto& listener : listeners) {
+                    listener->on_activation_retracted(rule->name, tok.get_facts());
+                }
+            }
+            if (wme) {
+                session.logical_retract(wme);
+            }
+        }
+    };
+
+    if (p_type == PropagationType::RETRACT) {
+        retract_existing();
+        return;
+    }
+    if (p_type == PropagationType::MODIFY) {
+        retract_existing();
+    }
+
+    auto [it, inserted] = mem.direct_memory.try_emplace(fact->id);
+    if (inserted) {
+        TokenWME const* wme = session.create_wme_uncached(session.get_dummy_wme(), fact);
+        size_t const hash = session.allocate_activation_id();
+        it->second.activation_id = hash;
+        it->second.wme = wme;
+        Token tok{wme, PropagationType::ASSERT};
+        session.add_activation(Activation{rule, tok, hash, &this->binding_to_token_idx});
+        if (has_listeners) {
+            for (auto& listener : listeners) {
+                listener->on_activation_created(rule->name, tok.get_facts());
+            }
+        }
+        if (rule->auto_focus && rule->agenda_group) {
+            session.set_focus(*rule->agenda_group);
+        }
+    }
+}
+
+void TerminalNode::right_activate_direct_batch(StatefulSession& session, std::span<Fact* const> facts) {
+    if (facts.empty()) return;
+    auto& mem = session.net_mem().terminal[mem_slot];
+    auto const* rule = cached_rule_;
+    auto& listeners = session.get_listeners();
+    bool const has_listeners = !listeners.empty();
+    TokenWME const* dummy = session.get_dummy_wme();
+
+    mem.direct_memory.reserve(mem.direct_memory.size() + facts.size());
+    bool added_any = false;
+    for (Fact* fact : facts) {
+        auto [it, inserted] = mem.direct_memory.try_emplace(fact->id);
+        if (inserted) {
+            TokenWME const* wme = session.create_wme_uncached(dummy, fact);
+            size_t const hash = session.allocate_activation_id();
+            it->second.activation_id = hash;
+            it->second.wme = wme;
+            Token tok{wme, PropagationType::ASSERT};
+            session.add_activation(Activation{rule, tok, hash, &this->binding_to_token_idx});
+            added_any = true;
+            if (has_listeners) {
+                for (auto& listener : listeners) {
+                    listener->on_activation_created(rule->name, tok.get_facts());
+                }
+            }
+        }
+    }
+    if (added_any && rule->auto_focus && rule->agenda_group) {
+        session.set_focus(*rule->agenda_group);
+    }
+}
+
+void TerminalNode::right_activate_direct_deferred(StatefulSession& session, Fact* fact, PropagationType p_type) {
+    if (p_type != PropagationType::ASSERT) {
+        right_activate_direct(session, fact, p_type);
+        return;
+    }
+    auto& mem = session.net_mem().terminal[mem_slot];
+    mem.pending_facts.push_back(fact);
+    mem.dirty = true;
+    session.mark_pending_deferred();
+}
+
+void TerminalNode::right_activate_direct_batch_deferred(StatefulSession& session,
+                                                        std::span<Fact* const> facts,
+                                                        PropagationType p_type) {
+    if (p_type != PropagationType::ASSERT) {
+        for (Fact* fact : facts) {
+            right_activate_direct(session, fact, p_type);
+        }
+        return;
+    }
+    auto& mem = session.net_mem().terminal[mem_slot];
+    mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
+    mem.dirty = true;
+    session.mark_pending_deferred();
+}
+
+bool TerminalNode::flush_pending(StatefulSession& session) {
+    auto& mem = session.net_mem().terminal[mem_slot];
+    if (!mem.dirty) return false;
+    mem.dirty = false;
+    auto pending = std::move(mem.pending_facts);
+    mem.pending_facts.clear();
+    right_activate_direct_batch(session, pending);
+    return true;
+}
+
 void TerminalNode::print_node(std::ostream& os) const {
     os << "  \"" << id << "\" [label=\"TerminalNode (" << id << ")\\nRule: " << rule_name
        << "\", shape=box, style=filled, fillcolor=lightgreen, peripheries=2];";

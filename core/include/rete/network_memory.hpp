@@ -448,8 +448,16 @@ struct NetworkMemory {
 
   // --- TerminalNode state ---
   struct TerminalMem {
+    struct DirectEntry {
+      size_t activation_id = 0;
+      TokenWME const *wme = nullptr;
+    };
     // The token owns one session-issued identity until its RETRACT.
     rulesforge::FlatHashMap<TokenWME const *, size_t> memory;
+    // Direct single-pattern AlphaExit -> TerminalNode bypass (keyed by fact->id, O(1) retract).
+    rulesforge::FlatHashMap<int64_t, DirectEntry> direct_memory;
+    std::vector<Fact *> pending_facts;
+    bool dirty = false;
   };
 
   // --- QueryTerminalNode state ---

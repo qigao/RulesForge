@@ -130,6 +130,11 @@ public:
     return children;
   }
 
+  std::vector<ReteNode*> const& get_children_raw() const noexcept
+  {
+    return children_raw;
+  }
+
   std::vector<std::weak_ptr<ReteNode>> const& get_parents() const
   {
     return parents;
@@ -234,6 +239,7 @@ public:
                       PropagationType p_type) override = 0;
   void set_fact_types(std::string const& right_type,
                       std::map<std::string, std::string> const& binding_types);
+  bool is_unconstrained() const noexcept { return join_constraints_.empty(); }
 
 protected:
   using ChildMap = std::unordered_map<TokenWME const*,

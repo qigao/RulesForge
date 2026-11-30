@@ -277,6 +277,7 @@ public:
 
   void flush_pending_nodes();
   bool is_deferred_mode() const { return deferred_mode_; }
+  void mark_pending_deferred() noexcept { has_pending_deferred_ = true; }
 
 private:
   void retain_shared_fact(std::shared_ptr<Fact> const &fact);
@@ -319,6 +320,7 @@ private:
   bool in_rhs_transaction_ = false;
   bool is_consistent_ = true;
   bool deferred_mode_ = false;
+  bool has_pending_deferred_ = false;
   std::map<std::string, ConstraintValue> globals_;
   std::vector<int64_t> transaction_inserted_facts_;
   std::vector<Fact *> transaction_retracted_facts_;

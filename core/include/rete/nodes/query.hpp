@@ -2,6 +2,7 @@
 #define RETE_NODE_QUERY_HPP
 
 #include "rete/nodes/base.hpp"
+#include <span>
 
 class TerminalNode : public ReteNode {
 public:
@@ -12,6 +13,13 @@ public:
   void left_activate_batch(StatefulSession &, std::vector<Token> &) override;
 
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
+
+  void right_activate_direct(StatefulSession &session, Fact *fact, PropagationType p_type);
+  void right_activate_direct_batch(StatefulSession &session, std::span<Fact *const> facts);
+  void right_activate_direct_deferred(StatefulSession &session, Fact *fact, PropagationType p_type);
+  void right_activate_direct_batch_deferred(StatefulSession &session, std::span<Fact *const> facts,
+                                            PropagationType p_type);
+  bool flush_pending(StatefulSession &session) override;
 
   void print_node(std::ostream &os) const override;
 

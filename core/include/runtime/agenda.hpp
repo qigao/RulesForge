@@ -60,11 +60,25 @@ public:
           ++lock_on_active_count_;
         }
       } else {
-        // Recompute conservatively only when overwriting an overflow entry.
         recompute_lock_on_active_count();
       }
     }
-    agenda_queue_.push({activation.rule->salience, h});
+
+    int const sal = activation.rule->salience;
+    if (fast_mode_) {
+      if (fast_stack_.empty()) {
+        fast_salience_ = sal;
+        fast_stack_.push_back(h);
+      } else if (sal == fast_salience_ && h > fast_stack_.back()) {
+        fast_stack_.push_back(h);
+      } else {
+        promote_to_heap();
+        agenda_queue_.push({sal, h});
+      }
+    } else {
+      agenda_queue_.push({sal, h});
+    }
+
     if (activation.rule->activation_group) {
       activation_group_map_[*activation.rule->activation_group].insert(h);
     }
@@ -81,6 +95,9 @@ public:
   }
 
   void add_batch(std::vector<Activation> const &activations) {
+    if (fast_mode_) {
+      fast_stack_.reserve(fast_stack_.size() + activations.size());
+    }
     for (auto const &activation : activations) {
       add(activation);
     }
@@ -132,13 +149,77 @@ public:
 
   std::optional<Activation> pop_next() {
     if (active_count_ == 0) {
+      if (fast_mode_) {
+        fast_stack_.clear();
+      } else if (!agenda_queue_.empty()) {
+        agenda_queue_ = {};
+        fast_mode_ = true;
+      }
       return std::nullopt;
     }
-    size_t stale_skipped = 0;
-    std::vector<std::pair<int, size_t>> deferred;
+
     std::string_view const current_focus =
         focus_stack_.empty() ? std::string_view("MAIN") : std::string_view(focus_stack_.back());
     bool const main_focus = (current_focus == "MAIN");
+
+    if (fast_mode_) {
+      std::vector<size_t> deferred_fast;
+      while (!fast_stack_.empty()) {
+        size_t const activation_hash = fast_stack_.back();
+        fast_stack_.pop_back();
+
+        Activation *candidate = nullptr;
+        bool from_dense = false;
+        std::unordered_map<size_t, Activation>::iterator overflow_it;
+
+        if (activation_hash < dense_slots_.size()) {
+          auto &slot = dense_slots_[activation_hash];
+          if (!slot.alive) {
+            continue;
+          }
+          candidate = &slot.activation;
+          from_dense = true;
+        } else {
+          overflow_it = overflow_map_.find(activation_hash);
+          if (overflow_it == overflow_map_.end()) {
+            continue;
+          }
+          candidate = &overflow_it->second;
+        }
+
+        bool const in_focus = candidate->rule->agenda_group.has_value()
+                                  ? (*candidate->rule->agenda_group == current_focus)
+                                  : main_focus;
+        if (in_focus) {
+          Activation out = std::move(*candidate);
+          if (out.rule->activation_group) {
+            remove_from_activation_group(*out.rule->activation_group, activation_hash);
+          }
+          if (out.rule->lock_on_active) {
+            --lock_on_active_count_;
+          }
+          if (from_dense) {
+            dense_slots_[activation_hash].alive = false;
+          } else {
+            overflow_map_.erase(overflow_it);
+          }
+          --active_count_;
+          for (auto it = deferred_fast.rbegin(); it != deferred_fast.rend(); ++it) {
+            fast_stack_.push_back(*it);
+          }
+          return out;
+        }
+        deferred_fast.push_back(activation_hash);
+      }
+
+      for (auto it = deferred_fast.rbegin(); it != deferred_fast.rend(); ++it) {
+        fast_stack_.push_back(*it);
+      }
+      return std::nullopt;
+    }
+
+    size_t stale_skipped = 0;
+    std::vector<std::pair<int, size_t>> deferred;
 
     while (!agenda_queue_.empty()) {
       auto [salience, activation_hash] = agenda_queue_.top();
@@ -200,8 +281,6 @@ public:
 
   void set_focus(std::string const &group_name) { focus_stack_.push_back(group_name); }
 
-  // Pop the current focus group and return to the previous one.
-  // Returns the popped name, or empty string if the stack was already empty.
   std::string pop_focus() {
     if (focus_stack_.empty())
       return {};
@@ -318,6 +397,15 @@ private:
     bool alive = false;
   };
 
+  void promote_to_heap() {
+    if (!fast_mode_) return;
+    fast_mode_ = false;
+    for (size_t h : fast_stack_) {
+      agenda_queue_.push({fast_salience_, h});
+    }
+    fast_stack_.clear();
+  }
+
   void remove_from_activation_group(std::string const &group, size_t activation_hash) {
     auto group_it = activation_group_map_.find(group);
     if (group_it != activation_group_map_.end()) {
@@ -368,6 +456,9 @@ private:
   std::unordered_map<size_t, Activation> overflow_map_;
   size_t active_count_ = 0;
   size_t lock_on_active_count_ = 0;
+  bool fast_mode_ = true;
+  int fast_salience_ = 0;
+  std::vector<size_t> fast_stack_;
   std::priority_queue<std::pair<int, size_t>> agenda_queue_;
   std::unordered_set<size_t> no_loop_blocked_;
   std::unordered_set<ParsedRule const *> lock_on_active_blocked_;

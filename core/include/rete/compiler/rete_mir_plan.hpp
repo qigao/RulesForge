@@ -23,6 +23,7 @@
 
 struct CompiledNetwork;
 class ReteNode;
+class TerminalNode;
 class StatefulSession;
 enum class PropagationType;
 
@@ -114,10 +115,13 @@ public:
         int64_t const id = fact->id;
         if (id > 0 && id < kDirectIdLimit) {
             auto const idx = static_cast<std::size_t>(id);
-            return idx < slots_by_id_.size() ? slots_by_id_[idx] : nullptr;
+            if (idx < slots_by_id_.size() && slots_by_id_[idx].owner == fact) {
+                return slots_by_id_[idx].ptr;
+            }
         }
+        if (slots_by_ptr_.empty()) return nullptr;
         auto it = slots_by_ptr_.find(fact);
-        return it != slots_by_ptr_.end() ? it->second : nullptr;
+        return it != slots_by_ptr_.end() ? it->second.ptr : nullptr;
     }
 
     FactSlot const* sync(Fact const& fact, FactTypeLayout const& layout, bool& has_fact_list) {
@@ -130,11 +134,17 @@ public:
 
         for (std::size_t s = 0; s < field_count; ++s) {
             std::string_view const target = layout.fields[s];
+            if (it != end && it->first.data() == target.data()) {
+                if (std::holds_alternative<FactList>(it->second)) has_fact_list = true;
+                pack_fact_slot(&it->second, dest[s]);
+                ++it;
+                continue;
+            }
             while (it != end && it->first < target) {
                 if (std::holds_alternative<FactList>(it->second)) has_fact_list = true;
                 ++it;
             }
-            if (it != end && it->first == target) {
+            if (it != end && (it->first.data() == target.data() || it->first == target)) {
                 if (std::holds_alternative<FactList>(it->second)) has_fact_list = true;
                 pack_fact_slot(&it->second, dest[s]);
                 ++it;
@@ -156,31 +166,41 @@ public:
         int64_t const id = fact->id;
         if (id > 0 && id < kDirectIdLimit) {
             auto const idx = static_cast<std::size_t>(id);
-            if (idx < slots_by_id_.size()) {
-                slots_by_id_[idx] = nullptr;
+            if (idx < slots_by_id_.size() && slots_by_id_[idx].owner == fact) {
+                slots_by_id_[idx] = {};
+                return;
             }
-            return;
         }
-        slots_by_ptr_.erase(fact);
+        if (!slots_by_ptr_.empty()) {
+            slots_by_ptr_.erase(fact);
+        }
     }
 
 private:
+    struct SlotEntry {
+        Fact const* owner = nullptr;
+        FactSlot* ptr = nullptr;
+        std::size_t cap = 0;
+    };
+
     FactSlot* alloc_slots(std::size_t count) {
         if (count == 0) {
             return &empty_sentinel_;
         }
-        if (count > kSlabSlots) {
-            slabs_.push_back(std::make_unique<FactSlot[]>(count));
-            return slabs_.back().get();
+        if (cur_slab_ != nullptr && cur_used_ + count <= cur_cap_) {
+            FactSlot* result = cur_slab_ + cur_used_;
+            cur_used_ += count;
+            return result;
         }
-        if (cur_slab_ == nullptr || cur_used_ + count > kSlabSlots) {
-            slabs_.push_back(std::make_unique<FactSlot[]>(kSlabSlots));
-            cur_slab_ = slabs_.back().get();
-            cur_used_ = 0;
+        std::size_t next_cap = cur_cap_ == 0 ? 256 : std::min<std::size_t>(cur_cap_ * 4, kSlabSlots);
+        if (count > next_cap) {
+            next_cap = count;
         }
-        FactSlot* result = cur_slab_ + cur_used_;
-        cur_used_ += count;
-        return result;
+        slabs_.push_back(std::make_unique_for_overwrite<FactSlot[]>(next_cap));
+        cur_slab_ = slabs_.back().get();
+        cur_cap_ = next_cap;
+        cur_used_ = count;
+        return cur_slab_;
     }
 
     FactSlot* get_or_alloc(Fact const& fact, std::size_t count) {
@@ -188,27 +208,40 @@ private:
         if (id > 0 && id < kDirectIdLimit) {
             auto const idx = static_cast<std::size_t>(id);
             if (idx >= slots_by_id_.size()) {
-                slots_by_id_.resize(std::max(idx + 1, slots_by_id_.size() * 2 + 64), nullptr);
+                slots_by_id_.resize(std::max(idx + 1, slots_by_id_.size() * 2 + 64));
             }
-            FactSlot*& slot = slots_by_id_[idx];
-            if (!slot) {
-                slot = alloc_slots(count);
+            SlotEntry& entry = slots_by_id_[idx];
+            if (entry.owner == &fact) {
+                if (entry.cap < count) {
+                    entry.ptr = alloc_slots(count);
+                    entry.cap = count;
+                }
+                return entry.ptr;
             }
-            return slot;
+            if (entry.owner == nullptr) {
+                entry.owner = &fact;
+                entry.ptr = alloc_slots(count);
+                entry.cap = count;
+                return entry.ptr;
+            }
+            // Different Fact* reusing an already-occupied numeric ID: keep both isolated via pointer map.
         }
-        FactSlot*& slot = slots_by_ptr_[&fact];
-        if (!slot) {
-            slot = alloc_slots(count);
+        SlotEntry& entry = slots_by_ptr_[&fact];
+        if (!entry.ptr || entry.cap < count) {
+            entry.owner = &fact;
+            entry.ptr = alloc_slots(count);
+            entry.cap = count;
         }
-        return slot;
+        return entry.ptr;
     }
 
     FactSlot empty_sentinel_{};
     std::vector<std::unique_ptr<FactSlot[]>> slabs_;
     FactSlot* cur_slab_ = nullptr;
     std::size_t cur_used_ = 0;
-    std::vector<FactSlot*> slots_by_id_;
-    std::unordered_map<Fact const*, FactSlot*> slots_by_ptr_;
+    std::size_t cur_cap_ = 0;
+    std::vector<SlotEntry> slots_by_id_;
+    std::unordered_map<Fact const*, SlotEntry> slots_by_ptr_;
 };
 
 // Flat bitset replacing std::unordered_set<int64_t> for AlphaExit passing state.
@@ -260,6 +293,7 @@ struct ReteMirFrame {
     int64_t request_kind = 0;
     int64_t request_index = 0;
     int64_t flag = 0;
+    int64_t cached_q = 0;
     FactSlot lhs{};
     FactSlot rhs{};
 };
@@ -280,6 +314,7 @@ struct ReteRouterFrame {
     int64_t request_kind = 0;
     int64_t request_index = 0;
     int64_t flag = 0;
+    int64_t cached_q = 0;
     FactSlot lhs{};
     FactSlot rhs{};
 };
@@ -294,6 +329,7 @@ struct ReteCompiledRegex {
 
 struct AlphaExit {
     int32_t exit_slot = -1;
+    std::vector<TerminalNode*> direct_terminals;
     std::vector<ReteNode*> beta_children;
 };
 
