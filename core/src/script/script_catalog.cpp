@@ -25,7 +25,7 @@ composite Limits {
   uint64 max_sessions;
 }
 message Bundle {
-  string provider; string rules; string signatures; string mode;
+  string provider; string rules; string signatures;
   list<Module> modules; list<Binding> bindings; Limits limits;
   optional list<NativeModule> native_modules;
 }
@@ -248,13 +248,6 @@ std::shared_ptr<ScriptCatalog const> load_script_catalog(std::string const &name
   l.retained_bytes = positive(limit("retained_bytes"));
   l.stack_bytes = positive(limit("stack_bytes"));
   result->max_sessions = positive(limit("max_sessions"));
-  auto mode = string(get("mode"));
-  if (mode == "interpreter")
-    l.mode = TOAD_SCRIPT_EXEC_INTERPRETER;
-  else if (mode == "jit")
-    l.mode = TOAD_SCRIPT_EXEC_JIT;
-  else
-    invalid("Unknown execution mode");
   if (l.source_bytes > kFileBytes || l.value_bytes > 4 * 1024 * 1024 || l.value_nodes > 65536 ||
       l.value_depth > 64 || l.recursion > 100 || l.retained_bytes > 128 * 1024 * 1024 ||
       l.stack_bytes > 1024 * 1024 || l.value_bytes > l.retained_bytes)

@@ -101,7 +101,7 @@ int create_instance(rf_script_session &s, size_t binding, toad_script_instance_t
   auto &e = s.exports.at(binding);
   toad_script_instance_options_t options;
   toad_script_instance_options_init(&options);
-  options.mode = s.limits.mode;
+  options.mode = TOAD_SCRIPT_EXEC_JIT;
   options.max_retained_bytes = s.limits.retained_bytes;
   options.max_stack_bytes = s.limits.stack_bytes;
   options.max_recursion = s.limits.recursion;

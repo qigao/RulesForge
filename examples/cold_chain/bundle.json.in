@@ -2,7 +2,6 @@
   "provider": "$<TARGET_FILE_NAME:rulesforge_toad>",
   "rules": "rules.rfl",
   "signatures": "scenario.schema",
-  "mode": "@RULESFORGE_EXAMPLE_MODE@",
   "modules": [
     {
       "name": "calculations",

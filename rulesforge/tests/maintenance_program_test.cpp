@@ -43,11 +43,6 @@ struct CandidateBundle {
       throw std::runtime_error("Missing fixture native module list");
     source.replace(begin, end - begin + 1, "[" + entries + "]");
   }
-  void jit() {
-    auto offset = source.find("\"mode\":\"interpreter\"");
-    if (offset == std::string::npos) throw std::runtime_error("Missing fixture execution mode");
-    source.replace(offset, std::string("\"mode\":\"interpreter\"").size(), "\"mode\":\"jit\"");
-  }
   std::string save() const {
     std::ofstream output(path, std::ios::binary);
     output << source;
@@ -68,19 +63,6 @@ suite("Windowed predictive maintenance with Toad") {
                 RULES_FORGE_ERROR_INVALID_ARGUMENT);
     check_null(session);
     check_contains(ruleforge_get_last_error_message(), "without native modules");
-  }
-  it("runs the script and native calculation chain in JIT mode") {
-    CandidateBundle bundle;
-    bundle.jit();
-    Program program(bundle.save().c_str());
-    Session session(program);
-    session.configure();
-    session.step("one", "[1,1,1,1]");
-    session.step("two", "[1,2,1,2]");
-    auto value = session.step("three", "[1,2,1,2]");
-    check_equal(value.action, std::string("INSPECT"));
-    check_within(value.mean, 25.0 / 3.0, 1e-9);
-    check_within(value.cost, 4.0 + 25.0 / 12.0, 1e-9);
   }
   it("rejects native module candidates atomically and keeps the published generation usable") {
     Program program(RF_MAINTENANCE_BUNDLE);

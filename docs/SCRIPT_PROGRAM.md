@@ -38,7 +38,6 @@ filename differs by platform):
   "provider": "librulesforge_toad.dll",
   "rules": "pricing.rfl",
   "signatures": "pricing.schema",
-  "mode": "interpreter",
   "modules": [{"name":"pricing","path":"pricing.toad"}],
   "bindings": [{
     "name":"pricing.calculate", "module":"pricing", "function":"calculate",
@@ -52,11 +51,11 @@ filename differs by platform):
 }
 ```
 
-The existing `mode` field accepts `"interpreter"` or `"jit"`. JIT uses the released
-Toad MIR backend through the same module/instance ABI. Each call still gets a
-fresh instance; changing mode does not retain script globals between calls.
-This selection applies to Toad CALL exports. Core RFL scalar expressions use
-their own MIR programs and retain RFL numeric semantics.
+Toad CALL exports execute exclusively through the released Toad MIR-JIT backend
+(`TOAD_SCRIPT_EXEC_JIT`) over the module/instance ABI. Each call gets a fresh
+instance and does not retain script globals between calls. There is no bundle
+`mode` switch or interpreter fallback. Core RFL scalar expressions and RHS
+control flow compile to their own MIR-JIT programs and retain RFL semantics.
 
 Every limit is required and positive. The deployment has at most 64 modules,
 256 bindings, 16 parameters per binding, 4 MiB per text file and 16 MiB total

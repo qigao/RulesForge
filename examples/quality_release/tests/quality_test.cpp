@@ -37,10 +37,6 @@ suite("Production quality release") {
     check_equal(repository.size(), std::size_t{0});
     check_equal(actions.size(), std::size_t{0});
   }
-  it("executes the same typed computation with released Toad JIT") {
-    auto repository = run_fixture(quality_release::input, RF_SCENARIO_JIT_BUNDLE);
-    check_equal(repository.get("lot-1").action.view(), std::string_view("RELEASE"));
-  }
   it("propagates persistence failure after computation without sending an action") {
     MockDecisionApi repository;
     MockActionApi actions;

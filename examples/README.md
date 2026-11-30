@@ -153,7 +153,7 @@ ctest --preset llvm-mingw-x64-release-user -L '^scenario$' -j 1 -V --no-tests=er
 
 Each command must succeed before continuing. This label selects execution only;
 the complete build graph remains enabled. Each demo accepts a bundle path and
-can use either its generated `bundle-interpreter.json` or `bundle-jit.json`.
+uses its generated `bundle.json` (running exclusively on MIR-JIT).
 
 The domain scenarios under `quality_release/`, `energy_dispatch/`, `cold_chain/`,
 `production_routing/`, `release_gate/`, `reconciliation/` and `service_entitlements/`

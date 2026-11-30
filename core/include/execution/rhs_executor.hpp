@@ -20,7 +20,7 @@ struct RhsCompiledCommandProgram;
 class ScriptInvoker;
 
 /**
-     * @brief RHS transaction executor driven by compiled C++ action plans.
+     * @brief RHS transaction executor driven by MIR-JIT compiled RHS control flow.
      *
      * The executor resolves facts and commits or rolls back RulesForge working-memory side effects
      * at the transaction boundary.
@@ -32,8 +32,8 @@ public:
     void set_script_invoker(ScriptInvoker *scripts) { scripts_ = scripts; }
 
     /**
-     * @brief Execute a precompiled RHS command program.
-     * @param command_program C++ action plan built by RhsBackendPlan
+     * @brief Execute a MIR-JIT compiled RHS command program.
+     * @param command_program MIR-JIT action program built by RhsBackendPlan
      * @param token Current token with matched facts
      * @param bindings Variable name to token depth mapping
      * @param rule_name Name of the rule (for error messages)
@@ -44,9 +44,7 @@ public:
                  std::string const& rule_name);
 
 private:
-    void execute_actions(std::vector<CompiledAction const*> const& actions);
-    void execute_actions(std::vector<CompiledAction> const& actions);
-    void execute_action(CompiledAction const& action);
+    void execute_command(CompiledAction const& action);
     void execute_update(CompiledAction const& action);
     void execute_insert(CompiledAction const& action);
     void execute_insert_logical(CompiledAction const& action);
@@ -68,8 +66,6 @@ private:
     std::map<std::string, int> const* bindings_ = nullptr;
     std::map<std::string, ::Fact*> temp_bindings_;  // FOR loop iteration vars
     std::string current_rule_name_;
-    bool break_requested_ = false;
-    bool continue_requested_ = false;
     ScriptInvoker *scripts_ = nullptr;
     std::map<std::string, ConstraintValue> script_results_;
 };

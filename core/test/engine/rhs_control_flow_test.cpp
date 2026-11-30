@@ -1,7 +1,6 @@
 #include "rfl_parser.hpp"
 #include "runtime/knowledge_base.hpp"
 #include "runtime/stateful_session.hpp"
-#include "execution/cpp_rhs_action_plan_builder.hpp"
 #include "execution/rhs_backend_plan.hpp"
 #include "execution/rhs_executor.hpp"
 #include "rhs_parser.hpp"
@@ -609,69 +608,67 @@ suite("RHS Control Flow") {
             check_equal(std::get<int64_t>(over_limit_fact->fields["count"]), int64_t{0});
         }
 
-        it("rejects a zero limit while building plans") {
+        auto compile_single_rule = [](std::vector<CompiledAction> actions) {
+            std::vector<ParsedRule> rules(1);
+            rules[0].name = "Synthetic While Rule";
+            rules[0].rhs_code = "synthetic";
+            rules[0].compiled_actions = std::move(actions);
+            return rulesforge::RhsBackendPlan::compile(rules);
+        };
+
+        it("rejects a zero limit while compiling MIR plans") {
             auto actions = rulesforge::RhsParser::parse("while 1 > 0 { break }", {});
             check_equal(actions.size(), size_t{1});
             actions.front().max_iterations = 0;
-            rulesforge::CppRhsActionScript zero_out;
-            std::string zero_reason;
-            check_equal(rulesforge::CppRhsActionPlanBuilder::build(actions, zero_out, &zero_reason), false);
-            check_equal(zero_reason, std::string("while_limit_invalid"));
-            check_equal(zero_out.root_actions.empty(), true);
-            check_equal(actions.front().max_iterations, 0);
+            auto plan = compile_single_rule(std::move(actions));
+            check_equal(plan->coverages().size(), size_t{1});
+            auto const& cov = plan->coverages().front();
+            check_equal(cov.compile_failed, true);
+            check_equal(cov.has_program, false);
+            check_equal(cov.lowering_errors.empty(), false);
+            check_equal(cov.lowering_errors.front(), std::string("while_limit_invalid"));
+            check(plan->command_program_for_rule(0) == nullptr);
         }
 
-        it("rejects a negative limit while building plans") {
+        it("rejects a negative limit while compiling MIR plans") {
             auto actions = rulesforge::RhsParser::parse("while 1 > 0 { break }", {});
             check_equal(actions.size(), size_t{1});
             actions.front().max_iterations = -1;
-            rulesforge::CppRhsActionScript out;
-            std::string reason;
-            check_equal(rulesforge::CppRhsActionPlanBuilder::build(actions, out, &reason), false);
-            check_equal(reason, std::string("while_limit_invalid"));
-            check_equal(out.root_actions.empty(), true);
-            check_equal(actions.front().max_iterations, -1);
+            auto plan = compile_single_rule(std::move(actions));
+            auto const& cov = plan->coverages().front();
+            check_equal(cov.compile_failed, true);
+            check_equal(cov.has_program, false);
+            check_equal(cov.lowering_errors.front(), std::string("while_limit_invalid"));
+            check(plan->command_program_for_rule(0) == nullptr);
 
             auto nested = rulesforge::RhsParser::parse(
                 "if 1 > 0 { while 1 > 0 { break } }", {});
             check_equal(nested.size(), size_t{1});
             check_equal(nested.front().then_actions.size(), size_t{1});
             nested.front().then_actions.front().max_iterations = 0;
-            rulesforge::CppRhsActionScript nested_out;
-            std::string nested_reason;
-            check_equal(rulesforge::CppRhsActionPlanBuilder::build(nested, nested_out, &nested_reason), false);
-            check_equal(nested_reason, std::string("while_limit_invalid"));
-            check_equal(nested_out.root_actions.empty(), true);
+            auto nested_plan = compile_single_rule(std::move(nested));
+            auto const& nested_cov = nested_plan->coverages().front();
+            check_equal(nested_cov.compile_failed, true);
+            check_equal(nested_cov.has_program, false);
+            check_equal(nested_cov.lowering_errors.front(), std::string("while_limit_invalid"));
+            check(nested_plan->command_program_for_rule(0) == nullptr);
         }
 
-        it("clears partial plan output after an invalid while limit") {
-            auto valid = rulesforge::RhsParser::parse("insert Result { count = 1 }", {});
-            check_equal(valid.size(), size_t{1});
-            rulesforge::CppRhsActionScript out;
-            std::string reason;
-            check_equal(rulesforge::CppRhsActionPlanBuilder::build(valid, out, &reason), true);
-            check_equal(out.root_actions.empty(), false);
-
+        it("produces no executable program after an invalid while limit") {
             auto invalid = rulesforge::RhsParser::parse(
                 "insert Result { count = 1 } while 1 > 0 { break }", {});
             check_equal(invalid.size(), size_t{2});
             invalid.back().max_iterations = 0;
-            check_equal(rulesforge::CppRhsActionPlanBuilder::build(invalid, out, &reason), false);
-            check_equal(reason, std::string("while_limit_invalid"));
-            check_equal(out.root_actions.empty(), true);
-            check_equal(out.command_actions.empty(), true);
-            check_equal(out.condition_actions.empty(), true);
-            check_equal(out.for_actions.empty(), true);
-            check_equal(out.while_actions.empty(), true);
+            auto plan = compile_single_rule(std::move(invalid));
+            auto const& cov = plan->coverages().front();
+            check_equal(cov.compile_failed, true);
+            check_equal(cov.has_program, false);
+            check_equal(cov.lowering_errors.front(), std::string("while_limit_invalid"));
+            check(plan->command_program_for_rule(0) == nullptr);
         }
 
-        auto check_runtime_limit_rejected = [](int invalid_limit) {
-            auto actions = rulesforge::RhsParser::parse("while 0 > 1 { break }", {});
-            check_equal(actions.size(), size_t{1});
-            actions.front().max_iterations = invalid_limit;
-
+        it("rejects an uncompiled MIR program at runtime") {
             rulesforge::RhsCompiledCommandProgram program;
-            program.script.root_actions.push_back(&actions.front());
             auto session = build_session("declare Placeholder\n value: int\nend\n");
             rulesforge::RhsExecutor executor(*session);
             Token token{};
@@ -679,20 +676,11 @@ suite("RHS Control Flow") {
 
             bool threw = false;
             try {
-                executor.execute(program, token, bindings, "Corrupted While Limit");
+                executor.execute(program, token, bindings, "Uncompiled MIR Program");
             } catch (std::runtime_error const& e) {
-                threw = std::string(e.what()).find("requires positive max iterations")
-                        != std::string::npos;
+                threw = std::string(e.what()).find("not compiled") != std::string::npos;
             }
             check_equal(threw, true);
-        };
-
-        it("rejects a corrupted zero limit at runtime") {
-            check_runtime_limit_rejected(0);
-        }
-
-        it("rejects a corrupted negative limit at runtime") {
-            check_runtime_limit_rejected(-1);
         }
         it("loops until condition is false") {
             auto session = build_session(R"(

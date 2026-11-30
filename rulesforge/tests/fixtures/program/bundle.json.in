@@ -1,6 +1,6 @@
 {
   "provider": "$<TARGET_FILE_NAME:rulesforge_toad>",
-  "rules": "pricing.rfl", "signatures": "order.schema", "mode": "interpreter",
+  "rules": "pricing.rfl", "signatures": "order.schema",
   "modules": [{"name":"pricing","path":"pricing.toad"},{"name":"tax","path":"tax.toad"}],
   "bindings": [
     {"name":"pricing.calculate","module":"pricing","function":"calculate","parameters":["double"],"result":"Price"},

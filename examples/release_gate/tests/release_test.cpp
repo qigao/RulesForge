@@ -29,8 +29,4 @@ suite("Software release admission") {
         input[3].json = R"({"build":"build-7","size":-1,"rollbackMinutes":4})";
         check_throws_with(run_fixture(input), "invalid release evidence");
     }
-    it("runs the admitted risk computation in released JIT") {
-        auto repository = run_fixture(release_gate::input, RF_SCENARIO_JIT_BUNDLE);
-        check_equal(repository.get("review-7").metric, 12.0);
-    }
 }

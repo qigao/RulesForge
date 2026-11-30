@@ -42,8 +42,4 @@ suite("Finite energy dispatch optimization") {
         input[0].json = R"({"id":"site-1","model":{"demand":[6,8,4],"renewable":[2,2,2],"price":[0.1,0.5,0.2],"initialKwh":4,"capacityKwh":1,"reserveKwh":2,"finalKwh":2,"maxGridKw":6,"wearPerKwh":0.02}})";
         check_throws_with(run_fixture(input), "invalid energy model");
     }
-    it("optimizes through released Toad JIT with the same numeric result") {
-        auto repository = run_fixture(energy_dispatch::input, RF_SCENARIO_JIT_BUNDLE);
-        check_within(repository.get("dispatch-1").metric, 2.72, 1e-10);
-    }
 }

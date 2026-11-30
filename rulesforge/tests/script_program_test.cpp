@@ -204,23 +204,6 @@ suite("Toad script Program C API") {
     check_equal(window_price(push_order(first, "old", 100).get()), 20.0);
     check_equal(window_price(push_order(second, "new", 100).get()), 25.0);
   }
-  it("executes released Toad JIT while pinning script generations") {
-    Fixture f;
-    auto bundle = f.bundle;
-    auto position = bundle.find("\"interpreter\"");
-    check_not_equal(position, std::string::npos);
-    bundle.replace(position, std::strlen("\"interpreter\""), "\"jit\"");
-    write("bundle.json", bundle);
-    f.create();
-    auto first = f.session();
-    check_equal(f.run(first), 40.0);
-    write("pricing.toad",
-          "func calculate(amount){return map {total:amount+10};};export(\"calculate\");");
-    f.reload();
-    auto second = f.session();
-    check_equal(f.run(second), 50.0);
-    check_equal(f.run(first), 40.0);
-  }
   it("computes with two files and writes the result through RHS") {
     Fixture f;
     f.create();

@@ -31,9 +31,4 @@ suite("Cross-system reconciliation") {
         input[0].json = R"({"device":"meter","scale":0,"offset":0,"tolerance":0.01})";
         check_throws_with(run_fixture(input), "invalid reconciliation unit model");
     }
-    it("runs unit conversion through released Toad JIT") {
-        auto repository = run_fixture(reconciliation::input, RF_SCENARIO_JIT_BUNDLE);
-        check_equal(repository.get("check-1").metric, 0.0);
-        check_equal(repository.get("check-4").action.view(), std::string_view("CONFLICT"));
-    }
 }

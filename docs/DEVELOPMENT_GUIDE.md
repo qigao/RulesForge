@@ -181,7 +181,6 @@ end
   "provider": "librulesforge_toad.dll",
   "rules": "pricing.rfl",
   "signatures": "order.schema",
-  "mode": "interpreter",
   "modules": [
     {
       "name": "pricing",

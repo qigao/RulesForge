@@ -89,7 +89,7 @@ struct Fixture {
                      &e,
                      1,
                      {4 * 1024 * 1024, 4 * 1024 * 1024, 65536, 64, 100000, 10000, 100,
-                      128 * 1024 * 1024, 1024 * 1024, TOAD_SCRIPT_EXEC_INTERPRETER},
+                      128 * 1024 * 1024, 1024 * 1024},
                      nullptr,
                      {}};
     int status = rf_script_service_open(&service, &r);

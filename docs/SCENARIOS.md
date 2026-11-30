@@ -49,18 +49,19 @@ To select one domain:
 ctest --preset llvm-mingw-x64-release-user -R '^energy_dispatch_(test|demo\.example)$' -V --no-tests=error
 ```
 
-The energy executable can also select its explicit JIT bundle:
+To run the energy executable directly with its generated bundle:
 
 ```powershell
-./build/llvm-mingw-x64-release-user/bin/energy_dispatch_demo.exe ./build/llvm-mingw-x64-release-user/examples/energy_dispatch/bundle/bundle-jit.json
+./build/llvm-mingw-x64-release-user/bin/energy_dispatch_demo.exe ./build/llvm-mingw-x64-release-user/examples/energy_dispatch/bundle/bundle.json
 ```
 
 Each domain has the same generated deployment layout under
 `build/llvm-mingw-x64-release-user/examples/<domain>/bundle/`: schema, RFL, script,
-provider and `bundle-interpreter.json` / `bundle-jit.json`. Provider/runtime
-dependencies follow the existing [Program deployment contract](SCRIPT_PROGRAM.md).
-Changing the bundle mode selects Toad execution; core scalar MIR execution is
-unchanged. There is no automatic mode fallback.
+provider and `bundle.json`. Provider/runtime dependencies follow the existing
+[Program deployment contract](SCRIPT_PROGRAM.md). Toad CALL exports run exclusively
+on the released Toad MIR-JIT backend (`TOAD_SCRIPT_EXEC_JIT`), and core RFL scalar
+expressions and RHS control flow run on RulesForge MIR-JIT. There is no interpreter
+fallback.
 
 ## Ownership and Mock APIs
 

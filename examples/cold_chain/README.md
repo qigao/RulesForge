@@ -22,11 +22,10 @@ ctest --preset llvm-mingw-x64-release-user -R '^cold_chain_(test|demo\.example)$
 The executable also accepts a deployed bundle path:
 
 ```powershell
-./build/llvm-mingw-x64-release-user/bin/cold_chain_demo.exe ./build/llvm-mingw-x64-release-user/examples/cold_chain/bundle/bundle-interpreter.json
+./build/llvm-mingw-x64-release-user/bin/cold_chain_demo.exe ./build/llvm-mingw-x64-release-user/examples/cold_chain/bundle/bundle.json
 ```
 
-Use `bundle-jit.json` to explicitly select released Toad JIT. Every domain's
-formal test also executes its typed computation in that mode; there is no fallback.
+All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
 
 ## Expected decisions
 

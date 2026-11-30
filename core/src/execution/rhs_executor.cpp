@@ -230,19 +230,184 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
         std::map<std::string, ConstraintValue>& results;
         ~ScriptFrame() { results.clear(); if (scripts) scripts->end_rhs(); }
     } script_frame{scripts_, script_results_};
-    break_requested_ = false;
-    continue_requested_ = false;
 
     callback_.begin_rhs_transaction();
     bool committed = false;
 
     try {
-        if (command_program.script.root_actions.empty()) {
+        if (command_program.entry == nullptr) {
             g_cpp_action_plan_error_count.fetch_add(1, std::memory_order_relaxed);
-            throw std::runtime_error("RHS C++ action plan did not produce executable actions");
+            throw std::runtime_error("RHS MIR program is not compiled");
         }
 
-        execute_actions(command_program.script.root_actions);
+        struct ActiveForLoop {
+            std::string iter_var;
+            std::vector<::Fact*> items;
+            std::optional<::Fact*> saved_binding;
+        };
+        std::vector<ActiveForLoop> for_stack;
+        struct ForStackGuard {
+            std::map<std::string, ::Fact*>& target;
+            std::vector<ActiveForLoop>& stack;
+            ~ForStackGuard() {
+                while (!stack.empty()) {
+                    auto active = std::move(stack.back());
+                    stack.pop_back();
+                    if (active.saved_binding.has_value()) {
+                        target[active.iter_var] = *active.saved_binding;
+                    } else {
+                        target.erase(active.iter_var);
+                    }
+                }
+            }
+        } for_guard{temp_bindings_, for_stack};
+
+        std::vector<std::map<std::string, ConstraintValue>> scope_stack;
+        std::optional<ConstraintValue> active_switch_value;
+        RhsMirFrame frame{};
+
+        for (;;) {
+            auto const status = static_cast<RhsMirStatus>(command_program.entry(&frame));
+            if (status == RhsMirStatus::Done) {
+                break;
+            }
+            if (status == RhsMirStatus::WhileLimitExceeded) {
+                throw std::runtime_error("RHS while loop hit max iterations");
+            }
+            if (status != RhsMirStatus::HostRequest) {
+                throw std::logic_error("Invalid MIR RHS execution status");
+            }
+
+            switch (static_cast<RhsHostRequest>(frame.request)) {
+                case RhsHostRequest::ExecCommand: {
+                    auto const idx = static_cast<std::size_t>(frame.index);
+                    if (idx >= command_program.commands.size()) {
+                        throw std::logic_error("MIR RHS command index out of range");
+                    }
+                    execute_command(*command_program.commands[idx]);
+                    break;
+                }
+                case RhsHostRequest::EvalCondition: {
+                    auto const idx = static_cast<std::size_t>(frame.index);
+                    if (idx >= command_program.conditions.size()) {
+                        throw std::logic_error("MIR RHS condition index out of range");
+                    }
+                    auto const& cond = *command_program.conditions[idx];
+                    auto t0 = std::chrono::steady_clock::now();
+                    auto simple_value = evaluate_simple_rhs_condition(cond);
+                    if (!simple_value) {
+                        g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
+                        char const* kind = frame.arg != 0 ? "while" : "if";
+                        throw std::runtime_error(
+                            std::string("RHS ") + kind + " condition has no scalar value: "
+                            + cond.expression_string());
+                    }
+                    auto t1 = std::chrono::steady_clock::now();
+                    g_condition_eval_us.fetch_add(
+                        static_cast<uint64_t>(
+                            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()),
+                        std::memory_order_relaxed);
+                    g_expression_exec_count.fetch_add(1, std::memory_order_relaxed);
+                    frame.flag = *simple_value ? 1 : 0;
+                    break;
+                }
+                case RhsHostRequest::EvalSwitchExpr: {
+                    auto const idx = static_cast<std::size_t>(frame.index);
+                    if (idx >= command_program.switch_actions.size()) {
+                        throw std::logic_error("MIR RHS switch index out of range");
+                    }
+                    auto const& action = *command_program.switch_actions[idx];
+                    auto switch_value = evaluate_scalar_value(*action.switch_expr);
+                    if (!switch_value) {
+                        g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
+                        throw std::runtime_error("RHS switch expression has no scalar value: "
+                                                 + action.switch_expr->expression_string());
+                    }
+                    active_switch_value = std::move(*switch_value);
+                    break;
+                }
+                case RhsHostRequest::EvalSwitchCase: {
+                    auto const idx = static_cast<std::size_t>(frame.index);
+                    auto const case_idx = static_cast<std::size_t>(frame.arg);
+                    if (idx >= command_program.switch_actions.size()
+                        || !active_switch_value.has_value()) {
+                        throw std::logic_error("MIR RHS switch case state invalid");
+                    }
+                    auto const& action = *command_program.switch_actions[idx];
+                    if (case_idx >= action.switch_cases.size()) {
+                        throw std::logic_error("MIR RHS switch case index out of range");
+                    }
+                    auto const& switch_case = action.switch_cases[case_idx];
+                    auto case_value = evaluate_scalar_value(*switch_case.value);
+                    if (!case_value) {
+                        g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
+                        throw std::runtime_error("RHS switch case expression has no scalar value: "
+                                                 + switch_case.value->expression_string());
+                    }
+                    frame.flag = values_equal_for_switch(*active_switch_value, *case_value) ? 1 : 0;
+                    break;
+                }
+                case RhsHostRequest::EnterFor: {
+                    auto const idx = static_cast<std::size_t>(frame.index);
+                    if (idx >= command_program.for_actions.size()) {
+                        throw std::logic_error("MIR RHS for action index out of range");
+                    }
+                    auto const& action = *command_program.for_actions[idx];
+                    auto items = collect_for_items(action);
+                    frame.flag = static_cast<int64_t>(items.size());
+                    if (!items.empty()) {
+                        std::optional<::Fact*> saved;
+                        if (auto it = temp_bindings_.find(action.iter_var); it != temp_bindings_.end()) {
+                            saved = it->second;
+                        }
+                        for_stack.push_back(ActiveForLoop{action.iter_var, std::move(items), saved});
+                    }
+                    break;
+                }
+                case RhsHostRequest::BindForItem: {
+                    if (for_stack.empty()) {
+                        throw std::logic_error("MIR RHS for binding stack underflow");
+                    }
+                    auto const item_idx = static_cast<std::size_t>(frame.arg);
+                    auto const& active = for_stack.back();
+                    if (item_idx >= active.items.size()) {
+                        throw std::logic_error("MIR RHS for item index out of range");
+                    }
+                    temp_bindings_[active.iter_var] = active.items[item_idx];
+                    break;
+                }
+                case RhsHostRequest::ExitFor: {
+                    if (for_stack.empty()) {
+                        throw std::logic_error("MIR RHS for exit stack underflow");
+                    }
+                    auto active = std::move(for_stack.back());
+                    for_stack.pop_back();
+                    if (active.saved_binding.has_value()) {
+                        temp_bindings_[active.iter_var] = *active.saved_binding;
+                    } else {
+                        temp_bindings_.erase(active.iter_var);
+                    }
+                    break;
+                }
+                case RhsHostRequest::EnterScope: {
+                    scope_stack.push_back(script_results_);
+                    break;
+                }
+                case RhsHostRequest::PopScopes: {
+                    auto const count = static_cast<std::size_t>(frame.index);
+                    if (count == 0 || count > scope_stack.size()) {
+                        throw std::logic_error("Invalid MIR RHS scope pop count");
+                    }
+                    auto const target_size = scope_stack.size() - count;
+                    script_results_.swap(scope_stack[target_size]);
+                    scope_stack.resize(target_size);
+                    break;
+                }
+                default:
+                    throw std::logic_error("Invalid MIR RHS host request");
+            }
+        }
+
         callback_.end_rhs_transaction(true);
         committed = true;
         g_cpp_action_plan_exec_count.fetch_add(1, std::memory_order_relaxed);
@@ -263,32 +428,7 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
     temp_bindings_.clear();
 }
 
-void RhsExecutor::execute_actions(std::vector<CompiledAction const*> const& actions) {
-    for (auto const* action : actions) {
-        if (action == nullptr || break_requested_ || continue_requested_) {
-            return;
-        }
-        execute_action(*action);
-    }
-}
-
-void RhsExecutor::execute_actions(std::vector<CompiledAction> const& actions) {
-    struct ResultScope {
-        std::map<std::string, ConstraintValue>& values;
-        std::map<std::string, ConstraintValue> outer;
-        ~ResultScope() { values.swap(outer); }
-    } result_scope{script_results_, script_results_};
-    for (auto const& action : actions) {
-        if (break_requested_ || continue_requested_) {
-            return;
-        }
-        execute_action(action);
-    }
-}
-
-void RhsExecutor::execute_action(CompiledAction const& action) {
-    if (break_requested_ || continue_requested_) return;
-
+void RhsExecutor::execute_command(CompiledAction const& action) {
     switch (action.type) {
         case RhsActionType::CALL: {
             if (!scripts_ || action.script_binding_index == SIZE_MAX)
@@ -319,150 +459,8 @@ void RhsExecutor::execute_action(CompiledAction const& action) {
         case RhsActionType::SET_FOCUS:
             execute_set_focus(action);
             break;
-        case RhsActionType::IF: {
-            if (!action.condition) {
-                throw std::runtime_error("RHS if action is missing a condition");
-            }
-            auto t0 = std::chrono::steady_clock::now();
-            auto simple_value = evaluate_simple_rhs_condition(*action.condition);
-            if (!simple_value) {
-                g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
-                throw std::runtime_error("RHS if condition has no scalar value: "
-                                         + action.condition->expression_string());
-            }
-            auto t1 = std::chrono::steady_clock::now();
-            g_condition_eval_us.fetch_add(
-                static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()),
-                std::memory_order_relaxed);
-            g_expression_exec_count.fetch_add(1, std::memory_order_relaxed);
-            execute_actions(*simple_value ? action.then_actions : action.else_actions);
-            break;
-        }
-        case RhsActionType::SWITCH: {
-            if (!action.switch_expr) {
-                throw std::runtime_error("RHS switch action is missing an expression");
-            }
-            auto switch_value = evaluate_scalar_value(*action.switch_expr);
-            if (!switch_value) {
-                g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
-                throw std::runtime_error("RHS switch expression has no scalar value: "
-                                         + action.switch_expr->expression_string());
-            }
-            bool matched = false;
-            SwitchCase const* default_case = nullptr;
-            for (auto const& switch_case : action.switch_cases) {
-                if (switch_case.is_default) {
-                    default_case = &switch_case;
-                    continue;
-                }
-                if (!switch_case.value) {
-                    throw std::runtime_error("RHS switch case is missing a comparison value");
-                }
-                auto case_value = evaluate_scalar_value(*switch_case.value);
-                if (!case_value) {
-                    g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
-                    throw std::runtime_error("RHS switch case expression has no scalar value: "
-                                             + switch_case.value->expression_string());
-                }
-                if (values_equal_for_switch(*switch_value, *case_value)) {
-                    execute_actions(switch_case.actions);
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched && default_case != nullptr) {
-                execute_actions(default_case->actions);
-            }
-            break;
-        }
-        case RhsActionType::FOR:
-        {
-            auto items = collect_for_items(action);
-            for (auto* item : items) {
-                std::map<std::string, ::Fact*> restored_bindings;
-                std::vector<std::string> erased_bindings;
-                auto it = temp_bindings_.find(action.iter_var);
-                if (it != temp_bindings_.end()) {
-                    restored_bindings.emplace(action.iter_var, it->second);
-                } else {
-                    erased_bindings.push_back(action.iter_var);
-                }
-                temp_bindings_[action.iter_var] = item;
-
-                struct ForTempBindingRestore {
-                    std::map<std::string, ::Fact*>& target;
-                    std::map<std::string, ::Fact*> const& restored;
-                    std::vector<std::string> const& erased;
-
-                    ~ForTempBindingRestore() {
-                        for (auto const& binding : restored) {
-                            target[binding.first] = binding.second;
-                        }
-                        for (auto const& name : erased) {
-                            target.erase(name);
-                        }
-                    }
-                } restore{temp_bindings_, restored_bindings, erased_bindings};
-
-                execute_actions(action.body_actions);
-                if (break_requested_) {
-                    break_requested_ = false;
-                    break;
-                }
-                if (continue_requested_) {
-                    continue_requested_ = false;
-                }
-            }
-            break;
-        }
-        case RhsActionType::WHILE:
-        {
-            if (!action.condition) {
-                throw std::runtime_error("RHS while action is missing a condition");
-            }
-            if (action.max_iterations <= 0) {
-                throw std::runtime_error("RHS while loop requires positive max iterations");
-            }
-            int iterations = 0;
-            while (true) {
-                auto t0 = std::chrono::steady_clock::now();
-                auto simple_value = evaluate_simple_rhs_condition(*action.condition);
-                if (!simple_value) {
-                    g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
-                    throw std::runtime_error("RHS while condition has no scalar value: "
-                                             + action.condition->expression_string());
-                }
-                auto t1 = std::chrono::steady_clock::now();
-                g_condition_eval_us.fetch_add(
-                    static_cast<uint64_t>(
-                        std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()),
-                    std::memory_order_relaxed);
-                g_expression_exec_count.fetch_add(1, std::memory_order_relaxed);
-                if (!*simple_value) {
-                    break;
-                }
-                if (iterations >= action.max_iterations) {
-                    throw std::runtime_error("RHS while loop hit max iterations");
-                }
-                ++iterations;
-                execute_actions(action.body_actions);
-                if (break_requested_) {
-                    break_requested_ = false;
-                    break;
-                }
-                if (continue_requested_) {
-                    continue_requested_ = false;
-                }
-            }
-            break;
-        }
-        case RhsActionType::BREAK:
-            break_requested_ = true;
-            break;
-        case RhsActionType::CONTINUE:
-            continue_requested_ = true;
-            break;
+        default:
+            throw std::logic_error("Non-command action dispatched to MIR RHS command host");
     }
 }
 

@@ -1,6 +1,6 @@
 {
   "provider":"$<TARGET_FILE_NAME:rulesforge_toad>",
-  "rules":"maintenance.rfl", "signatures":"maintenance.schema", "mode":"interpreter",
+  "rules":"maintenance.rfl", "signatures":"maintenance.schema",
   "native_modules":[{"path":"$<TARGET_FILE_NAME:maintenance_math>"}],
   "modules":[{"name":"signal","path":"signal.toad"},{"name":"decision","path":"decision.toad"}],
   "bindings":[

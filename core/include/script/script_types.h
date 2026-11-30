@@ -25,7 +25,6 @@ typedef struct rf_script_limits {
   uint32_t recursion;
   size_t retained_bytes;
   size_t stack_bytes;
-  toad_script_execution_mode_t mode;
 } rf_script_limits;
 
 typedef struct rf_script_diagnostic {

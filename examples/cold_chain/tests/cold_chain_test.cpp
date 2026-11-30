@@ -34,8 +34,4 @@ suite("Cold chain exposure decisions") {
         input[1].json = R"({"id":"r1","shipment":"cargo-1","temperature":5,"minutes":0,"processed":false})";
         check_throws_with(run_fixture(input), "interval duration must be positive");
     }
-    it("runs window calculations in Toad JIT mode") {
-        auto repository = run_fixture(cold_chain::input, RF_SCENARIO_JIT_BUNDLE);
-        check_equal(repository.get("review-2").metric, 10.0);
-    }
 }

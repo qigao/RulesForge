@@ -22,11 +22,10 @@ ctest --preset llvm-mingw-x64-release-user -R '^energy_dispatch_(test|demo\.exam
 The executable also accepts a deployed bundle path:
 
 ```powershell
-./build/llvm-mingw-x64-release-user/bin/energy_dispatch_demo.exe ./build/llvm-mingw-x64-release-user/examples/energy_dispatch/bundle/bundle-interpreter.json
+./build/llvm-mingw-x64-release-user/bin/energy_dispatch_demo.exe ./build/llvm-mingw-x64-release-user/examples/energy_dispatch/bundle/bundle.json
 ```
 
-Use `bundle-jit.json` to explicitly select released Toad JIT. Every domain's
-formal test also executes its typed computation in that mode; there is no fallback.
+All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
 
 ## Expected decisions
 

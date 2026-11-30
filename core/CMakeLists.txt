@@ -25,7 +25,7 @@ add_library(${RULESFORGE_ENGINE_TARGET} OBJECT ${SOURCES})
 target_link_libraries(
     ${RULESFORGE_ENGINE_TARGET}
     PUBLIC rfl_parser Salts::Core Threads::Threads Toad::Script
-    PRIVATE CMeta::CSTL Salts::DataBind CMeta::ACE Salts::JsonParser
+    PRIVATE CMeta::CSTL Salts::DataBind CMeta::ACE Salts::JsonParser MIR::MIR
 )
 target_include_directories(
     ${RULESFORGE_ENGINE_TARGET}

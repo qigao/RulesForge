@@ -34,8 +34,4 @@ suite("Manufacturing operation routing") {
         input[8].json = R"({"id":"cut-fast","skill":"cutting","speed":0,"hourlyCost":18,"rank":2,"available":true})";
         check_throws_with(run_fixture(input), "invalid routing cost model");
     }
-    it("executes typed cost calculations with Toad JIT") {
-        auto repository = run_fixture(production_routing::input, RF_SCENARIO_JIT_BUNDLE);
-        check_equal(repository.get("plan-cut").metric, 42.0);
-    }
 }

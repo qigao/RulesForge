@@ -31,8 +31,4 @@ suite("Service entitlement and plan selection") {
         input[2].json = R"({"id":"basic","region":"CN","baseCents":1000,"includedUnits":100,"unitCents":1000001,"creditCents":0,"rank":1,"offered":true})";
         check_throws_with(run_fixture(input), "tariff outside exact integer model");
     }
-    it("retains the same price in released Toad JIT") {
-        auto repository = run_fixture(service_entitlements::input, RF_SCENARIO_JIT_BUNDLE);
-        check_equal(repository.get("quote-1").metric, 2300.0);
-    }
 }

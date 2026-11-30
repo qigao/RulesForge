@@ -1,6 +1,6 @@
 {
   "provider":"$<TARGET_FILE_NAME:rulesforge_toad>",
-  "rules":"boiler.rfl", "signatures":"boiler.schema", "mode":"interpreter",
+  "rules":"boiler.rfl", "signatures":"boiler.schema",
   "native_modules":[
     {"path":"$<TARGET_FILE_NAME:boiler_physics>"},
     {"path":"$<TARGET_FILE_NAME:boiler_statistics>"},
