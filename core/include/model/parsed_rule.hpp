@@ -115,11 +115,9 @@ struct ParsedRule {
   std::optional<std::string> activation_group; // P1 FIX: activation-group attribute
   std::optional<ParsedTimer> timer;
   std::vector<std::vector<ParsedPattern>> condition_groups;
-  std::string rhs_code;
-  size_t rhs_start_line = 0;
   std::string source_package;
   std::vector<std::string> source_imports;
-  // Native RHS execution
+  // Action tree parsed once from the original token stream, then semantically bound.
   std::vector<CompiledAction> compiled_actions;
   // Assigned by KnowledgeBase after inheritance lowering. OR terminals share
   // their owning rule's plan. This index belongs
