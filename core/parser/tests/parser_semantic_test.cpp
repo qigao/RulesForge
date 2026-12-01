@@ -101,7 +101,7 @@ suite("Semantic Analysis") {
         check(result.success);
         if (!result.success) return;
         auto const& patterns = result.state.parsed_rules[0].condition_groups[0];
-        auto const& alias = patterns[0].constraint_root->children[0]->constraint;
+        auto const& alias = patterns[0].constraint_root->constraint;
         auto const id = alias.field_binding_id;
         check(id != rulesforge::invalid_binding_id);
         auto const& constraints = patterns[1].constraint_root->children;
