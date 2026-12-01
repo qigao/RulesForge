@@ -5,6 +5,7 @@
 #include "execution/runtime_predicate.hpp"
 #include "rete/compiler/lhs_access_plan.hpp"
 #include "model/parsed_eval.hpp"
+#include "expression_descriptor.hpp"
 #include <algorithm>
 #include <iosfwd>
 #include <map>
@@ -41,6 +42,12 @@ std::string trim_ascii_copy(std::string value);
 // These lowerers are called only while constructing the immutable network.
 LhsFieldAccess lower_lhs_field(
     std::string const& binding, std::string const& field,
+    std::map<std::string, int> const* bindings,
+    std::map<std::string, std::string> const* scalar_fields = nullptr,
+    std::map<std::string, std::string> const* candidate_bindings = nullptr,
+    bool allow_candidate_field = true);
+LhsFieldAccess lower_lhs_variable(
+    ExpressionDescriptor::Variable const& variable,
     std::map<std::string, int> const* bindings,
     std::map<std::string, std::string> const* scalar_fields = nullptr,
     std::map<std::string, std::string> const* candidate_bindings = nullptr,
