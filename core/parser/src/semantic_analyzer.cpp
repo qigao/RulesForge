@@ -46,7 +46,7 @@ BindingShape binding_shape(SymbolInfo const& info, SemanticAnalyzer& analyzer,
                            ParsedRule const& rule) {
   auto const& pattern = *info.pattern;
   if (info.source_field_of_binding) {
-    auto const& path = info.source_field_of_binding->second;
+    auto const& path = *info.source_field_of_binding;
     return {BindingKind::Field, pattern.fact_type, path,
             analyzer.resolve_field_path(pattern.fact_type, path, rule)};
   }
@@ -104,7 +104,6 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
   // Get context from the pattern object directly
   SourcePosition const& pos = pattern.pos;
   std::string const& fact_type = pattern.fact_type;
-  std::string const& fact_binding = pattern.binding;
 
   if (node->type == NodeType::LEAF) {
     auto& constraint = node->constraint;
@@ -122,7 +121,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
                   constraint.left_field);
         constraint.field_binding_id = analyzer.allocate_binding_id();
         new_symbols[*constraint.field_binding] = SymbolInfo {
-            &pattern, depth, {{fact_binding, constraint.left_field}}, constraint.field_binding_id};
+            &pattern, depth, constraint.left_field, constraint.field_binding_id};
       }
     }
     if (!fact_type.empty() && !constraint.left_field.empty() &&
@@ -140,7 +139,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     auto validate_bound_path = [&](SymbolInfo const& info, std::string const& field) {
       auto path = field;
       if (info.source_field_of_binding) {
-        path = info.source_field_of_binding->second;
+        path = *info.source_field_of_binding;
         if (field != "this") path += "." + field;
       }
       if (!analyzer.resolve_field_path(info.pattern->fact_type, path, rule)) {
@@ -774,7 +773,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
               if (info.pattern != arg.source_pattern.get()) declaration = info.id;
               type = info.pattern->fact_type;
               if (info.source_field_of_binding) {
-                resolved_field = info.source_field_of_binding->second;
+                resolved_field = *info.source_field_of_binding;
                 if (field != "this") resolved_field += "." + field;
               }
             }
@@ -809,7 +808,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
           auto const& info = source->second;
           auto path = arg.source_field;
           if (info.source_field_of_binding) {
-            path = info.source_field_of_binding->second;
+            path = *info.source_field_of_binding;
             if (arg.source_field != "this") path += "." + arg.source_field;
           }
           auto leaf = resolve_field_path(info.pattern->fact_type, path, rule);
@@ -901,7 +900,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
       auto const& info = symbol->second;
       auto path = field;
       if (info.source_field_of_binding) {
-        path = info.source_field_of_binding->second;
+        path = *info.source_field_of_binding;
         if (field != "this") path += "." + field;
       }
       if (!resolve_field_path(info.pattern->fact_type, path, rule)) {
