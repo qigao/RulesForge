@@ -22,12 +22,13 @@ public:
         std::span<RflToken const> tokens,
         StructuredError& error);
 
-    // Check a parsed tree against the enclosing rule's semantic scope.
+    // Bind one action tree and emit its canonical match-ID order.
     static std::optional<StructuredError> bind_actions(
         std::vector<CompiledAction>& actions,
         RhsBindingScope const& bindings,
         std::unordered_set<std::string> const& occupied_bindings,
-        std::unordered_set<std::string> const& globals);
+        std::unordered_set<std::string> const& globals,
+        std::vector<std::string>& match_names);
 
 private:
     struct Token {
