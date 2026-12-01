@@ -228,6 +228,18 @@ LhsFieldAccess lower_lhs_field(
     return result;
 }
 
+LhsFieldAccess lower_lhs_variable(
+    ExpressionDescriptor::Variable const& variable,
+    std::map<std::string, int> const* bindings,
+    std::map<std::string, std::string> const* scalar_fields,
+    std::map<std::string, std::string> const* candidate_bindings,
+    bool allow_candidate_field) {
+    if (variable.lhs_candidate_field)
+        return lower_lhs_field({}, *variable.lhs_candidate_field, nullptr);
+    return lower_lhs_field(variable.binding, variable.field,
+        bindings, scalar_fields, candidate_bindings, allow_candidate_field);
+}
+
 LhsExpressionPlan lower_lhs_expression(
     std::shared_ptr<ExpressionDescriptor> program,
     std::map<std::string, int> const* bindings,
@@ -238,7 +250,7 @@ LhsExpressionPlan lower_lhs_expression(
     auto ast = program->inspect_ast();
     result.accesses.reserve(ast.variables->size());
     for (auto const& variable : *ast.variables) {
-        result.accesses.push_back(lower_lhs_field(variable.binding, variable.field,
+        result.accesses.push_back(lower_lhs_variable(variable,
             bindings, scalar_fields, candidate_bindings, allow_candidate_field));
     }
     result.program = std::move(program);
