@@ -65,6 +65,8 @@ public:
     std::vector<std::string> const& variables() const;
     std::string const& expression_string() const;
     ScalarAstView inspect_ast() const;
+    size_t structural_hash() const;
+    bool structurally_equal(ExpressionDescriptor const& other) const;
     static std::shared_ptr<ExpressionDescriptor> compile_required(std::string const& expr);
     // Synchronous, reentrant execution. Native code returns an explicit host
     // request before invoking any allocating/throwing operation, then resumes.
