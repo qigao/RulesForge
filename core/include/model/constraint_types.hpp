@@ -316,4 +316,5 @@ struct ParsedEnum {
   std::vector<ParsedEnumMember> values;
   std::map<std::string, std::string> annotations;
   std::string source_package;
+  SourcePosition pos;
 };
