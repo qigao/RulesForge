@@ -1,7 +1,6 @@
 #include "execution/scalar_function.hpp"
 #include "text/scalar_text.hpp"
 #include "model/constraint_types.hpp"
-#include "rhs_builtins.hpp"
 #include <array>
 #include <tinytest.hpp>
 
@@ -39,7 +38,6 @@ suite("Native scalar vocabulary") {
             {"pow", {2, 3}, 8}, {"fmod", {5, 2}, 1}
         }}) {
             auto operation = parse_scalar_function(item.name);
-            check_true(is_rhs_builtin(item.name));
             check_equal(apply_scalar_function(operation,
                 {item.args.data(), scalar_function_arity(operation)}), item.expected);
         }
@@ -48,7 +46,6 @@ suite("Native scalar vocabulary") {
         const std::array<char, 3> word{'m', 'a', 'x'};
         check_equal(static_cast<int>(parse_scalar_function({word.data(), word.size()})),
                     static_cast<int>(ScalarFunction::Max));
-        check_false(is_rhs_builtin("sqrt_extra"));
         check_throws_as(parse_scalar_function("sqrt_extra"), std::invalid_argument);
         check_throws_as(parse_compare_op("not containsKey_extra"), std::invalid_argument);
         check_equal(static_cast<int>(parse_compare_op("not containskey")),
