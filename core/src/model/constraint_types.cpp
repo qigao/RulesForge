@@ -21,6 +21,7 @@ TypeParameter& TypeParameter::operator=(TypeParameter const& other) {
 
 ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
     : field_binding(other.field_binding),
+      field_binding_id(other.field_binding_id),
       left_binding(other.left_binding),
       left_field(other.left_field),
       op(other.op),
@@ -36,6 +37,7 @@ ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
 ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
     if (this != &other) {
         field_binding = other.field_binding;
+        field_binding_id = other.field_binding_id;
         left_binding = other.left_binding;
         left_field = other.left_field;
         op = other.op;
