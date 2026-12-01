@@ -8,7 +8,7 @@ class TerminalNode : public ReteNode {
 public:
   static constexpr NodeKind Kind = NodeKind::Terminal;
   TerminalNode() : ReteNode(NodeKind::Terminal) {}
-  TerminalNode(ParsedRule const &rule, std::map<std::string, int> bindings);
+  TerminalNode(ParsedRule const &rule, rulesforge::RhsBindingLayout bindings);
   void left_activate(StatefulSession &, Token const &) override;
   void left_activate_batch(StatefulSession &, std::vector<Token> &) override;
 
@@ -28,7 +28,7 @@ private:
   std::string rule_name;
   ParsedRule const *cached_rule_ =
       nullptr; // Cached pointer — avoids find_rule_by_name per activation
-  std::map<std::string, int> binding_to_token_idx;
+  rulesforge::RhsBindingLayout rhs_bindings_;
 };
 
 class QueryTerminalNode : public ReteNode {
