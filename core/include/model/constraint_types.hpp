@@ -169,7 +169,6 @@ struct ParsedConstraint {
   std::optional<ConstraintValue> right_literal;
   // Canonical owner and field path. Empty owner selects the current candidate.
   std::optional<std::pair<std::string, std::string>> right_bound_field;
-  std::vector<PathSegment> cached_right_field_path; // Optimization: parsed path for RHS binding
   std::optional<std::vector<ConstraintValue>> right_value_list;
   std::optional<ParsedTemporalConstraint> temporal_constraint;
   std::shared_ptr<rulesforge::ExpressionDescriptor> right_arith_program;
