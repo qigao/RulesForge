@@ -45,9 +45,9 @@ element        = pattern | "not" pattern | "exists" pattern
                | "forall" "(" pattern "," pattern { "," pattern } ")"
                | "eval" "(" expr ")" | query_call ;
 pattern        = [ VARIABLE ":" ] type "(" [ constraints ] ")" [ source ] ;
-constraints    = constraint { "&&" constraint } ;
-constraint     = VARIABLE ":" path | expr ;
-source         = [ window ] [ entry ] | "from" ( aggregate | collection | unnest ) ;
+constraints    = binding_constraint { "&&" binding_constraint } [ "&&" expr ] | expr ;
+binding_constraint = VARIABLE ":" path ;
+source         = window [ entry ] | entry | "from" ( aggregate | collection | unnest ) ;
 window         = "over" "window" ":" ( "time" "(" DURATION ")" | "length" "(" INTEGER ")" ) ;
 entry          = "from" "entry-point" STRING ;
 source_pattern = [ VARIABLE ":" ] qname "(" [ constraints ] ")" [ window ] [ entry ] ;
@@ -65,7 +65,7 @@ actions        = { action } ;
 action         = "insert" qname assignments | "insertLogical" qname assignments
                | "update" VARIABLE assignments | "retract" VARIABLE
                | "call" STRING "(" [ arguments ] ")" "into" VARIABLE
-               | "if" expr "{" actions "}" [ "else" ( "{" actions "}" | if_action ) ]
+               | if_action
                | "halt" | "setFocus" "(" STRING ")" ;
 if_action      = "if" expr "{" actions "}" [ "else" ( "{" actions "}" | if_action ) ] ;
 assignments    = "{" [ assignment { "," assignment } ] "}" ;
@@ -92,7 +92,7 @@ path           = ( IDENT | VARIABLE | "this" )
 literal        = INTEGER | DOUBLE | STRING | boolean | "nil" ;
 ```
 
-Implementation note: nullable source suffix must be represented exactly once (factor it into the pattern rather than introducing two empty productions). Constraint conjunction and expression conjunction share the same operator; parse a field binding only at the top level of a pattern constraint, never beneath Boolean OR/negation. The expression grammar is shared by constraints, eval, aggregate arguments, query arguments, assignments and if. The typed resolver distinguishes `Type.Member` enum references from field paths; no string-based heuristic. Built-ins such as `has_flag` use ordinary call expressions, not extra grammar productions.
+Implementation note: source suffix is optional only at its call site; source itself is nonempty. A pattern may start with one or more inline field bindings, joined by &&, followed by one optional Boolean expression. Binding declarations must precede the predicate, refer to a field of the current candidate, and never appear beneath Boolean OR/negation. This keeps Boolean precedence within the shared expression grammar and prevents ambiguous conjunction splitting. The expression grammar is shared by constraints, eval, aggregate arguments, query arguments, assignments and if. The typed resolver distinguishes `Type.Member` enum references from field paths; no string-based heuristic. Built-ins such as `has_flag` use ordinary call expressions, not extra grammar productions.
 
 ## 4. Static semantics and evaluation
 
@@ -169,7 +169,7 @@ The example requires Customer/Order in order.schema and an explicitly bound pric
 | import "x.schema" | import schema "x.schema" |
 | Optional ;, alternate quote/comment/case variants | Canonical lexical contract above |
 | Empty pattern without parentheses | Type() |
-| Pattern comma / word and / inner word or | && / pipe-pipe |
+| Pattern comma / word and / inner word or | && / logical OR operator |
 | Separate eval arithmetic parser | eval using the common expression AST |
 | modify/setter translation | update $fact { field = expr } |
 | Bare enum names, dollar-prefixed string inference | Qualified enum reference; distinct literal and binding nodes |
@@ -218,7 +218,7 @@ Parse once, analyze once, compile once. Distinguish AST from typed IR and runtim
 | DSL.2 | One token stream and direct action parsing; remove raw CODE_CHUNK/modify translation. Verify strings/comments containing end/modify, literal "$name", token boundaries, escaped strings, minus spacing, exact diagnostic positions. Migrate affected fixtures. |
 | DSL.3 | Typed expression AST consumed by RETE/MIR/action/query/aggregate lowering. Verify literal-first arithmetic, precedence, unary INT64_MIN, short circuit, checked overflow, type errors, absence of partial-parse acceptance. Remove redundant lexers/parsers and source round trips. |
 | DSL.4 | Typed symbol/field/enum resolution and logical binding IDs. Verify reversed OR slot order, missing or differently typed branch binding, nonescaping quantified bindings, nested generics and duplicate/unknown symbols with real match/RHS outcomes. |
-| DSL.5 | Remove procedural RHS, globals, inheritance and obsolete agenda/timer syntax after migrating real examples and editor snippets. Verify Toad signature/result, transactional rollback, logical retraction and a representative migrated scenario through public C ABI. |
+| DSL.5 | Remove procedural RHS, globals, inheritance and obsolete timer/duration syntax after migrating real examples and editor snippets. Verify Toad signature/result, transactional rollback, logical retraction and a representative migrated scenario through public C ABI. |
 | DSL.6 | Typed query input/output, aggregation, temporal/window semantics. Verify query join rows/identity, empty aggregates, boundaries, out-of-order/late events, expiration, multiple justifications and replay; retain quotas. |
 | DSL.7 | One compiler frontend; verify same workspace, source spans and error outcomes from file/memory/HTTP and CSV-generated canonical RFL. Verify script admission is not bypassed. |
 | DSL.8 | Complete migration of examples/docs/formal tests. Delete obsolete paths, aliases and synthetic tests of removed behavior. Existing native CI and relevant scenario suites validate exact head; record any unsupported platform or skipped check. |
