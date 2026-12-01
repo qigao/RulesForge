@@ -43,7 +43,6 @@ enum class TokenType : uint8_t {
     TK_PACKAGE,
     TK_IMPORT,
     TK_OR,
-    TK_MODIFY,
     TK_NIL,
     TK_TRUE,
     TK_FALSE,
@@ -114,8 +113,11 @@ enum class TokenType : uint8_t {
     TK_DOLLAR,      // $
     TK_HASH,        // #
 
-    // --- RHS special ---
-    TK_CODE_CHUNK,
+    // --- Action punctuation ---
+    TK_ASSIGN,
+    TK_MOD,
+    TK_CARET,
+    TK_QUESTION,
 
     // --- Control ---
     TK_EOF,
@@ -173,7 +175,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_PACKAGE:          return "PACKAGE";
         case TokenType::TK_IMPORT:           return "IMPORT";
         case TokenType::TK_OR:               return "OR";
-        case TokenType::TK_MODIFY:           return "MODIFY";
         case TokenType::TK_NIL:              return "NIL";
         case TokenType::TK_TRUE:             return "TRUE";
         case TokenType::TK_FALSE:            return "FALSE";
@@ -233,7 +234,10 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_AT:               return "@";
         case TokenType::TK_DOLLAR:           return "$";
         case TokenType::TK_HASH:             return "#";
-        case TokenType::TK_CODE_CHUNK:       return "CODE_CHUNK";
+        case TokenType::TK_ASSIGN:           return "=";
+        case TokenType::TK_MOD:              return "%";
+        case TokenType::TK_CARET:            return "^";
+        case TokenType::TK_QUESTION:         return "?";
         case TokenType::TK_EOF:              return "EOF";
         case TokenType::TK_ERROR:            return "ERROR";
     }

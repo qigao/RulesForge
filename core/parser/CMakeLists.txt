@@ -10,7 +10,7 @@ set(PARSER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/parser)
 set(PARSER_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/parser_gen)
 file(MAKE_DIRECTORY ${PARSER_GEN_DIR})
 
-foreach(lexer rfl_lexer rhs_lexer native_words scalar_lexer)
+foreach(lexer rfl_lexer native_words scalar_lexer)
 add_custom_command(
     OUTPUT ${PARSER_GEN_DIR}/${lexer}.cpp
     COMMAND ${RE2C_EXECUTABLE} -W --no-debug-info -o
@@ -46,7 +46,6 @@ source_group(TREE ${CMAKE_SOURCE_DIR}/core/src/model PREFIX model FILES ${MODEL_
 # Parser library sources (only lexer + grammar + impl, no high-level API)
 set(PARSER_SOURCES
     ${PARSER_GEN_DIR}/rfl_lexer.cpp
-    ${PARSER_GEN_DIR}/rhs_lexer.cpp
     ${PARSER_GEN_DIR}/native_words.cpp
     ${PARSER_GEN_DIR}/scalar_lexer.cpp
     ${PARSER_GEN_DIR}/rfl_grammar_lemon.c

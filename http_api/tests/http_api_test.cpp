@@ -231,7 +231,8 @@ suite("RulesForgeHttpApi") {
             check(reply.status == SALTS_OK);
             check(reply.http_status == 200u);
             check(reply.body.find("\"kind\":\"RULE\"") != std::string::npos);
-            check(reply.body.find("\"kind\":\"CODE_CHUNK\"") != std::string::npos);
+            check(reply.body.find("\"text\":\"halt\"") != std::string::npos);
+            check(reply.body.find("\"kind\":\"IDENTIFIER\"") != std::string::npos);
         }
 
         // 6. GET Web Editor static assets (HTML, full dsl.md Monaco language JS, app JS, CSS)

@@ -46,7 +46,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_PACKAGE:          return TOK_PACKAGE;
         case TokenType::TK_IMPORT:           return TOK_IMPORT;
         case TokenType::TK_OR:               return TOK_OR;
-        case TokenType::TK_MODIFY:           return TOK_MODIFY;
         case TokenType::TK_NIL:              return TOK_NIL;
         case TokenType::TK_TRUE:             return TOK_TRUE;
         case TokenType::TK_FALSE:            return TOK_FALSE;
@@ -92,8 +91,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_RPAREN:           return TOK_RPAREN;
         case TokenType::TK_LBRACKET:         return TOK_LBRACKET;
         case TokenType::TK_RBRACKET:         return TOK_RBRACKET;
-        case TokenType::TK_LBRACE:           return TOK_LBRACE;
-        case TokenType::TK_RBRACE:           return TOK_RBRACE;
         case TokenType::TK_COLON:            return TOK_COLON;
         case TokenType::TK_COLON_EQ:         return TOK_COLON; // not used in grammar
         case TokenType::TK_SEMICOLON:        return TOK_SEMICOLON;
@@ -103,7 +100,13 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_AT:               return TOK_AT;
         case TokenType::TK_DOLLAR:           return TOK_VARIABLE; // not used directly in grammar
         case TokenType::TK_HASH:             return TOK_IDENTIFIER; // not used directly in grammar
-        case TokenType::TK_CODE_CHUNK:       return TOK_CODE_CHUNK;
+        // Action-only tokens have no Lemon terminal after removing modify.
+        case TokenType::TK_LBRACE:
+        case TokenType::TK_RBRACE:
+        case TokenType::TK_ASSIGN:
+        case TokenType::TK_MOD:
+        case TokenType::TK_CARET:
+        case TokenType::TK_QUESTION:         return -1;
         case TokenType::TK_BINARY:           return TOK_IDENTIFIER;
         case TokenType::TK_CODEC:            return TOK_IDENTIFIER;
         case TokenType::TK_CONTAINS_KEY:     return TOK_CONTAINS_KEY;
@@ -131,14 +134,50 @@ parser_state rfl_parse_lemon(std::string_view input,
             continue;
         }
 
-        // Switch lexer to RHS mode when we see THEN
-        if (tok.type == TokenType::TK_THEN) {
-            lexer.enter_rhs_mode();
-        }
-
         int lemon_id = token_type_to_lemon_id(tok.type);
+        if (lemon_id < 0) {
+            ctx.add_error(tok.line, tok.column, "Unexpected token outside rule actions");
+            break;
+        }
         RflLemonToken ltok{tok.text.data(), tok.text.size(), tok.line, tok.column};
         RflParse(parser, lemon_id, ltok);
+
+        if (tok.type == TokenType::TK_THEN && !ctx.failed) {
+            // Find the rule boundary using the same lexer as the LHS and action parser.
+            // Strings/comments cannot produce END; nested delimiters cannot terminate a rule.
+            std::vector<TokenType> closing;
+            auto previous = TokenType::TK_THEN;
+            for (;;) {
+                tok = lexer.next_token();
+                if (tok.type == TokenType::TK_ERROR || tok.type == TokenType::TK_EOF) {
+                    ctx.add_error(tok.line, tok.column, tok.type == TokenType::TK_EOF
+                        ? "Unterminated rule actions; expected end"
+                        : "Invalid token in rule actions: " + std::string(tok.text));
+                    ctx.failed = true;
+                    break;
+                }
+                if (tok.type == TokenType::TK_END && closing.empty() && previous != TokenType::TK_DOT) {
+                    RflParse(parser, TOK_END, {tok.text.data(), tok.text.size(), tok.line, tok.column});
+                    break;
+                }
+                switch (tok.type) {
+                    case TokenType::TK_LBRACE: closing.push_back(TokenType::TK_RBRACE); break;
+                    case TokenType::TK_LPAREN: closing.push_back(TokenType::TK_RPAREN); break;
+                    case TokenType::TK_LBRACKET: closing.push_back(TokenType::TK_RBRACKET); break;
+                    case TokenType::TK_RBRACE:
+                    case TokenType::TK_RPAREN:
+                    case TokenType::TK_RBRACKET:
+                        if (closing.empty() || closing.back() != tok.type) {
+                            ctx.add_error(tok.line, tok.column, "Mismatched action delimiter");
+                            ctx.failed = true;
+                        } else closing.pop_back();
+                        break;
+                    default: break;
+                }
+                if (ctx.failed) break;
+                previous = tok.type;
+            }
+        }
 
         if (tok.type == TokenType::TK_EOF || ctx.failed) break;
 
