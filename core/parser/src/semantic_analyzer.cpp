@@ -156,8 +156,15 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       auto const& [binding, field] = *constraint.right_bound_field;
       if (auto const* info = symbol_for(binding)) {
         validate_bound_path(*info, field);
-        if (info->source_field_of_binding)
-          constraint.right_bound_field = *info->source_field_of_binding;
+        if (info->source_field_of_binding) {
+          auto const& [owner, source_field] = *info->source_field_of_binding;
+          // Preserve the actual leaf path when an inline record alias is
+          // dereferenced. For an anonymous pattern the alias itself identifies
+          // its token depth, so there is no empty-name owner lookup.
+          auto resolved = source_field;
+          if (field != "this") resolved += "." + field;
+          constraint.right_bound_field = {owner.empty() ? binding : owner, std::move(resolved)};
+        }
       } else report_unbound(binding);
     }
     if (constraint.right_arith_program) {
