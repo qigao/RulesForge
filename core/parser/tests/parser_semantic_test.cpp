@@ -126,10 +126,10 @@ suite("Semantic Analysis") {
 
     it("admits valid string, bit-mask and timestamp predicates with bound operands") {
         auto result = run_semantic_analysis(R"(
-            declare Event label: String flags: UInt64 timestamp: long length: int end
+            declare Event label: String flags: UInt64 timestamp: long labelSize: int end
             rule "Valid" when
                 $e: Event(label matches "a.*", has_flag(flags, 2))
-                Event(label contains $e.label, label lengthIs $e.length,
+                Event(label contains $e.label, label lengthIs $e.labelSize,
                       has_flag(flags, $e.flags), timestamp after $e.timestamp,
                       within 1s of $e)
             then halt end
