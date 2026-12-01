@@ -4,11 +4,58 @@
 #include "test_helpers.hpp"
 #include <tinytest.hpp>
 #include <limits>
+#include <set>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
 
 suite("MIR expressions in the rule engine") {
+    it("reads branch-specific inline fields and fact slots in one shared RHS plan") {
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Item mode: long leftValue: long rightValue: long end
+            declare Marker value: long end
+            declare Output direct: long computed: long owner: long end
+            rule "BranchSlots" when
+                $a: Item(mode == 1, $v: leftValue)
+                $b: Marker()
+            or
+                $b: Marker()
+                $a: Item(mode == 2, $v: rightValue)
+            then
+                insert Output { direct = $v, computed = $v + 1, owner = $a.mode }
+            end
+            query "Outputs" $o: Output() end
+        )", parsed);
+        if (!parsed.success) throw_parse_failure(parsed);
+        auto session = kb->create_session();
+        auto* marker = session->create_fact("Marker");
+        marker->fields["value"] = int64_t{99};
+        session->add_fact(marker);
+        for (int64_t mode : {1, 2}) {
+            auto* item = session->create_fact("Item");
+            item->fields["mode"] = mode;
+            item->fields["leftValue"] = mode * 10;
+            item->fields["rightValue"] = mode * 100;
+            session->add_fact(item);
+        }
+        check_equal(session->fire_all_rules(), 2);
+        auto outputs = session->execute_query("Outputs");
+        check(outputs.success());
+        check_equal(outputs.size(), size_t{2});
+        std::set<int64_t> seen;
+        for (auto row : outputs) {
+            auto owner = row.getFieldAs<int64_t>("$o", "owner").value();
+            auto direct = row.getFieldAs<int64_t>("$o", "direct").value();
+            auto computed = row.getFieldAs<int64_t>("$o", "computed").value();
+            check(owner == 1 || owner == 2);
+            check_equal(direct, owner == 1 ? int64_t{10} : int64_t{200});
+            check_equal(computed, direct + 1);
+            seen.insert(owner);
+        }
+        check_equal(seen.size(), size_t{2});
+    }
+
     it("evaluates shared constraint IR in alpha and correlated beta matching") {
         ParsingResult parsed;
         auto kb = build_knowledge_base(R"(

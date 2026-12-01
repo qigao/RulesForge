@@ -422,7 +422,11 @@ Query invocation pattern is supported using quoted query name:
 
 RHS is parsed directly from the original RFL token stream into the action tree.
 The semantic analyzer resolves binding scope and admitted Toad exports from that
-tree; the action source is not stored or re-tokenized. Every OR branch must
+tree; the action source is not stored or re-tokenized. Common OR bindings must
+have compatible kinds and declared types. Inline field aliases are read-only
+values: the terminal's branch-specific access layout selects their actual owner
+slot and field path. Aggregate results and unnest elements cannot be direct
+mutation targets. Every OR branch must
 provide any RHS-visible fact binding, and CALL results cannot shadow names in
 any branch. RHS assignments and conditions now use the scalar parser directly on the original
 RFL tokens, with one owned expression IR for MIR lowering. Eval and native predicate arguments also consume the original token stream and

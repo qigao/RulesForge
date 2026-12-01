@@ -94,62 +94,64 @@ RflToken RflLexer::scan_normal() {
         "auto-focus"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_AUTO_FOCUS, tok_); }
 
         // --- Regular keywords ---
-        "rule"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_RULE, tok_); }
-        "when"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_WHEN, tok_); }
-        "then"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_THEN, tok_); }
-        "end"        / [^a-zA-Z0-9_] { return make_token(TokenType::TK_END, tok_); }
-        "salience"   / [^a-zA-Z0-9_] { return make_token(TokenType::TK_SALIENCE, tok_); }
-        "extends"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_EXTENDS, tok_); }
-        "timer"      / [^a-zA-Z0-9_] { return make_token(TokenType::TK_TIMER, tok_); }
-        "from"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_FROM, tok_); }
-        [nN][oO][tT]        / [^a-zA-Z0-9_] { return make_token(TokenType::TK_NOT, tok_); }
-        [eE][xX][iI][sS][tT][sS]     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_EXISTS, tok_); }
-        "collect"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_COLLECT, tok_); }
-        "accumulate" / [^a-zA-Z0-9_] { return make_token(TokenType::TK_ACCUMULATE, tok_); }
-        [fF][oO][rR][aA][lL][lL]     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_FORALL, tok_); }
-        "eval"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_EVAL, tok_); }
-        [iI][nN]         / [^a-zA-Z0-9_] { return make_token(TokenType::TK_IN, tok_); }
-        "declare"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_DECLARE, tok_); }
-        "enum"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_ENUM, tok_); }
-        "query"      / [^a-zA-Z0-9_] { return make_token(TokenType::TK_QUERY, tok_); }
-        "global"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_GLOBAL, tok_); }
-        "package"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_PACKAGE, tok_); }
-        "import"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_IMPORT, tok_); }
-        [oO][rR]         / [^a-zA-Z0-9_] { return make_token(TokenType::TK_OR, tok_); }
-        "nil"        / [^a-zA-Z0-9_] { return make_token(TokenType::TK_NIL, tok_); }
-        [tT][rR][uU][eE]       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_TRUE, tok_); }
-        [fF][aA][lL][sS][eE]      / [^a-zA-Z0-9_] { return make_token(TokenType::TK_FALSE, tok_); }
-        "this"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_THIS, tok_); }
-        "unnest"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_UNNEST, tok_); }
-        "binary"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_BINARY, tok_); }
-        "codec"      / [^a-zA-Z0-9_] { return make_token(TokenType::TK_CODEC, tok_); }
-        "enabled"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_ENABLED, tok_); }
-        "duration"   / [^a-zA-Z0-9_] { return make_token(TokenType::TK_DURATION_KW, tok_); }
+        // Longest-match with the identifier rule provides the word boundary.
+        // Do not require a lookahead character: EOF also terminates a keyword.
+        "rule" { return make_token(TokenType::TK_RULE, tok_); }
+        "when" { return make_token(TokenType::TK_WHEN, tok_); }
+        "then" { return make_token(TokenType::TK_THEN, tok_); }
+        "end" { return make_token(TokenType::TK_END, tok_); }
+        "salience" { return make_token(TokenType::TK_SALIENCE, tok_); }
+        "extends" { return make_token(TokenType::TK_EXTENDS, tok_); }
+        "timer" { return make_token(TokenType::TK_TIMER, tok_); }
+        "from" { return make_token(TokenType::TK_FROM, tok_); }
+        [nN][oO][tT] { return make_token(TokenType::TK_NOT, tok_); }
+        [eE][xX][iI][sS][tT][sS] { return make_token(TokenType::TK_EXISTS, tok_); }
+        "collect" { return make_token(TokenType::TK_COLLECT, tok_); }
+        "accumulate" { return make_token(TokenType::TK_ACCUMULATE, tok_); }
+        [fF][oO][rR][aA][lL][lL] { return make_token(TokenType::TK_FORALL, tok_); }
+        "eval" { return make_token(TokenType::TK_EVAL, tok_); }
+        [iI][nN] { return make_token(TokenType::TK_IN, tok_); }
+        "declare" { return make_token(TokenType::TK_DECLARE, tok_); }
+        "enum" { return make_token(TokenType::TK_ENUM, tok_); }
+        "query" { return make_token(TokenType::TK_QUERY, tok_); }
+        "global" { return make_token(TokenType::TK_GLOBAL, tok_); }
+        "package" { return make_token(TokenType::TK_PACKAGE, tok_); }
+        "import" { return make_token(TokenType::TK_IMPORT, tok_); }
+        [oO][rR] { return make_token(TokenType::TK_OR, tok_); }
+        "nil" { return make_token(TokenType::TK_NIL, tok_); }
+        [tT][rR][uU][eE] { return make_token(TokenType::TK_TRUE, tok_); }
+        [fF][aA][lL][sS][eE] { return make_token(TokenType::TK_FALSE, tok_); }
+        "this" { return make_token(TokenType::TK_THIS, tok_); }
+        "unnest" { return make_token(TokenType::TK_UNNEST, tok_); }
+        "binary" { return make_token(TokenType::TK_BINARY, tok_); }
+        "codec" { return make_token(TokenType::TK_CODEC, tok_); }
+        "enabled" { return make_token(TokenType::TK_ENABLED, tok_); }
+        "duration" { return make_token(TokenType::TK_DURATION_KW, tok_); }
 
         // --- Word operators ---
-        [aA][nN][dD] / [^a-zA-Z0-9_] { return make_token(TokenType::TK_AND_AND, tok_); }
-        [sS][tT][aA][rR][tT][sS][wW][iI][tT][hH]  / [^a-zA-Z0-9_] { return make_token(TokenType::TK_STARTS_WITH, tok_); }
-        [eE][nN][dD][sS][wW][iI][tT][hH]    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_ENDS_WITH, tok_); }
-        [lL][eE][nN][gG][tT][hH][iI][sS]    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_LENGTH_IS, tok_); }
-        [cC][oO][nN][tT][aA][iI][nN][sS]    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_CONTAINS, tok_); }
-        [cC][oO][nN][tT][aA][iI][nN][sS][kK][eE][yY] / [^a-zA-Z0-9_] { return make_token(TokenType::TK_CONTAINS_KEY, tok_); }
-        "has_flag"    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_HAS_FLAG, tok_); }
-        [mM][aA][tT][cC][hH][eE][sS]     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_MATCHES, tok_); }
-        [mM][eE][mM][bB][eE][rR][oO][fF]    / [^a-zA-Z0-9_] { return make_token(TokenType::TK_MEMBER_OF, tok_); }
+        [aA][nN][dD] { return make_token(TokenType::TK_AND_AND, tok_); }
+        [sS][tT][aA][rR][tT][sS][wW][iI][tT][hH] { return make_token(TokenType::TK_STARTS_WITH, tok_); }
+        [eE][nN][dD][sS][wW][iI][tT][hH] { return make_token(TokenType::TK_ENDS_WITH, tok_); }
+        [lL][eE][nN][gG][tT][hH][iI][sS] { return make_token(TokenType::TK_LENGTH_IS, tok_); }
+        [cC][oO][nN][tT][aA][iI][nN][sS] { return make_token(TokenType::TK_CONTAINS, tok_); }
+        [cC][oO][nN][tT][aA][iI][nN][sS][kK][eE][yY] { return make_token(TokenType::TK_CONTAINS_KEY, tok_); }
+        "has_flag" { return make_token(TokenType::TK_HAS_FLAG, tok_); }
+        [mM][aA][tT][cC][hH][eE][sS] { return make_token(TokenType::TK_MATCHES, tok_); }
+        [mM][eE][mM][bB][eE][rR][oO][fF] { return make_token(TokenType::TK_MEMBER_OF, tok_); }
 
         // --- Temporal keywords ---
-        "after"      / [^a-zA-Z0-9_] { return make_token(TokenType::TK_AFTER, tok_); }
-        "before"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_BEFORE, tok_); }
-        "within"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_WITHIN, tok_); }
-        "of"         / [^a-zA-Z0-9_] { return make_token(TokenType::TK_OF, tok_); }
-        "coincides"  / [^a-zA-Z0-9_] { return make_token(TokenType::TK_COINCIDES, tok_); }
-        "during"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_DURING, tok_); }
+        "after" { return make_token(TokenType::TK_AFTER, tok_); }
+        "before" { return make_token(TokenType::TK_BEFORE, tok_); }
+        "within" { return make_token(TokenType::TK_WITHIN, tok_); }
+        "of" { return make_token(TokenType::TK_OF, tok_); }
+        "coincides" { return make_token(TokenType::TK_COINCIDES, tok_); }
+        "during" { return make_token(TokenType::TK_DURING, tok_); }
 
         // --- Window Keywords ---
-        "over"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_OVER, tok_); }
-        "window"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_WINDOW, tok_); }
-        "time"       / [^a-zA-Z0-9_] { return make_token(TokenType::TK_TIME, tok_); }
-        "length"     / [^a-zA-Z0-9_] { return make_token(TokenType::TK_LENGTH, tok_); }
+        "over" { return make_token(TokenType::TK_OVER, tok_); }
+        "window" { return make_token(TokenType::TK_WINDOW, tok_); }
+        "time" { return make_token(TokenType::TK_TIME, tok_); }
+        "length" { return make_token(TokenType::TK_LENGTH, tok_); }
 
         // --- Duration literals (before integers: longest match) ---
         [0-9]+ "ms" { return make_token(TokenType::TK_DURATION, tok_); }

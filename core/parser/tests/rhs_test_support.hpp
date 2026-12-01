@@ -24,9 +24,13 @@ inline std::vector<CompiledAction> parse_rhs(
     StructuredError error;
     auto actions = RhsParser::parse(tokens, error);
     if (error.message.empty()) {
+        RhsBindingScope scope;
         std::unordered_set<std::string> names;
-        for (auto const& entry : bindings) names.insert(entry.first);
-        if (auto binding_error = RhsParser::validate_bindings(actions, names, names, globals))
+        for (auto const& entry : bindings) {
+            names.insert(entry.first);
+            scope.emplace(entry.first, BindingKind::Fact);
+        }
+        if (auto binding_error = RhsParser::validate_bindings(actions, scope, names, globals))
             error = std::move(*binding_error);
     }
     if (error_out) *error_out = error.message.empty() ? std::string{} : error.to_string();

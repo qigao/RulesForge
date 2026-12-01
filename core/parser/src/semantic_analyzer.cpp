@@ -15,6 +15,53 @@ using namespace rulesforge;
 
 namespace
 {
+// Binding compatibility is independent of token depth. Field aliases compare
+// declared field types (including generic shape), not their owner or spelling.
+struct BindingShape {
+  BindingKind kind;
+  std::string owner_type;
+  std::string field_path;
+  ParsedField const* field = nullptr;
+};
+
+bool same_parameter(TypeParameter const& a, TypeParameter const& b) {
+  return a.base_type == b.base_type && a.custom_type == b.custom_type &&
+    static_cast<bool>(a.nested) == static_cast<bool>(b.nested) &&
+    (!a.nested || same_parameter(*a.nested, *b.nested));
+}
+
+bool compatible_binding(BindingShape const& a, BindingShape const& b) {
+  if (a.kind != b.kind) return false;
+  if (a.kind != BindingKind::Field) return a.owner_type == b.owner_type;
+  if (!a.field || !b.field)
+    return a.owner_type == b.owner_type && a.field_path == b.field_path;
+  return a.field->type == b.field->type &&
+    a.field->type_params.size() == b.field->type_params.size() &&
+    std::equal(a.field->type_params.begin(), a.field->type_params.end(),
+               b.field->type_params.begin(), same_parameter);
+}
+
+BindingShape binding_shape(SymbolInfo const& info, parser_state const& state) {
+  auto const& pattern = *info.pattern;
+  if (info.source_field_of_binding) {
+    BindingShape result{BindingKind::Field, pattern.fact_type,
+                        info.source_field_of_binding->second, nullptr};
+    // Nested/indexed field type resolution is addressed by the typed path gate.
+    // Until then, do not claim two different unresolved paths are compatible.
+    for (auto const& decl : state.parsed_declarations) {
+      if (decl.type_name != result.owner_type) continue;
+      for (auto const& field : decl.fields)
+        if (field.name == result.field_path) result.field = &field;
+      break;
+    }
+    return result;
+  }
+  auto kind = BindingKind::Fact;
+  if (std::holds_alternative<ParsedAccumulate>(pattern.source)) kind = BindingKind::Aggregate;
+  else if (std::holds_alternative<ParsedUnnest>(pattern.source)) kind = BindingKind::Element;
+  return {kind, pattern.fact_type, {}, nullptr};
+}
+
 bool pattern_adds_fact_to_token(ParsedPattern const& pattern)
 {
   return (pattern.type == PatternType::STANDARD
@@ -304,7 +351,8 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
   }
   // Compute the common readable scope and all occupied names once.
   // A CALL result cannot shadow a name in any branch, even a noncommon one.
-  std::unordered_set<std::string> common_bindings;
+  std::map<std::string, BindingShape> common_shapes;
+  std::unordered_set<std::string> incompatible;
   std::unordered_set<std::string> occupied_bindings;
   bool first = true;
   for (auto& group : rule.condition_groups) {
@@ -315,14 +363,30 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
       auto const& name = entry.first;
       if (!name.empty() && name.front() == '$') {
         occupied_bindings.insert(name);
-        if (first) common_bindings.insert(name);
+        auto shape = binding_shape(entry.second, state_);
+        if (first) common_shapes.emplace(name, std::move(shape));
+        else if (auto it = common_shapes.find(name); it != common_shapes.end() &&
+                 !compatible_binding(it->second, shape))
+          incompatible.insert(name);
       }
     }
     if (!first)
-      std::erase_if(common_bindings, [&](auto const& name) { return !symbols.contains(name); });
+      std::erase_if(common_shapes, [&](auto const& entry) { return !symbols.contains(entry.first); });
     first = false;
   }
-  analyze_rhs(rule, common_bindings, occupied_bindings);
+  RhsBindingScope common_bindings;
+  bool scope_valid = true;
+  for (auto const& [name, shape] : common_shapes) {
+    if (incompatible.contains(name)) {
+      add_error(rule.pos, "In rule '" + rule.name +
+          "', incompatible binding '" + name + "' across OR branches.");
+      scope_valid = false;
+      continue;
+    }
+    common_bindings.emplace(name, shape.kind);
+  }
+  // Do not attempt to validate actions against a contradictory branch scope.
+  if (scope_valid) analyze_rhs(rule, common_bindings, occupied_bindings);
 }
 
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
@@ -622,7 +686,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
 }
 
 void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
-                                   std::unordered_set<std::string> const& bindings,
+                                   RhsBindingScope const& bindings,
                                    std::unordered_set<std::string> const& occupied_bindings)
 {
   if (rule.compiled_actions.empty()) return;

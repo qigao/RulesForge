@@ -6,7 +6,7 @@ namespace {
 
 class BindingValidator {
 public:
-    BindingValidator(std::unordered_set<std::string> const& bindings,
+    BindingValidator(RhsBindingScope const& bindings,
                      std::unordered_set<std::string> const& occupied_bindings,
                      std::unordered_set<std::string> const& globals)
         : bindings_(bindings), occupied_bindings_(occupied_bindings), globals_(globals) {}
@@ -26,15 +26,28 @@ private:
     }
 
     bool is_fact(std::string const& name) const {
-        return bindings_.contains(name) || locals_.contains(name);
+        if (locals_.contains(name)) return true;
+        auto const it = bindings_.find(name);
+        return it != bindings_.end() && it->second != BindingKind::Field;
     }
 
     bool is_value(std::string const& name) const {
-        return is_fact(name) || globals_.contains(name) || results_.contains(name);
+        return bindings_.contains(name) || locals_.contains(name) ||
+            globals_.contains(name) || results_.contains(name);
     }
 
     bool check_fact(CompiledAction const& action, std::string const& name) {
         return is_fact(name) || fail(action, "RHS uses undeclared variable '" + name + "'");
+    }
+
+    bool check_mutation_target(CompiledAction const& action, std::string const& name) {
+        if (locals_.contains(name)) return true;
+        auto const it = bindings_.find(name);
+        if (it == bindings_.end())
+            return fail(action, "RHS uses undeclared variable '" + name + "'");
+        if (it->second != BindingKind::Fact)
+            return fail(action, "RHS mutation requires a fact binding, not read-only binding '" + name + "'");
+        return true;
     }
 
     bool check_value(CompiledAction const& action, std::string const& ref) {
@@ -70,7 +83,7 @@ private:
         switch (action.type) {
             case RhsActionType::UPDATE:
             case RhsActionType::RETRACT:
-                if (!check_fact(action, action.target_var)) return false;
+                if (!check_mutation_target(action, action.target_var)) return false;
                 break;
             case RhsActionType::FOR: {
                 if (results_.contains(action.iter_var))
@@ -124,7 +137,7 @@ private:
         return true;
     }
 
-    std::unordered_set<std::string> const& bindings_;
+    RhsBindingScope const& bindings_;
     std::unordered_set<std::string> const& occupied_bindings_;
     std::unordered_set<std::string> const& globals_;
     std::unordered_set<std::string> locals_;
@@ -136,7 +149,7 @@ private:
 
 std::optional<StructuredError> RhsParser::validate_bindings(
     std::vector<CompiledAction> const& actions,
-    std::unordered_set<std::string> const& bindings,
+    RhsBindingScope const& bindings,
     std::unordered_set<std::string> const& occupied_bindings,
     std::unordered_set<std::string> const& globals) {
     return BindingValidator(bindings, occupied_bindings, globals).validate(actions);

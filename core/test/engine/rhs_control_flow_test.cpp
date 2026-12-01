@@ -704,7 +704,7 @@ suite("RHS Control Flow") {
             auto session = build_session("declare Placeholder\n value: int\nend\n");
             rulesforge::RhsExecutor executor(*session);
             Token token{};
-            std::map<std::string, int> bindings;
+            rulesforge::RhsBindingLayout bindings;
 
             bool threw = false;
             try {

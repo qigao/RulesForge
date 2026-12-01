@@ -35,12 +35,12 @@ public:
      * @brief Execute a MIR-JIT compiled RHS command program.
      * @param command_program MIR-JIT action program built by RhsBackendPlan
      * @param token Current token with matched facts
-     * @param bindings Variable name to token depth mapping
+     * @param bindings Branch-specific fact/field access layout
      * @param rule_name Name of the rule (for error messages)
      */
     void execute(RhsCompiledCommandProgram const& command_program,
                  ::Token& token,
-                 std::map<std::string, int> const& bindings,
+                 RhsBindingLayout const& bindings,
                  std::string const& rule_name);
 
 private:
@@ -59,11 +59,12 @@ private:
     ConstraintValue resolve_variable(std::string const& var_name);
     ConstraintValue resolve_variable(ExpressionDescriptor::Variable const& access);
     ::Fact* get_bound_fact(std::string const& var_name);
+    std::optional<ConstraintValue> read_inline_binding(std::string const& binding, std::string const& field);
     std::optional<ConstraintValue> get_global_value(std::string const& name) const;
 
     INetworkCallback& callback_;
     ::Token* current_token_ = nullptr;
-    std::map<std::string, int> const* bindings_ = nullptr;
+    RhsBindingLayout const* bindings_ = nullptr;
     std::map<std::string, ::Fact*> temp_bindings_;  // FOR loop iteration vars
     std::string current_rule_name_;
     ScriptInvoker *scripts_ = nullptr;

@@ -2,6 +2,7 @@
 #define SEMANTIC_ANALYZER_HPP
 
 #include "model/rfl_parser_state.hpp"
+#include "model/rule_bindings.hpp"
 #include "diagnostics/errors.hpp"   // For StructuredError
 
 #include <map>
@@ -68,7 +69,7 @@ private:
                               ParsedRule const& rule);
     void analyze_pattern(ParsedPattern& pattern, SymbolTable& symbols, ParsedRule const& rule,
                          SourcePosition const& pattern_pos, int depth);
-    void analyze_rhs(ParsedRule& rule, std::unordered_set<std::string> const& bindings,
+    void analyze_rhs(ParsedRule& rule, rulesforge::RhsBindingScope const& bindings,
                      std::unordered_set<std::string> const& occupied_bindings);
 
     parser_state& state_;

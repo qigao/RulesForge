@@ -2,6 +2,7 @@
 #include "tinytest.hpp"
 
 #include <string>
+#include <stdexcept>
 
 namespace {
 
@@ -25,6 +26,70 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("recognizes keywords at EOF without splitting keyword-prefixed identifiers") {
+        for (auto const* word : {"end", "then", "true", "containsKey"}) {
+            auto exact = rulesforge::tokenize_rfl_frontend(word, "eof.rfl");
+            auto followed = rulesforge::tokenize_rfl_frontend(std::string(word) + "\n", "eof.rfl");
+            check(exact.size() == 1u);
+            check(followed.size() == 1u);
+            if (exact.size() != 1u || followed.size() != 1u) return;
+            check(exact[0].kind == followed[0].kind);
+            check(exact[0].kind != "IDENTIFIER");
+            check(exact[0].text == word);
+            auto prefix = rulesforge::tokenize_rfl_frontend(std::string(word) + "_suffix", "eof.rfl");
+            check(prefix.size() == 1u);
+            if (prefix.size() != 1u) return;
+            check(prefix[0].kind == "IDENTIFIER");
+        }
+        auto valid = rulesforge::compile_rfl_frontend(
+            "rule \"EndAtEOF\" when then halt end", "eof.rfl");
+        if (!valid.ok && !valid.errors.empty())
+            throw std::runtime_error(valid.errors[0].to_string());
+        check(valid.ok);
+    }
+
+    it("requires compatible common binding kinds and declared types in OR branches") {
+        const std::string declarations =
+            "declare A value: long text: String end\n"
+            "declare B value: long text: String end\n";
+        for (auto const* condition : {
+                "$x: A() or $x: B()",
+                "$x: A() or B($x: value)",
+                "A($x: value) or B($x: text)"}) {
+            auto result = rulesforge::compile_rfl_frontend(
+                declarations + "rule \"BadScope\" when " + condition + " then halt end\n",
+                "bindings.rfl");
+            check(!result.ok);
+            check(!result.errors.empty());
+            if (!result.errors.empty())
+                check(result.errors[0].message.find("incompatible binding '$x'") != std::string::npos);
+        }
+
+        auto valid = rulesforge::compile_rfl_frontend(declarations +
+            "rule \"CommonValue\" when A($x: value) or B($x: value) then halt end\n",
+            "bindings.rfl");
+        check(valid.ok);
+        check(valid.errors.empty());
+    }
+
+    it("rejects mutations through inline fields and aggregate result bindings") {
+        const std::string declarations = "declare A value: long end\n";
+        for (auto const* rule : {
+                "rule \"Bad\" when A($x: value) then retract $x end",
+                "rule \"Bad\" when A($x: value) then update $x {value = 1} end",
+                "rule \"Bad\" when $x: Number() from accumulate(A(), count()) then retract $x end"}) {
+            for (auto const* suffix : {"", "\n"}) {
+                auto result = rulesforge::compile_rfl_frontend(declarations + rule + suffix, "readonly.rfl");
+                check(!result.ok);
+                check(!result.errors.empty());
+                if (result.errors.empty())
+                    throw std::runtime_error(std::string("Expected read-only binding error for: ") + rule);
+                if (result.errors[0].message.find("mutation requires a fact binding") == std::string::npos)
+                    throw std::runtime_error(std::string(rule) + ": " + result.errors[0].to_string());
+            }
+        }
+    }
+
     it("validates aggregate argument IR in the source and enclosing lexical scopes") {
         auto valid = rulesforge::compile_rfl_frontend(R"(
             declare Threshold minimum: long end
