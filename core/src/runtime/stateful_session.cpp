@@ -149,17 +149,22 @@ void StatefulSession::ensure_consistent_for_mutation(char const* operation) cons
         operation + ".");
 }
 
-void StatefulSession::validate_fact_for_insert(Fact const& fact) const {
-    if (validation_mode_ == ValidationMode::None || !schema_validator_) {
+void StatefulSession::validate_fact_for_insert(Fact const& fact, bool require_named_enums) const {
+    if (!schema_validator_ || (validation_mode_ == ValidationMode::None && !require_named_enums)) {
         return;
     }
 
-    auto errors = schema_validator_->validate(fact);
+    auto const scope = validation_mode_ == ValidationMode::None
+        ? SchemaValidator::Scope::NamedEnums : SchemaValidator::Scope::AllFields;
+    auto errors = schema_validator_->validate(fact, scope);
     if (errors.empty()) {
         return;
     }
 
-    if (validation_mode_ == ValidationMode::Strict) {
+    if (validation_mode_ == ValidationMode::Strict ||
+        (require_named_enums && std::any_of(errors.begin(), errors.end(), [](ValidationError const& error) {
+            return error.named_enum_mismatch;
+        }))) {
         throw SchemaValidationException(std::move(errors));
     }
 
@@ -193,10 +198,18 @@ rulesforge::FactSlot const* StatefulSession::sync_fact_slots(
 }
 
 void StatefulSession::add_fact(Fact* fact) {
+    add_fact_impl(fact, false);
+}
+
+void StatefulSession::add_rhs_fact(Fact* fact) {
+    add_fact_impl(fact, true);
+}
+
+void StatefulSession::add_fact_impl(Fact* fact, bool require_named_enums) {
     if (!fact) return;
     ensure_consistent_for_mutation("adding facts");
     fact->type = canonicalize_fact_type_name(fact->type);
-    validate_fact_for_insert(*fact);
+    validate_fact_for_insert(*fact, require_named_enums);
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
 
     if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
@@ -843,7 +856,7 @@ void StatefulSession::logical_insert(Token& token, Fact* fact) {
     if (!token.wme) return;
     ensure_consistent_for_mutation("inserting logical facts");
     if (!working_memory_.contains(fact->id)) {
-        add_fact(fact);
+        add_rhs_fact(fact);
     }
     tms_->add_justification(token.wme, fact);
 }
@@ -911,6 +924,12 @@ std::optional<FieldType> StatefulSession::get_declared_field_type(std::string co
         return std::nullopt;
     }
     return schema_validator_->get_field_type(fact_type, field_name);
+}
+
+std::optional<FieldType> StatefulSession::validate_rhs_update(std::string const& fact_type,
+                                                              std::string_view field_name,
+                                                              ConstraintValue const& value) const {
+    return schema_validator_->validate_rhs_update(fact_type, field_name, value);
 }
 
 void StatefulSession::addListener(std::shared_ptr<IEngineListener> listener) {

@@ -480,9 +480,8 @@ void RhsExecutor::execute_update(CompiledAction const& action) {
             ConstraintValue new_value = it != fact->fields.end()
                 ? coerce_numeric_assignment_to_existing_type(it->second, assign.precomputed_literal)
                 : assign.precomputed_literal;
-            new_value = coerce_assignment_to_declared_type(
-                callback_.get_declared_field_type(fact->type, field_key),
-                std::move(new_value));
+            auto declared_type = callback_.validate_rhs_update(fact->type, field_key, new_value);
+            new_value = coerce_assignment_to_declared_type(declared_type, std::move(new_value));
             if (it != fact->fields.end()) {
                 if (it->second == new_value) {
                     continue;
@@ -508,9 +507,8 @@ void RhsExecutor::execute_update(CompiledAction const& action) {
 
         ConstraintValue value = evaluate_assignment(assign);
         auto it = fact->fields.find(field_key);
-        value = coerce_assignment_to_declared_type(
-            callback_.get_declared_field_type(fact->type, field_key),
-            std::move(value));
+        auto declared_type = callback_.validate_rhs_update(fact->type, field_key, value);
+        value = coerce_assignment_to_declared_type(declared_type, std::move(value));
         if (it != fact->fields.end()) {
             value = coerce_numeric_assignment_to_existing_type(it->second, std::move(value));
             if (it->second == value) {
@@ -547,7 +545,7 @@ void RhsExecutor::execute_insert(CompiledAction const& action) {
                 evaluate_assignment(assign));
         }
     }
-    callback_.add_fact(fact);
+    callback_.add_rhs_fact(fact);
 }
 
 void RhsExecutor::execute_insert_logical(CompiledAction const& action) {

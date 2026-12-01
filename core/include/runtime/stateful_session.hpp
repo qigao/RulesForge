@@ -69,7 +69,7 @@ public:
   QueryResult execute_query(std::string const &query_name, std::vector<Fact *> const &args = {});
 
   // --- User-facing Runtime API ---
-  void add_fact(Fact *fact) override;
+  void add_fact(Fact *fact);
   void add_fact(std::shared_ptr<Fact> const &fact);
   void add_facts(std::vector<Fact *> const &facts);
   void add_facts(std::vector<std::shared_ptr<Fact>> const &facts);
@@ -280,10 +280,15 @@ public:
   void mark_pending_deferred() noexcept { has_pending_deferred_ = true; }
 
 private:
+  void add_rhs_fact(Fact *fact) override;
+  void add_fact_impl(Fact *fact, bool require_named_enums);
+  std::optional<FieldType> validate_rhs_update(std::string const &fact_type,
+                                               std::string_view field_name,
+                                               ConstraintValue const &value) const override;
   void retain_shared_fact(std::shared_ptr<Fact> const &fact);
   void release_retained_fact(int64_t fact_id);
   void ensure_consistent_for_mutation(char const *operation) const;
-  void validate_fact_for_insert(Fact const &fact) const;
+  void validate_fact_for_insert(Fact const &fact, bool require_named_enums = false) const;
   void prime_network_state();
   void refresh_query_call_nodes();
   int fire_all_rules_impl(int max_rules);

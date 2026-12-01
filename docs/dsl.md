@@ -229,6 +229,12 @@ collections. An indexed source field or a field binding supplies its declared
 type to this check. `Object` and unparameterized collection declarations allow
 dynamic values in the corresponding positions.
 
+RHS actions check the actual values written to declared named enum slots.
+This includes nested collections and values resolved at runtime. A type,
+backing range, or storage mismatch fails the RHS and invokes its transaction
+rollback. The session validation mode selects the policy for host fact
+admission.
+
 For host-created facts, supply an `EnumValue` for a named enum field. Use a
 `uint64_t` value for `uint64` backing and `int64_t` for every other backing
 type. Warn and Strict fact admission check the canonical type name, storage
