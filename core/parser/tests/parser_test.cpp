@@ -10,6 +10,7 @@
 #include "model/parsed_rule.hpp"
 #include "diagnostics/errors.hpp"
 #include "tinytest.hpp"
+#include "expression_descriptor.hpp"
 
 #include <cmath>
 
@@ -44,6 +45,32 @@ static std::vector<StructuredError> parse_expect_errors(std::string const& drl,
 // ---------------------------------------------------------------------------
 
 suite("Parser") {
+    it("preserves typed literals and direct references while compiling arithmetic operands once") {
+        auto state = parse_success(R"(
+            declare Item value: long name: String end
+            rule "Operands" when
+                $a: Item()
+                $b: Item(value > $a.value-1, name == "$literal", value <= 9-2*3)
+            then halt end
+        )");
+        check(state.parsed_rules.size() == 1u);
+        auto const& patterns = state.parsed_rules[0].condition_groups[0];
+        auto const& root = *patterns[1].constraint_root;
+        check(root.type == NodeType::AND);
+        check(root.children.size() == 3u);
+        auto const& computed = root.children[0]->constraint;
+        auto const& literal = root.children[1]->constraint;
+        auto const& constant = root.children[2]->constraint;
+        check(computed.right_arith_program != nullptr);
+        check(literal.right_literal.has_value());
+        check(!literal.right_bound_field.has_value());
+        check(std::get<std::string>(*literal.right_literal) == "$literal");
+        check(constant.right_arith_program != nullptr);
+        if (!computed.right_arith_program || !constant.right_arith_program) return;
+        auto value = constant.right_arith_program->evaluate(nullptr, nullptr);
+        check_equal(std::get<int64_t>(*value), int64_t{3});
+    }
+
     // ------------------------------------------------------------------
     group("Basic Rule Parsing") {
         it("owns parsed actions after source destruction and keeps original action positions") {
