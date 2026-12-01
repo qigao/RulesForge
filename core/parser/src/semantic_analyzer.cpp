@@ -346,12 +346,27 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
                     + *rule.parent_rule_name + "'.");
     }
   }
+  // Compute the common readable scope and all occupied names once.
+  // A CALL result cannot shadow a name in any branch, even a noncommon one.
+  std::unordered_set<std::string> common_bindings;
+  std::unordered_set<std::string> occupied_bindings;
+  bool first = true;
   for (auto& group : rule.condition_groups) {
     SymbolTable symbols;
     int depth = 0;
     analyze_pattern_list(group, symbols, depth, rule);
-    analyze_rhs(rule, symbols);
+    for (auto const& entry : symbols) {
+      auto const& name = entry.first;
+      if (!name.empty() && name.front() == '$') {
+        occupied_bindings.insert(name);
+        if (first) common_bindings.insert(name);
+      }
+    }
+    if (!first)
+      std::erase_if(common_bindings, [&](auto const& name) { return !symbols.contains(name); });
+    first = false;
   }
+  analyze_rhs(rule, common_bindings, occupied_bindings);
 }
 
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
@@ -730,34 +745,20 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
   }
 }
 
-void SemanticAnalyzer::analyze_rhs(ParsedRule& rule, SymbolTable const& symbols)
+void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
+                                   std::unordered_set<std::string> const& bindings,
+                                   std::unordered_set<std::string> const& occupied_bindings)
 {
-  if (rule.rhs_code.empty()) {
-    return;
-  }
-
-  logd("Analyzing RHS of rule '{}' with native RHS rulesforge/parser", rule.name);
-
-  // Build bindings map from symbols
-  std::map<std::string, int> bindings;
-  for (auto const& [name, info] : symbols) {
-    if (!name.empty() && name[0] == '$') {
-      bindings[name] = info.depth;
-    }
-  }
+  if (rule.compiled_actions.empty()) return;
 
   std::unordered_set<std::string> globals;
   for (auto const& global : state_.parsed_globals) {
-    if (!global.name.empty()) {
-      globals.insert("$" + global.name);
-    }
+    if (!global.name.empty()) globals.insert("$" + global.name);
   }
 
-  std::string parse_error;
-  rule.compiled_actions = rulesforge::RhsParser::parse(rule.rhs_code, bindings, &parse_error, globals);
-
-  if (rule.compiled_actions.empty() && !parse_error.empty()) {
-    add_error(rule.pos, "In rule '" + rule.name + "', RHS parse error: " + parse_error);
+  if (auto error = rulesforge::RhsParser::validate_bindings(rule.compiled_actions, bindings, occupied_bindings, globals)) {
+    add_error({rule.pos.source, error->line, error->column},
+              "In rule '" + rule.name + "', " + error->message);
     return;
   }
 
@@ -813,7 +814,7 @@ void SemanticAnalyzer::add_error(SourcePosition const& pos,
            pos.line,
            pos.column,
            message);
-  errors_.push_back({.file_name = source_name_,
+  errors_.push_back({.file_name = pos.source.empty() ? source_name_ : pos.source,
                      .line = pos.line,
                      .column = pos.column,
                      .message = message});

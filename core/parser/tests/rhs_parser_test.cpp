@@ -1,4 +1,4 @@
-#include "rhs_parser.hpp"
+#include "rhs_test_support.hpp"
 #include "expression_descriptor.hpp"
 #include "tinytest.hpp"
 #include <limits>
@@ -13,7 +13,7 @@ static std::map<std::string, int> make_bindings() {
 suite("RhsParser") {
     it("preserves decoded string bytes when compiling an expression condition") {
         std::string error;
-        auto actions = RhsParser::parse(
+        auto actions = rulesforge::test::parse_rhs(
             R"(if $user.name == "a\"b\\c\n" { halt })", make_bindings(), &error);
         check_true(error.empty());
         check_equal(actions.size(), size_t{1});
@@ -30,7 +30,7 @@ suite("RhsParser") {
                 update_count = 7, insertion_count = -3, name = "first\nsecond\t\"quoted\""
             })";
             std::string error;
-            auto actions = RhsParser::parse(source, make_bindings(), &error);
+            auto actions = rulesforge::test::parse_rhs(source, make_bindings(), &error);
             check_true(error.empty());
             check_equal(actions.size(), 1u);
             source.assign(4096, 'x');
@@ -46,7 +46,7 @@ suite("RhsParser") {
                                        R"(insert X { name = "bad\q" })",
                                        std::string("halt\0halt", 9)}) {
                 std::string error;
-                auto actions = RhsParser::parse(source, make_bindings(), &error);
+                auto actions = rulesforge::test::parse_rhs(source, make_bindings(), &error);
                 check_true(actions.empty());
                 check_false(error.empty());
             }
@@ -56,7 +56,7 @@ suite("RhsParser") {
     group("numeric literal admission") {
         it("preserves both int64 limits exactly") {
             std::string error;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 "update $user { low = -9223372036854775808, high = 9223372036854775807 }",
                 make_bindings(), &error);
             check_true(error.empty());
@@ -69,7 +69,7 @@ suite("RhsParser") {
         it("rejects integer overflow instead of compiling an approximate numeric expression") {
             for (auto literal : {"9223372036854775808", "-9223372036854775809"}) {
                 std::string error;
-                auto actions = RhsParser::parse(
+                auto actions = rulesforge::test::parse_rhs(
                     std::string("update $user { value = ") + literal + " }", make_bindings(), &error);
                 check_true(actions.empty());
                 check_true(error.find("outside int64 range") != std::string::npos);
@@ -78,7 +78,7 @@ suite("RhsParser") {
         it("rejects floating overflow without using a second evaluator") {
             std::string error;
             std::string literal(310, '9');
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 "update $user { value = " + literal + ".0 }", make_bindings(), &error);
             check_true(actions.empty());
             check_true(error.find("outside double range") != std::string::npos);
@@ -91,7 +91,7 @@ suite("RhsParser") {
 
     group("update") {
         it("parses update with field assignments") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { name = "alice", age = 30 })",
                 make_bindings());
 
@@ -107,7 +107,7 @@ suite("RhsParser") {
         }
 
         it("parses update with empty braces") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user {})", make_bindings());
 
             check(actions.size() == 1);
@@ -116,7 +116,7 @@ suite("RhsParser") {
         }
 
         it("allows trailing comma") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { x = 1, })", make_bindings());
 
             check(actions.size() == 1);
@@ -125,7 +125,7 @@ suite("RhsParser") {
 
         it("fails on undeclared variable") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $unknown { x = 1 })", make_bindings(), &err);
 
             check(actions.empty());
@@ -135,7 +135,7 @@ suite("RhsParser") {
 
     group("insert") {
         it("parses insert with type name and fields") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(insert Order { total = 100, status = "new" })",
                 make_bindings());
 
@@ -148,7 +148,7 @@ suite("RhsParser") {
 
     group("insertLogical") {
         it("parses insertLogical") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(insertLogical Discount { rate = 0.1 })",
                 make_bindings());
 
@@ -160,7 +160,7 @@ suite("RhsParser") {
 
     group("retract") {
         it("parses retract with declared variable") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(retract $item)", make_bindings());
 
             check(actions.size() == 1);
@@ -170,7 +170,7 @@ suite("RhsParser") {
 
         it("fails on undeclared variable") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(retract $unknown)", make_bindings(), &err);
 
             check(actions.empty());
@@ -180,7 +180,7 @@ suite("RhsParser") {
 
     group("halt") {
         it("parses halt") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(halt)", make_bindings());
 
             check(actions.size() == 1);
@@ -190,7 +190,7 @@ suite("RhsParser") {
 
     group("setFocus") {
         it("parses setFocus with string arg") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(setFocus("priority"))", make_bindings());
 
             check(actions.size() == 1);
@@ -205,7 +205,7 @@ suite("RhsParser") {
 
     group("value types") {
         it("parses string literal") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { name = "bob" })", make_bindings());
 
             auto const& a = actions[0].assignments[0];
@@ -214,7 +214,7 @@ suite("RhsParser") {
         }
 
         it("parses boolean true") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { active = true })", make_bindings());
 
             auto const& a = actions[0].assignments[0];
@@ -226,7 +226,7 @@ suite("RhsParser") {
         }
 
         it("parses boolean false") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { active = false })", make_bindings());
 
             auto const& a = actions[0].assignments[0];
@@ -238,7 +238,7 @@ suite("RhsParser") {
         }
 
         it("parses variable reference") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = $item })", make_bindings());
 
             auto const& a = actions[0].assignments[0];
@@ -247,7 +247,7 @@ suite("RhsParser") {
         }
 
         it("parses variable field reference") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = $item.price })", make_bindings());
 
             auto const& a = actions[0].assignments[0];
@@ -256,7 +256,7 @@ suite("RhsParser") {
         }
 
         it("parses numeric expression") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = $item.price * 2 + 1 })",
                 make_bindings());
 
@@ -266,7 +266,7 @@ suite("RhsParser") {
         }
 
         it("allows declared global in expression") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = $threshold + 1 })",
                 make_bindings(),
                 nullptr,
@@ -280,7 +280,7 @@ suite("RhsParser") {
 
         it("fails on undeclared expression variable") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = $missing + 1 })",
                 make_bindings(),
                 &err);
@@ -291,7 +291,7 @@ suite("RhsParser") {
 
         it("fails on undeclared variable reference source") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = $missing.value })",
                 make_bindings(),
                 &err);
@@ -301,7 +301,7 @@ suite("RhsParser") {
         }
 
         it("compiles admitted scalar math functions") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user {
                     f = floor($item.price),
                     a = abs($item.price),
@@ -320,7 +320,7 @@ suite("RhsParser") {
             for (auto source : {R"(update $user { name = concat("Mr. ", $user.name) })",
                                 R"(update $user { tag = to_upper("vip") })"}) {
                 std::string error;
-                auto actions = RhsParser::parse(source, make_bindings(), &error);
+                auto actions = rulesforge::test::parse_rhs(source, make_bindings(), &error);
                 check_empty(actions);
                 check_false(error.empty());
                 check_contains(error.c_str(), "External function calls are not supported in RHS assignments");
@@ -328,7 +328,7 @@ suite("RhsParser") {
         }
 
         it("parses complex nested functions") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { result = floor(abs(sin($item.price)) * 100) })",
                 make_bindings());
 
@@ -343,7 +343,7 @@ suite("RhsParser") {
 
     group("if") {
         it("parses if with then block") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(if $user.age > 18 { update $user { status = "adult" } })",
                 make_bindings());
 
@@ -355,7 +355,7 @@ suite("RhsParser") {
         }
 
         it("parses if/else") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(if $user.age > 18 { update $user { status = "adult" } }
                    else { update $user { status = "minor" } })",
                 make_bindings());
@@ -366,7 +366,7 @@ suite("RhsParser") {
         }
 
         it("parses else if chain") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(if $user.age > 60 { halt }
                    else if $user.age > 18 { halt }
                    else { halt })",
@@ -382,7 +382,7 @@ suite("RhsParser") {
 
     group("for") {
         it("parses for with variable iteration") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $order { halt })",
                 make_bindings());
 
@@ -395,7 +395,7 @@ suite("RhsParser") {
         }
 
         it("parses for with field iteration") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $order.items { halt })",
                 make_bindings());
 
@@ -408,7 +408,7 @@ suite("RhsParser") {
         }
 
         it("parses for with value list") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in ($user, $item, $order) { halt })",
                 make_bindings());
 
@@ -421,7 +421,7 @@ suite("RhsParser") {
         }
 
         it("allows declared global as for source") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $results { halt })",
                 make_bindings(),
                 nullptr,
@@ -434,7 +434,7 @@ suite("RhsParser") {
 
         it("fails on undeclared for source variable") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $missing { halt })",
                 make_bindings(),
                 &err);
@@ -445,7 +445,7 @@ suite("RhsParser") {
 
         it("fails on undeclared for value-list variable") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in ($item, $missing) { halt })",
                 make_bindings(),
                 &err);
@@ -456,7 +456,7 @@ suite("RhsParser") {
 
         it("does not allow globals as update targets") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $results { count = 1 })",
                 make_bindings(),
                 &err,
@@ -467,7 +467,7 @@ suite("RhsParser") {
         }
 
         it("allows update of for loop iteration variable") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $order.items { update $x { processed = true } })",
                 make_bindings());
 
@@ -481,7 +481,7 @@ suite("RhsParser") {
 
     group("while") {
         it("parses while loop") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(while $user.count > 0 { update $user { count = $user.count - 1 } })",
                 make_bindings());
 
@@ -495,7 +495,7 @@ suite("RhsParser") {
 
     group("switch") {
         it("parses switch with cases and default") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(switch $user.level {
                        case 1 { halt }
                        case 2 { halt }
@@ -515,7 +515,7 @@ suite("RhsParser") {
 
     group("break and continue") {
         it("parses break") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $order.items { break })",
                 make_bindings());
 
@@ -524,7 +524,7 @@ suite("RhsParser") {
         }
 
         it("parses continue") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(for $x in $order.items { continue })",
                 make_bindings());
 
@@ -539,7 +539,7 @@ suite("RhsParser") {
 
     group("sequences") {
         it("parses multiple actions in sequence") {
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { age = 30 }
                    insert Log { msg = "updated" }
                    retract $item)",
@@ -559,7 +559,7 @@ suite("RhsParser") {
     group("errors") {
         it("rejects external invoke actions") {
             std::string error;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(invoke sendWebhook($user.id))", make_bindings(), &error);
 
             check_empty(actions);
@@ -568,7 +568,7 @@ suite("RhsParser") {
 
         it("rejects external calls in assignments") {
             std::string error;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { score = pluginMetric($item.price, 2) })",
                 make_bindings(), &error);
 
@@ -578,7 +578,7 @@ suite("RhsParser") {
 
         it("returns empty on invalid syntax") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(gibberish stuff)", make_bindings(), &err);
 
             check(actions.empty());
@@ -587,7 +587,7 @@ suite("RhsParser") {
 
         it("reports missing brace") {
             std::string err;
-            auto actions = RhsParser::parse(
+            auto actions = rulesforge::test::parse_rhs(
                 R"(update $user { x = 1)", make_bindings(), &err);
 
             check(actions.empty());

@@ -3,7 +3,7 @@
 #include "runtime/stateful_session.hpp"
 #include "execution/rhs_backend_plan.hpp"
 #include "execution/rhs_executor.hpp"
-#include "rhs_parser.hpp"
+#include "../../parser/tests/rhs_test_support.hpp"
 #include "test_helpers.hpp"
 #include "tinytest.hpp"
 
@@ -611,13 +611,12 @@ suite("RHS Control Flow") {
         auto compile_single_rule = [](std::vector<CompiledAction> actions) {
             std::vector<ParsedRule> rules(1);
             rules[0].name = "Synthetic While Rule";
-            rules[0].rhs_code = "synthetic";
             rules[0].compiled_actions = std::move(actions);
             return rulesforge::RhsBackendPlan::compile(rules);
         };
 
         it("rejects a zero limit while compiling MIR plans") {
-            auto actions = rulesforge::RhsParser::parse("while 1 > 0 { break }", {});
+            auto actions = rulesforge::test::parse_rhs("while 1 > 0 { break }", {});
             check_equal(actions.size(), size_t{1});
             actions.front().max_iterations = 0;
             auto plan = compile_single_rule(std::move(actions));
@@ -631,7 +630,7 @@ suite("RHS Control Flow") {
         }
 
         it("rejects a negative limit while compiling MIR plans") {
-            auto actions = rulesforge::RhsParser::parse("while 1 > 0 { break }", {});
+            auto actions = rulesforge::test::parse_rhs("while 1 > 0 { break }", {});
             check_equal(actions.size(), size_t{1});
             actions.front().max_iterations = -1;
             auto plan = compile_single_rule(std::move(actions));
@@ -641,7 +640,7 @@ suite("RHS Control Flow") {
             check_equal(cov.lowering_errors.front(), std::string("while_limit_invalid"));
             check(plan->command_program_for_rule(0) == nullptr);
 
-            auto nested = rulesforge::RhsParser::parse(
+            auto nested = rulesforge::test::parse_rhs(
                 "if 1 > 0 { while 1 > 0 { break } }", {});
             check_equal(nested.size(), size_t{1});
             check_equal(nested.front().then_actions.size(), size_t{1});
@@ -655,7 +654,7 @@ suite("RHS Control Flow") {
         }
 
         it("produces no executable program after an invalid while limit") {
-            auto invalid = rulesforge::RhsParser::parse(
+            auto invalid = rulesforge::test::parse_rhs(
                 "insert Result { count = 1 } while 1 > 0 { break }", {});
             check_equal(invalid.size(), size_t{2});
             invalid.back().max_iterations = 0;

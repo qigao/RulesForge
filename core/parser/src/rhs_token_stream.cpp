@@ -1,9 +1,9 @@
 #include "rhs_parser.hpp"
 
 namespace rulesforge {
-RhsParser::Lexer::Lexer(std::string const& input) : lexer_(input, "<rhs>") {}
+RhsParser::TokenStream::TokenStream(std::span<RflToken const> tokens) : tokens_(tokens) {}
 
-RhsParser::Token RhsParser::Lexer::decode_string(Token token) {
+RhsParser::Token RhsParser::TokenStream::decode_string(Token token) {
     auto raw = token.text.substr(1, token.text.size() - 2);
     if (raw.find('\\') == std::string_view::npos) {
         token.text = raw;
@@ -31,12 +31,13 @@ RhsParser::Token RhsParser::Lexer::decode_string(Token token) {
     return token;
 }
 
-RhsParser::Token RhsParser::Lexer::next() {
+RhsParser::Token RhsParser::TokenStream::next() {
     if (has_peeked_) {
         has_peeked_ = false;
         return peeked_;
     }
-    auto raw = lexer_.next_token();
+    auto raw = tokens_[cursor_];
+    if (raw.type != TokenType::TK_EOF) ++cursor_;
     auto emit = [&](Token::Type type) {
         return Token{type, raw.text, raw.line, raw.column};
     };
@@ -99,7 +100,7 @@ RhsParser::Token RhsParser::Lexer::next() {
             return {Token::TOK_ERROR, "Unexpected token in RHS", raw.line, raw.column};
     }
 }
-RhsParser::Token RhsParser::Lexer::peek() {
+RhsParser::Token RhsParser::TokenStream::peek() {
     if (!has_peeked_) {
         peeked_ = next();
         has_peeked_ = true;

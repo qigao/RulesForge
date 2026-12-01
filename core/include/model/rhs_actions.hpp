@@ -79,4 +79,7 @@ struct CompiledAction {
     size_t script_binding_index = SIZE_MAX;
     std::vector<FieldAssignment> script_arguments;
     std::string script_result_var;
+    // Position of the original action keyword, retained for semantic diagnostics.
+    size_t source_line = 0;
+    size_t source_column = 0;
 };

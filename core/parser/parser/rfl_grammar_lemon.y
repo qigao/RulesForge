@@ -408,10 +408,7 @@ enum_body ::= enum_body IDENTIFIER(V) COMMA. {
     ctx->current_enum.values.push_back(V.as_string());
 }
 
-rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN(T) END(E). {
-    // Original contiguous source, not reconstructed token text or normalized indentation.
-    ctx->current_rule.rhs_code.assign(T.text + T.text_len, E.text);
-    ctx->current_rule.rhs_start_line = T.line;
+rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN END. {
     ctx->current_rule.name = strip_quotes(N.as_sv());
     ctx->current_rule.pos = {ctx->source_name, N.line, N.column};
     ctx->current_rule.annotations = std::move(ctx->pending_annotations);

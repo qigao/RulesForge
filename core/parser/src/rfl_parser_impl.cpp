@@ -1,6 +1,7 @@
 #include "rfl_parser_impl.hpp"
 #include "rfl_lexer.hpp"
 #include "rfl_token.hpp"
+#include "rhs_parser.hpp"
 
 // Lemon-generated rulesforge/parser interface (compiled as C++ via LANGUAGE CXX)
 // %extra_context passes ctx at alloc time, not per-parse call.
@@ -146,6 +147,7 @@ parser_state rfl_parse_lemon(std::string_view input,
             // Find the rule boundary using the same lexer as the LHS and action parser.
             // Strings/comments cannot produce END; nested delimiters cannot terminate a rule.
             std::vector<TokenType> closing;
+            std::vector<RflToken> actions;
             auto previous = TokenType::TK_THEN;
             for (;;) {
                 tok = lexer.next_token();
@@ -157,6 +159,16 @@ parser_state rfl_parse_lemon(std::string_view input,
                     break;
                 }
                 if (tok.type == TokenType::TK_END && closing.empty() && previous != TokenType::TK_DOT) {
+                    // The borrowed token texts live until this parser invocation finishes.
+                    // Compile the action tree once; semantic binding is a separate pass.
+                    actions.push_back({TokenType::TK_EOF, {}, tok.line, tok.column});
+                    StructuredError action_error;
+                    ctx.current_rule.compiled_actions = rulesforge::RhsParser::parse(actions, action_error);
+                    if (!action_error.message.empty()) {
+                        ctx.add_error(action_error.line, action_error.column, action_error.message);
+                        ctx.failed = true;
+                        break;
+                    }
                     RflParse(parser, TOK_END, {tok.text.data(), tok.text.size(), tok.line, tok.column});
                     break;
                 }
@@ -175,6 +187,7 @@ parser_state rfl_parse_lemon(std::string_view input,
                     default: break;
                 }
                 if (ctx.failed) break;
+                actions.push_back(tok);
                 previous = tok.type;
             }
         }

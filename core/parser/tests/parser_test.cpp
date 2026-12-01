@@ -46,6 +46,47 @@ static std::vector<StructuredError> parse_expect_errors(std::string const& drl,
 suite("Parser") {
     // ------------------------------------------------------------------
     group("Basic Rule Parsing") {
+        it("owns parsed actions after source destruction and keeps original action positions") {
+            parser_state state;
+            {
+                std::string source =
+                    "rule \"First\" when then\n"
+                    "    insert Audit { message = \"weekend\" }\n"
+                    "end\n"
+                    "rule \"Second\" when then\n"
+                    "    halt\n"
+                    "end\n";
+                state = parse_success(source, "actions.rfl");
+                source.assign(2048, 'x');
+            }
+            check(state.parsed_rules.size() == 2u);
+            if (state.parsed_rules.size() != 2u) return;
+            auto const& first = state.parsed_rules[0].compiled_actions;
+            auto const& second = state.parsed_rules[1].compiled_actions;
+            check(first.size() == 1u);
+            check(second.size() == 1u);
+            if (first.size() != 1u || second.size() != 1u) return;
+            check(first[0].target_type == "Audit");
+            check(first[0].assignments[0].string_literal == "weekend");
+            check(first[0].source_line == 2u);
+            check(first[0].source_column == 5u);
+            check(second[0].type == RhsActionType::HALT);
+            check(second[0].source_line == 5u);
+        }
+
+        it("reports action syntax errors at original source line and column") {
+            auto errors = parse_expect_errors(
+                "rule \"Broken\" when then\n"
+                "    insert Audit { message \"bad\" }\n"
+                "end\n", "actions.rfl");
+            check(errors.size() == 1u);
+            if (errors.size() != 1u) return;
+            check(errors[0].file_name == "actions.rfl");
+            check(errors[0].line == 2u);
+            check(errors[0].column == 28u);
+            check(errors[0].message.find("Expected '='") != std::string::npos);
+        }
+
         it("parses a simple rule") {
             std::string drl = R"(
                 declare Person age : int end
