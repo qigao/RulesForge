@@ -25,6 +25,23 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("rejects invalid comparison expressions and unknown computed bindings") {
+        for (auto const* operand : {"1 +", "1 % 2", "unknownfunc(1)", "$absent.value-1"}) {
+            std::string source =
+                "declare Item value: long end\n"
+                "rule \"Check\" when $i: Item(value > " + std::string(operand) +
+                ")\nthen halt end\n";
+            auto result = rulesforge::compile_rfl_frontend(source, "constraint.rfl");
+            check(!result.ok);
+            check(!result.errors.empty());
+        }
+        auto result = rulesforge::compile_rfl_frontend(R"(
+            declare Item name: String end
+            rule "Literal" when Item(name == "$unbound") then halt end
+        )", "literal.rfl");
+        check(result.ok);
+    }
+
     it("validates Eval IR and native arguments without scanning quoted binding names") {
         auto result = rulesforge::compile_rfl_frontend(R"(
             declare Item value: long end
