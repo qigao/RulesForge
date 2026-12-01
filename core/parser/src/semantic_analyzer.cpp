@@ -17,7 +17,7 @@ using namespace rulesforge;
 namespace
 {
 // Match the scalar MIR operand categories without reparsing or executing IR.
-enum class ScalarKind { Unknown, Numeric, NonNumeric };
+enum class ScalarKind { Unknown, Numeric, Boolean, String, Nil, Other };
 
 ScalarKind scalar_kind(ParsedField const& field) {
   switch (field.type) {
@@ -26,8 +26,9 @@ ScalarKind scalar_kind(ParsedField const& field) {
       return ScalarKind::Numeric;
     case FT_Unknown: case FT_Object:
       return ScalarKind::Unknown;
-    default:
-      return ScalarKind::NonNumeric;
+    case FT_Boolean: return ScalarKind::Boolean;
+    case FT_String: return ScalarKind::String;
+    default: return ScalarKind::Other;
   }
 }
 
@@ -37,15 +38,23 @@ ScalarKind scalar_kind(ConstraintValue const& value) {
          std::holds_alternative<double>(value) ||
          std::holds_alternative<DurationValue>(value) ||
          std::holds_alternative<EnumValue>(value)
-      ? ScalarKind::Numeric : ScalarKind::NonNumeric;
+      ? ScalarKind::Numeric
+      : std::holds_alternative<bool>(value) ? ScalarKind::Boolean
+      : std::holds_alternative<std::string>(value) ? ScalarKind::String
+      : std::holds_alternative<NilValue>(value) ? ScalarKind::Nil
+      : ScalarKind::Other;
 }
 
 // Post-order nodes already encode child indices and variable ordinals.
 // A unary function uses the same index for both children.
-void validate_numeric_operands(ExpressionDescriptor::ScalarAstView const& ast,
-                               std::vector<ScalarKind> const& variables,
-                               SemanticAnalyzer& analyzer, SourcePosition const& pos,
-                               ParsedRule const& rule) {
+bool nonnumeric(ScalarKind kind) {
+  return kind != ScalarKind::Unknown && kind != ScalarKind::Numeric;
+}
+
+ScalarKind validate_numeric_operands(ExpressionDescriptor::ScalarAstView const& ast,
+                                     std::vector<ScalarKind> const& variables,
+                                     SemanticAnalyzer& analyzer, SourcePosition const& pos,
+                                     ParsedRule const& rule) {
   using Op = ExpressionDescriptor::ScalarOp;
   std::vector<ScalarKind> types;
   types.reserve(ast.nodes.size());
@@ -56,19 +65,33 @@ void validate_numeric_operands(ExpressionDescriptor::ScalarAstView const& ast,
       case Op::Literal: result = scalar_kind(*node.literal); break;
       case Op::Variable: result = variables[node.argument]; break;
       case Op::Not: case Op::And: case Op::Or: case Op::Compare:
-        result = ScalarKind::NonNumeric; break;
+        result = ScalarKind::Boolean; break;
       case Op::Neg: case Op::Plus:
-        invalid = types[node.left] == ScalarKind::NonNumeric; break;
+        invalid = nonnumeric(types[node.left]); break;
       case Op::Add: case Op::Sub: case Op::Mul: case Op::Div: case Op::Function:
-        invalid = types[node.left] == ScalarKind::NonNumeric ||
-                  types[node.right] == ScalarKind::NonNumeric; break;
+        invalid = nonnumeric(types[node.left]) || nonnumeric(types[node.right]); break;
     }
     if (invalid) {
       analyzer.add_error(pos, "In rule '" + rule.name +
           "', scalar arithmetic and numeric functions require numeric operands.");
-      return;
+      return ScalarKind::Unknown;
     }
     types.push_back(result);
+  }
+  return types[ast.root];
+}
+
+// This gate covers the primitive storage families, not narrowing/range
+// checks or nominal enum, temporal and generic container assignment.
+bool compatible_primitive_assignment(FieldType target, ScalarKind value) {
+  if (value == ScalarKind::Unknown || value == ScalarKind::Nil) return true;
+  switch (target) {
+    case FT_Int: case FT_Long: case FT_UInt64: case FT_Double:
+    case FT_Float: case FT_Number:
+      return value == ScalarKind::Numeric;
+    case FT_Boolean: return value == ScalarKind::Boolean;
+    case FT_String: return value == ScalarKind::String;
+    default: return true;
   }
 }
 
@@ -594,34 +617,69 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
   // RHS operands have already been resolved by BindingId. Validate paths
   // against their common declared binding shape, not a physical branch slot.
   auto check_match_path = [&](CompiledAction const& action, BindingAddress address,
-                              std::string const& field) {
-    if (address.source != BindingSource::Match || field.empty() || field == "this") return;
+                              std::string const& field, bool bare_fact_identity = false) -> ScalarKind {
+    if (address.source != BindingSource::Match) return ScalarKind::Unknown;
     auto const& name = rule.rhs_binding_names.at(address.id);
     auto const& shape = common_shapes.at(name);
+    if (field.empty() || field == "this") {
+      // Bare match facts yield IDs; explicit .this yields nil, as in RHS reads.
+      return shape.kind == BindingKind::Field
+          ? (shape.field ? scalar_kind(*shape.field) : ScalarKind::Unknown)
+          : (bare_fact_identity ? ScalarKind::Numeric : ScalarKind::Nil);
+    }
     auto path = field;
     if (shape.kind == BindingKind::Field)
       path = shape.field_path + "." + field;
-    if (!resolve_field_path(shape.owner_type, path, rule)) {
+    auto leaf = resolve_field_path(shape.owner_type, path, rule);
+    if (!leaf) {
       add_error({rule.pos.source, action.source_line, action.source_column},
           "In rule '" + rule.name + "', RHS field '" + path +
           "' not found on fact type '" + shape.owner_type + "'.");
+      return ScalarKind::Unknown;
     }
+    return scalar_kind(*leaf);
   };
   auto check_expression = [&](CompiledAction const& action,
-                              std::shared_ptr<ExpressionDescriptor> const& program) {
-    if (!program) return;
+                              std::shared_ptr<ExpressionDescriptor> const& program) -> ScalarKind {
+    if (!program) return ScalarKind::Unknown;
     auto ast = program->inspect_ast();
+    std::vector<ScalarKind> kinds(ast.variables->size(), ScalarKind::Unknown);
     for (auto const& access : *ast.variables)
-      check_match_path(action, access.rhs_address, access.field);
+      kinds[access.ordinal] = check_match_path(action, access.rhs_address, access.field,
+                                               access.name == access.binding);
+    return validate_numeric_operands(ast, kinds, *this,
+        {rule.pos.source, action.source_line, action.source_column}, rule);
   };
   auto check_assignment = [&](CompiledAction const& action, FieldAssignment const& value) {
     if (value.type == RhsValueType::VAR_REF)
-      check_match_path(action, value.ref_address, value.ref_field);
-    check_expression(action, value.numeric_expr);
+      return check_match_path(action, value.ref_address, value.ref_field,
+                              value.var_ref == value.ref_binding);
+    if (value.has_precomputed_literal)
+      return scalar_kind(value.precomputed_literal);
+    return check_expression(action, value.numeric_expr);
   };
   auto check_actions = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
     for (auto const& action : actions) {
-      for (auto const& value : action.assignments) check_assignment(action, value);
+      std::optional<std::string> target_type;
+      if (action.type == RhsActionType::INSERT || action.type == RhsActionType::INSERT_LOGICAL) {
+        target_type = action.target_type;
+      } else if (action.type == RhsActionType::UPDATE &&
+                 action.target_address.source == BindingSource::Match) {
+        target_type = common_shapes.at(rule.rhs_binding_names.at(action.target_address.id)).owner_type;
+      }
+      for (auto const& value : action.assignments) {
+        auto kind = check_assignment(action, value);
+        if (!target_type) continue;
+        auto target = resolve_field_path(*target_type, value.field_name, rule);
+        auto pos = SourcePosition{rule.pos.source, action.source_line, action.source_column};
+        if (!target) {
+          add_error(pos, "In rule '" + rule.name + "', RHS assignment field '" +
+              value.field_name + "' not found on fact type '" + *target_type + "'.");
+        } else if (!compatible_primitive_assignment(target->type, kind)) {
+          add_error(pos, "In rule '" + rule.name + "', RHS assignment has incompatible type for field '" +
+              value.field_name + "' on fact type '" + *target_type + "'.");
+        }
+      }
       for (auto const& value : action.script_arguments) check_assignment(action, value);
       check_match_path(action, action.iter_source_address, action.iter_source_field);
       check_expression(action, action.condition);
