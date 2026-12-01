@@ -56,9 +56,9 @@ BindingShape binding_shape(SymbolInfo const& info, parser_state const& state) {
     }
     return result;
   }
-  auto kind = std::holds_alternative<ParsedAccumulate>(pattern.source) ||
-              std::holds_alternative<ParsedUnnest>(pattern.source)
-      ? BindingKind::Derived : BindingKind::Fact;
+  auto kind = BindingKind::Fact;
+  if (std::holds_alternative<ParsedAccumulate>(pattern.source)) kind = BindingKind::Aggregate;
+  else if (std::holds_alternative<ParsedUnnest>(pattern.source)) kind = BindingKind::Element;
   return {kind, pattern.fact_type, {}, nullptr};
 }
 
@@ -375,18 +375,18 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
     first = false;
   }
   RhsBindingScope common_bindings;
+  bool scope_valid = true;
   for (auto const& [name, shape] : common_shapes) {
     if (incompatible.contains(name)) {
       add_error(rule.pos, "In rule '" + rule.name +
           "', incompatible binding '" + name + "' across OR branches.");
+      scope_valid = false;
       continue;
     }
     common_bindings.emplace(name, shape.kind);
   }
   // Do not attempt to validate actions against a contradictory branch scope.
-  for (auto const& [name, shape] : common_shapes)
-    if (incompatible.contains(name)) return;
-  analyze_rhs(rule, common_bindings, occupied_bindings);
+  if (scope_valid) analyze_rhs(rule, common_bindings, occupied_bindings);
 }
 
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
