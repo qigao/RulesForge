@@ -10,11 +10,16 @@ class BindingBinder {
 public:
     BindingBinder(RhsBindingScope const& bindings,
                   std::unordered_set<std::string> const& occupied_bindings,
-                  std::unordered_set<std::string> const& globals)
+                  std::unordered_set<std::string> const& globals,
+                  std::vector<std::string>& match_names)
         : bindings_(bindings), occupied_bindings_(occupied_bindings) {
-        // Must agree with ParsedRule::rhs_binding_names and terminal layout order.
-        for (auto const& [name, kind] : bindings)
+        match_names.clear();
+        match_names.reserve(bindings.size());
+        for (auto const& entry : bindings) {
+            auto const& name = entry.first;
             match_ids_.emplace(name, next_id_++);
+            match_names.push_back(name);
+        }
         std::vector<std::string> names(globals.begin(), globals.end());
         std::sort(names.begin(), names.end());
         for (auto const& name : names) global_ids_.emplace(name, next_id_++);
@@ -175,8 +180,9 @@ std::optional<StructuredError> RhsParser::bind_actions(
     std::vector<CompiledAction>& actions,
     RhsBindingScope const& bindings,
     std::unordered_set<std::string> const& occupied_bindings,
-    std::unordered_set<std::string> const& globals) {
-    return BindingBinder(bindings, occupied_bindings, globals).bind(actions);
+    std::unordered_set<std::string> const& globals,
+    std::vector<std::string>& match_names) {
+    return BindingBinder(bindings, occupied_bindings, globals, match_names).bind(actions);
 }
 
 } // namespace rulesforge
