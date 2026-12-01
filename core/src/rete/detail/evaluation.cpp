@@ -162,29 +162,16 @@ bool evaluate_literal_membership(ParsedConstraint const& constraint, ConstraintV
     return constraint.op == CompareOp::In ? found : !found;
 }
 
-bool evaluate_temporal(TemporalOp op, std::int64_t lhs, std::int64_t rhs, std::int64_t window_ms) {
-    switch (op) {
-        case TemporalOp::After:
-            return lhs > rhs;
-        case TemporalOp::Before:
-            return lhs < rhs;
-        case TemporalOp::Within:
-            return window_ms >= 0 && std::llabs(lhs - rhs) <= window_ms;
-        case TemporalOp::Coincides:
-            return lhs == rhs;
-        case TemporalOp::During:
-            return lhs >= rhs;
-        case TemporalOp::None:
-            return false;
-    }
-    return false;
-}
-
 std::string trim_ascii_copy(std::string value) {
     auto const not_space = [](unsigned char ch) { return std::isspace(ch) == 0; };
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
     value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
     return value;
+}
+
+LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field) {
+    auto path = field == "this" ? std::vector<PathSegment>{} : parse_field_path(field);
+    return {depth, std::move(field), std::move(path)};
 }
 
 LhsFieldAccess lower_lhs_field(
@@ -219,8 +206,7 @@ LhsFieldAccess lower_lhs_field(
             }
         }
     }
-    if (result.field != "this") result.path = parse_field_path(result.field);
-    return result;
+    return make_lhs_field_access(result.token_depth, std::move(result.field));
 }
 
 LhsFieldAccess lower_lhs_variable(
