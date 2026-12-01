@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_set>
 #include <variant>
 
@@ -202,7 +203,7 @@ void SemanticAnalyzer::build_schema()
   number_schema_.type_name = "Number";
   number_schema_.fields = {{"intValue", FT_Long, {}}, {"longValue", FT_Long, {}},
                            {"doubleValue", FT_Double, {}}, {"floatValue", FT_Double, {}},
-                           {"value", FT_Double, {}}};
+                           {"value", FT_Double, {}}, {"result", FT_Number, {}}};
   type_schemas_["Number"] = &number_schema_;
 
   std::unordered_set<std::string> enum_type_names;
@@ -308,7 +309,12 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
     std::string const& type_name, std::string_view field, ParsedRule const& context)
 {
   if (field == "this") return ParsedField{"this", FT_Long, {}};
-  auto const segments = parse_field_path(field);
+  std::vector<PathSegment> segments;
+  try {
+    segments = parse_field_path(field);
+  } catch (std::invalid_argument const&) {
+    return std::nullopt;
+  }
   if (segments.empty()) return std::nullopt;
 
   auto simple = [](FieldType type) { return ParsedField{{}, type, {}}; };
@@ -474,7 +480,56 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
     common_bindings.emplace(name, shape.kind);
   }
   // Do not attempt to validate actions against a contradictory branch scope.
-  if (scope_valid) analyze_rhs(rule, common_bindings, occupied_bindings);
+  if (!scope_valid) return;
+  auto const errors_before = errors_.size();
+  analyze_rhs(rule, common_bindings, occupied_bindings);
+  if (errors_.size() != errors_before) return;
+
+  // RHS operands have already been resolved by BindingId. Validate paths
+  // against their common declared binding shape, not a physical branch slot.
+  auto check_match_path = [&](CompiledAction const& action, BindingAddress address,
+                              std::string const& field) {
+    if (address.source != BindingSource::Match || field.empty() || field == "this") return;
+    auto const& name = rule.rhs_binding_names.at(address.id);
+    auto const& shape = common_shapes.at(name);
+    auto path = field;
+    if (shape.kind == BindingKind::Field)
+      path = shape.field_path + "." + field;
+    if (!resolve_field_path(shape.owner_type, path, rule)) {
+      add_error({rule.pos.source, action.source_line, action.source_column},
+          "In rule '" + rule.name + "', RHS field '" + path +
+          "' not found on fact type '" + shape.owner_type + "'.");
+    }
+  };
+  auto check_expression = [&](CompiledAction const& action,
+                              std::shared_ptr<ExpressionDescriptor> const& program) {
+    if (!program) return;
+    auto ast = program->inspect_ast();
+    for (auto const& access : *ast.variables)
+      check_match_path(action, access.rhs_address, access.field);
+  };
+  auto check_assignment = [&](CompiledAction const& action, FieldAssignment const& value) {
+    if (value.type == RhsValueType::VAR_REF)
+      check_match_path(action, value.ref_address, value.ref_field);
+    check_expression(action, value.numeric_expr);
+  };
+  auto check_actions = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
+    for (auto const& action : actions) {
+      for (auto const& value : action.assignments) check_assignment(action, value);
+      for (auto const& value : action.script_arguments) check_assignment(action, value);
+      check_match_path(action, action.iter_source_address, action.iter_source_field);
+      check_expression(action, action.condition);
+      check_expression(action, action.switch_expr);
+      self(self, action.then_actions);
+      self(self, action.else_actions);
+      self(self, action.body_actions);
+      for (auto const& branch : action.switch_cases) {
+        check_expression(action, branch.value);
+        self(self, branch.actions);
+      }
+    }
+  };
+  check_actions(check_actions, rule.compiled_actions);
 }
 
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
@@ -503,6 +558,8 @@ void SemanticAnalyzer::analyze_query(ParsedQuery& query)
   ParsedRule dummy_context;
   dummy_context.name = "query \"" + query.name + "\"";
   dummy_context.pos = query.pos;
+  dummy_context.source_package = query.source_package;
+  dummy_context.source_imports = query.source_imports;
   analyze_pattern_list(query.patterns, symbols, depth, dummy_context);
 }
 
