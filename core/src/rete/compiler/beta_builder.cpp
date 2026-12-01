@@ -90,6 +90,16 @@ BetaNetworkBuilder::BetaNetworkBuilder(CompiledNetwork& network, KnowledgeBase c
 
 std::map<std::string, int> const& BetaNetworkBuilder::get_bindings() const { return binding_to_idx_; }
 
+rulesforge::RhsBindingLayout BetaNetworkBuilder::get_rhs_bindings() const {
+    rulesforge::RhsBindingLayout result;
+    for (auto const& [name, depth] : binding_to_idx_) {
+        auto const alias = inline_binding_to_field_.find(name);
+        result.emplace(name, rulesforge::RhsBindingSlot{
+            depth, alias == inline_binding_to_field_.end() ? std::string{} : alias->second});
+    }
+    return result;
+}
+
 std::shared_ptr<ReteNode> BetaNetworkBuilder::build() {
     logd("BetaNetworkBuilder::build starting. is_query: {}, param_count: {}", is_query_build_, parameter_count_);
     last_node_ = nullptr;
