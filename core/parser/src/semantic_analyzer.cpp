@@ -16,27 +16,6 @@ using namespace rulesforge;
 
 namespace
 {
-int calculate_levenshtein_distance(std::string const& s1, std::string const& s2)
-{
-  logd("Calculating Levenshtein distance between '{}' and '{}'", s1, s2);
-  size_t const n = s1.length();
-  size_t const m = s2.length();
-  std::vector<int> p(m + 1);
-  std::vector<int> d(m + 1);
-  for (size_t i = 0; i <= m; i++) {
-    p[i] = static_cast<int>(i);
-  }
-  for (size_t j = 1; j <= n; j++) {
-    d[0] = static_cast<int>(j);
-    for (size_t i = 1; i <= m; i++) {
-      int const cost = (s1[j - 1] == s2[i - 1]) ? 0 : 1;
-      d[i] = std::min({p[i] + 1, d[i - 1] + 1, p[i - 1] + cost});
-    }
-    std::swap(p, d);
-  }
-  return p[m];
-}
-
 bool pattern_adds_fact_to_token(ParsedPattern const& pattern)
 {
   return (pattern.type == PatternType::STANDARD
@@ -693,54 +672,30 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
     symbols.insert(newly_declared_in_this_pattern.begin(),
                    newly_declared_in_this_pattern.end());
   }
-  if (pattern.type == PatternType::EVAL && pattern.eval_expression.has_value())
-  {
-    std::string& code = *pattern.eval_expression;
-    if (code.empty()) {
-      return;
-    }
-    logd("  -> Analyzing 'eval' expression: {}", code);
-
-    // Validate variable references in eval expression.
-    std::regex var_regex(R"(\$([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*))");
-    std::vector<std::string> unbound_variables;
-
-    auto words_begin = std::sregex_iterator(code.begin(), code.end(), var_regex);
-    auto words_end = std::sregex_iterator();
-
-    for (std::sregex_iterator i = words_begin; i != words_end; ++i) {
-      std::smatch match = *i;
-      std::string captured = match[1].str();  // e.g., "profile.avgTransactionAmount"
-
-      // Extract just the base binding (before the first dot)
-      size_t dot_pos = captured.find('.');
-      std::string base_binding = "$" + (dot_pos != std::string::npos ? captured.substr(0, dot_pos) : captured);
-
-      if (symbols.find(base_binding) == symbols.end()) {
-        unbound_variables.push_back(base_binding);
+  if (pattern.eval) {
+    // The syntax tree distinguishes real references from quoted literal text.
+    std::set<std::string> unbound;
+    auto check_binding = [&](std::string const& binding) {
+      if (!symbols.contains(binding)) unbound.insert(binding);
+    };
+    auto check_expression = [&](ExpressionDescriptor const& program) {
+      auto ast = program.inspect_ast();
+      for (auto const& variable : *ast.variables) check_binding(variable.binding);
+    };
+    auto const& body = pattern.eval->body;
+    if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&body)) {
+      check_expression(**program);
+    } else {
+      for (auto const& argument : std::get<NativeEvalCall>(body).arguments) {
+        if (auto const* reference = std::get_if<EvalReference>(&argument))
+          check_binding(reference->binding);
+        else if (auto const* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument))
+          check_expression(**expression);
       }
     }
-
-    if (!unbound_variables.empty()) {
-      std::set<std::string> unique_unbound(unbound_variables.begin(), unbound_variables.end());
-      for (auto const& binding : unique_unbound) {
-        std::string suggestion;
-        int min_distance = 4;
-        for (auto const& [valid_binding, info] : symbols) {
-          int distance = calculate_levenshtein_distance(binding, valid_binding);
-          if (distance < min_distance) {
-            min_distance = distance;
-            suggestion = valid_binding;
-          }
-        }
-        std::string error_message = "In " + rule.name
-            + ", eval() uses undeclared variable '" + binding + "'.";
-        if (!suggestion.empty()) {
-          error_message += " Did you mean '" + suggestion + "'?";
-        }
-
-        add_error(pattern_pos, error_message);
-      }
+    for (auto const& binding : unbound) {
+      add_error(pattern.pos, "In " + rule.name +
+          ", eval() uses undeclared variable '" + binding + "'.");
     }
   }
 }
