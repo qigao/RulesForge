@@ -44,25 +44,21 @@ LhsFieldAccess lower_lhs_field(
     std::string const& binding, std::string const& field,
     std::map<std::string, int> const* bindings,
     std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr,
-    bool allow_candidate_field = true);
+    std::map<std::string, std::string> const* candidate_bindings = nullptr);
 LhsFieldAccess lower_lhs_variable(
     ExpressionDescriptor::Variable const& variable,
     std::map<std::string, int> const* bindings,
     std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr,
-    bool allow_candidate_field = true);
+    std::map<std::string, std::string> const* candidate_bindings = nullptr);
 LhsExpressionPlan lower_lhs_expression(
     std::shared_ptr<ExpressionDescriptor> program,
     std::map<std::string, int> const* bindings,
     std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr,
-    bool allow_candidate_field = true);
+    std::map<std::string, std::string> const* candidate_bindings = nullptr);
 LhsArgumentPlan lower_lhs_argument(
     ScalarArgument const& argument, std::map<std::string, int> const* bindings,
     std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr,
-    bool allow_candidate_field = true);
+    std::map<std::string, std::string> const* candidate_bindings = nullptr);
 
 // A candidate is either selected explicitly or occupies the next token slot
 // during a join. A missing earlier slot never selects the candidate.
