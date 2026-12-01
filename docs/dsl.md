@@ -435,8 +435,12 @@ In computed LHS comparison operands, declared lexical bindings take precedence;
 a bare `$field` otherwise denotes a field declared by the candidate's schema.
 Unknown names and unbound qualified references fail during semantic analysis.
 Use escaped backslashes in regex strings, consistent with the scalar string decoder.
-Aggregate expression source migration remains in DSL.3. Signed relational
-literal tokens remain until the relational grammar is migrated.
+Aggregate arguments also use the shared scalar IR, compiled once from original
+tokens. Literal and direct field arguments keep their specialized access path;
+computed arguments resolve source-local and enclosing lexical bindings without
+reparsing source. Unqualified aggregate fields belong to the source fact.
+Count/collect semantics and aggregate numeric precision are addressed in DSL.6.
+Signed relational literal tokens remain until the relational grammar is migrated.
 
 ### 5.1 Action Types
 
