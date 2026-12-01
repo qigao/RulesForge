@@ -91,8 +91,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_RPAREN:           return TOK_RPAREN;
         case TokenType::TK_LBRACKET:         return TOK_LBRACKET;
         case TokenType::TK_RBRACKET:         return TOK_RBRACKET;
-        case TokenType::TK_LBRACE:           return TOK_LBRACE;
-        case TokenType::TK_RBRACE:           return TOK_RBRACE;
         case TokenType::TK_COLON:            return TOK_COLON;
         case TokenType::TK_COLON_EQ:         return TOK_COLON; // not used in grammar
         case TokenType::TK_SEMICOLON:        return TOK_SEMICOLON;
@@ -102,6 +100,9 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_AT:               return TOK_AT;
         case TokenType::TK_DOLLAR:           return TOK_VARIABLE; // not used directly in grammar
         case TokenType::TK_HASH:             return TOK_IDENTIFIER; // not used directly in grammar
+        // Action-only tokens have no Lemon terminal after removing modify.
+        case TokenType::TK_LBRACE:
+        case TokenType::TK_RBRACE:
         case TokenType::TK_ASSIGN:
         case TokenType::TK_MOD:
         case TokenType::TK_CARET:
