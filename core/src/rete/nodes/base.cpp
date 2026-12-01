@@ -54,9 +54,6 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
             }
             if (join.right_bound_field) {
                 auto const& r_field = join.right_bound_field->second;
-                if (r_field.find('.') != std::string::npos || r_field.find('[') != std::string::npos) {
-                    join.cached_right_field_path = parse_field_path(r_field);
-                }
                 if (!left_hash_key_ && join.op == CompareOp::EQ && !join.left_binding && !join.right_arith_program) {
                     auto const binding = binding_to_token_idx.find(join.right_bound_field->first);
                     if (binding != binding_to_token_idx.end()) {
