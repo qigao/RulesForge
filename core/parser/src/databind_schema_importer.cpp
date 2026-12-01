@@ -191,10 +191,11 @@ std::string enum_underlying_type(std::string const& schema_underlying_type)
   }
 }
 
-void append_enums(DataBind* codec,
+bool append_enums(DataBind* codec,
                   std::filesystem::path const& schema_path,
                   std::map<std::string, std::string>& enum_underlying_types,
-                  std::vector<ParsedEnum>& enums)
+                  std::vector<ParsedEnum>& enums,
+                  std::vector<StructuredError>& errors)
 {
   std::size_t enum_count = data_bind_schema_enum_count(codec);
   for (std::size_t i = 0; i < enum_count; ++i) {
@@ -216,17 +217,27 @@ void append_enums(DataBind* codec,
     parsed.values.reserve(item_count);
     for (std::size_t item_index = 0; item_index < item_count; ++item_index) {
       DataBindSchemaEnumItem item = DATA_BIND_SCHEMA_ENUM_ITEM_INIT;
-      if (data_bind_schema_enum_item_at(codec, enum_type.name, item_index, &item)) {
-        std::string item_name = copy_string(item.name);
-        if (!item_name.empty()) parsed.values.push_back(std::move(item_name));
+      if (!data_bind_schema_enum_item_at(codec, enum_type.name, item_index, &item)) {
+        errors.push_back({.file_name = schema_path.string(),
+                          .message = "Cannot inspect DataBind enum '" + parsed.enum_name + "' member"});
+        return false;
       }
+      std::string item_name = copy_string(item.name);
+      auto numeric = parse_enum_numeric(item.value, parsed.underlying_type == "uint64");
+      if (item_name.empty() || !numeric) {
+        errors.push_back({.file_name = schema_path.string(),
+                          .message = "Invalid member metadata for DataBind enum '" +
+                                     parsed.enum_name + "' member '" + item_name + "'"});
+        return false;
+      }
+      parsed.values.push_back({std::move(item_name), *numeric});
     }
 
     if (!parsed.enum_name.empty()) {
-      (void)schema_path;
       enums.push_back(std::move(parsed));
     }
   }
+  return true;
 }
 
 bool inside_bundle(std::filesystem::path const& root, std::filesystem::path const& file) {
@@ -295,11 +306,13 @@ bool is_declaration_kind(DataBindSchemaKind kind) {
       || kind == DATA_BIND_SCHEMA_UNION;
 }
 
-void populate_state_from_codec(std::shared_ptr<DataBind> codec,
+bool populate_state_from_codec(std::shared_ptr<DataBind> codec,
                                std::filesystem::path const& schema_path,
-                               parser_state& state) {
+                               parser_state& state,
+                               std::vector<StructuredError>& errors) {
   std::map<std::string, std::string> enum_underlying_types;
-  append_enums(codec.get(), schema_path, enum_underlying_types, state.parsed_enums);
+  if (!append_enums(codec.get(), schema_path, enum_underlying_types, state.parsed_enums, errors))
+    return false;
 
   std::size_t type_count = data_bind_schema_type_count(codec.get());
   for (std::size_t i = 0; i < type_count; ++i) {
@@ -311,6 +324,7 @@ void populate_state_from_codec(std::shared_ptr<DataBind> codec,
   }
   state.imported_data_bind_schemas.push_back(
       ImportedDataBindSchema{schema_path.string(), std::move(codec)});
+  return true;
 }
 
 bool import_schema_file(std::filesystem::path const& schema_path,
@@ -331,8 +345,7 @@ bool import_schema_file(std::filesystem::path const& schema_path,
     return false;
   }
 
-  populate_state_from_codec(std::move(codec), schema_path, state);
-  return true;
+  return populate_state_from_codec(std::move(codec), schema_path, state, errors);
 }
 
 std::string normalize_logical_path(std::string_view raw) {
@@ -411,8 +424,7 @@ bool import_schema_text(std::string const& logical_name,
                                + data_bind_error_message(status, error)});
     return false;
   }
-  populate_state_from_codec(std::move(codec), std::filesystem::path(logical_name), state);
-  return true;
+  return populate_state_from_codec(std::move(codec), std::filesystem::path(logical_name), state, errors);
 }
 
 std::string unqualified_type_name(std::string const& type_name) {
