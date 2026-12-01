@@ -109,6 +109,25 @@ suite("Semantic Analysis") {
         check(actions[0].assignments[0].var_ref == "$b.value");
     }
 
+    it("rejects CALL result shadowing a binding from only one OR branch") {
+        auto result = run_semantic_analysis(R"(
+            declare A value: int end
+            declare B value: int end
+            rule "Shadow"
+            when
+                $price: A()
+            or
+                B()
+            then
+                call "price" (1) into $price
+            end
+        )");
+        check(!result.success);
+        check(result.errors.size() == 1u);
+        if (result.errors.size() != 1u) return;
+        check(result.errors[0].message.find("CALL result shadows an existing binding") != std::string::npos);
+    }
+
     it("rejects RHS references absent from any OR branch at the action location") {
         auto result = run_semantic_analysis(
             "declare A value: int end\n"
