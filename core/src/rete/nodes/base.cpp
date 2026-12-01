@@ -71,7 +71,7 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
             && join_constraints.size() == 1
             && join_constraints[0].op == CompareOp::EQ
             && !join_constraints[0].left_binding.has_value()
-            && !join_constraints[0].right_arith_program.has_value()
+            && !join_constraints[0].right_arith_program
             && !join_constraints[0].temporal_constraint.has_value();
     }
 
