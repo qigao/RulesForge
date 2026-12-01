@@ -11,8 +11,8 @@ schema Ecommerce [id(1), version(1), byte_order(little)];
 
 enum OrderStatus <uint8> {
     PENDING = 0;
-    PAID = 1;
-    SHIPPED = 2;
+    PAID = 7;
+    SHIPPED = 42;
 }
 
 message Order {
@@ -394,6 +394,18 @@ end
             std::string const json = rulesforge::serialize_frontend_result_json(res);
             check(json.find("\"from_schema\":true") != std::string::npos);
             check(json.find("\"name\":\"OrderStatus\"") != std::string::npos);
+            check(res.state.parsed_enums.size() == 1u);
+            if (res.state.parsed_enums.size() == 1u) {
+                auto const& en = res.state.parsed_enums.front();
+                check(en.enum_name == "OrderStatus");
+                check(en.values.size() == 3u);
+                if (en.values.size() == 3u) {
+                    check(en.values[1].name == "PAID");
+                    check(en.values[1].value == EnumNumericValue{int64_t{7}});
+                    check(en.values[2].name == "SHIPPED");
+                    check(en.values[2].value == EnumNumericValue{int64_t{42}});
+                }
+            }
         }
 
         // Unknown field on schema type fails semantic analysis
