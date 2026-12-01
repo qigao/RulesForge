@@ -1,17 +1,31 @@
 #include "rhs_parser.hpp"
 #include "expression_descriptor.hpp"
+#include <algorithm>
+#include <map>
 
 namespace rulesforge {
 namespace {
 
-class BindingValidator {
+class BindingBinder {
 public:
-    BindingValidator(RhsBindingScope const& bindings,
-                     std::unordered_set<std::string> const& occupied_bindings,
-                     std::unordered_set<std::string> const& globals)
-        : bindings_(bindings), occupied_bindings_(occupied_bindings), globals_(globals) {}
+    BindingBinder(RhsBindingScope const& bindings,
+                  std::unordered_set<std::string> const& occupied_bindings,
+                  std::unordered_set<std::string> const& globals,
+                  std::vector<std::string>& match_names)
+        : bindings_(bindings), occupied_bindings_(occupied_bindings) {
+        match_names.clear();
+        match_names.reserve(bindings.size());
+        for (auto const& entry : bindings) {
+            auto const& name = entry.first;
+            match_ids_.emplace(name, next_id_++);
+            match_names.push_back(name);
+        }
+        std::vector<std::string> names(globals.begin(), globals.end());
+        std::sort(names.begin(), names.end());
+        for (auto const& name : names) global_ids_.emplace(name, next_id_++);
+    }
 
-    std::optional<StructuredError> validate(std::vector<CompiledAction> const& actions) {
+    std::optional<StructuredError> bind(std::vector<CompiledAction>& actions) {
         visit_actions(actions);
         return std::move(error_);
     }
@@ -25,134 +39,150 @@ private:
         return false;
     }
 
-    bool is_fact(std::string const& name) const {
-        if (locals_.contains(name)) return true;
-        auto const it = bindings_.find(name);
-        return it != bindings_.end() && it->second != BindingKind::Field;
+    BindingAddress lookup(std::string const& name) const {
+        if (auto i = locals_.find(name); i != locals_.end())
+            return {BindingSource::Iterator, i->second};
+        if (auto i = results_.find(name); i != results_.end())
+            return {BindingSource::ScriptResult, i->second};
+        if (auto i = match_ids_.find(name); i != match_ids_.end())
+            return {BindingSource::Match, i->second};
+        // A match name available in only some OR branches cannot silently
+        // resolve to a global in the other branches.
+        if (!occupied_bindings_.contains(name))
+            if (auto i = global_ids_.find(name); i != global_ids_.end())
+                return {BindingSource::Global, i->second};
+        return {};
     }
 
-    bool is_value(std::string const& name) const {
-        return bindings_.contains(name) || locals_.contains(name) ||
-            globals_.contains(name) || results_.contains(name);
+    bool bind_name(CompiledAction const& action, std::string const& name, BindingAddress& out) {
+        out = lookup(name);
+        return out.source != BindingSource::Unresolved ||
+            fail(action, "RHS uses undeclared variable '" + name + "'");
     }
 
-    bool check_fact(CompiledAction const& action, std::string const& name) {
-        return is_fact(name) || fail(action, "RHS uses undeclared variable '" + name + "'");
+    bool is_fact(std::string const& name, BindingAddress address) const {
+        return address.source == BindingSource::Iterator ||
+            (address.source == BindingSource::Match && bindings_.at(name) != BindingKind::Field);
     }
 
-    bool check_mutation_target(CompiledAction const& action, std::string const& name) {
-        if (locals_.contains(name)) return true;
-        auto const it = bindings_.find(name);
-        if (it == bindings_.end())
-            return fail(action, "RHS uses undeclared variable '" + name + "'");
-        if (it->second != BindingKind::Fact)
+    bool bind_fact(CompiledAction const& action, std::string const& name,
+                   BindingAddress& out, bool mutation = false) {
+        if (!bind_name(action, name, out)) return false;
+        if (out.source == BindingSource::Iterator) return true;
+        if (out.source == BindingSource::Match &&
+            (mutation ? bindings_.at(name) == BindingKind::Fact : is_fact(name, out)))
+            return true;
+        if (mutation && out.source == BindingSource::Match)
             return fail(action, "RHS mutation requires a fact binding, not read-only binding '" + name + "'");
-        return true;
+        return fail(action, "RHS uses undeclared variable '" + name + "'");
     }
 
-    bool check_value(CompiledAction const& action, std::string const& ref) {
-        if (ref.empty() || ref.front() != '$') return true;
-        auto const name = ref.substr(0, ref.find('.'));
-        return is_value(name) || fail(action, "RHS uses undeclared variable '" + name + "'");
-    }
-
-    bool check_expression(CompiledAction const& action,
-                          std::shared_ptr<ExpressionDescriptor> const& expr) {
-        if (expr) {
-            for (auto const& variable : expr->variables()) {
-                if (!check_value(action, variable)) return false;
-            }
+    bool bind_expression(CompiledAction const& action,
+                         std::shared_ptr<ExpressionDescriptor> const& expr) {
+        if (!expr) return true;
+        auto ast = expr->inspect_ast();
+        for (size_t ordinal = 0; ordinal < ast.variables->size(); ++ordinal) {
+            auto const& variable = (*ast.variables)[ordinal];
+            BindingAddress address;
+            if (!bind_name(action, variable.binding, address)) return false;
+            expr->bind_rhs_variable(ordinal, address);
         }
         return true;
     }
 
-    bool check_assignment(CompiledAction const& action, FieldAssignment const& value) {
-        if (value.type == RhsValueType::VAR_REF && !check_value(action, value.var_ref))
+    bool bind_assignment(CompiledAction const& action, FieldAssignment& value) {
+        if (value.type == RhsValueType::VAR_REF &&
+            !bind_name(action, value.ref_binding, value.ref_address))
             return false;
-        return check_expression(action, value.numeric_expr);
+        return bind_expression(action, value.numeric_expr);
     }
 
-    bool visit_scoped(std::vector<CompiledAction> const& actions) {
+    bool visit_scoped(std::vector<CompiledAction>& actions) {
         auto outer = results_;
         bool const ok = visit_actions(actions);
         results_ = std::move(outer);
         return ok;
     }
 
-    bool visit_action(CompiledAction const& action) {
+    bool visit_action(CompiledAction& action) {
         switch (action.type) {
             case RhsActionType::UPDATE:
             case RhsActionType::RETRACT:
-                if (!check_mutation_target(action, action.target_var)) return false;
+                if (!bind_fact(action, action.target_var, action.target_address, true)) return false;
                 break;
             case RhsActionType::FOR: {
                 if (results_.contains(action.iter_var))
                     return fail(action, "FOR variable shadows a CALL result");
-                for (auto const& name : action.iter_source_list) {
-                    if (!check_fact(action, name)) return false;
-                }
-                if (!action.iter_source_var.empty() && !check_value(action, action.iter_source_var))
+                action.iter_source_addresses.resize(action.iter_source_list.size());
+                for (size_t i = 0; i < action.iter_source_list.size(); ++i)
+                    if (!bind_fact(action, action.iter_source_list[i], action.iter_source_addresses[i]))
+                        return false;
+                if (!action.iter_source_var.empty() &&
+                    !bind_name(action, action.iter_source_var, action.iter_source_address))
                     return false;
-                bool const inserted = locals_.insert(action.iter_var).second;
+                auto outer = locals_;
+                action.iterator_id = next_id_++;
+                locals_.insert_or_assign(action.iter_var, action.iterator_id);
                 bool const ok = visit_scoped(action.body_actions);
-                if (inserted) locals_.erase(action.iter_var);
+                locals_ = std::move(outer);
                 return ok;
             }
             case RhsActionType::CALL:
-                for (auto const& arg : action.script_arguments) {
-                    if (!check_assignment(action, arg)) return false;
+                for (auto& arg : action.script_arguments) {
+                    if (!bind_assignment(action, arg)) return false;
                     if (arg.type == RhsValueType::VAR_REF &&
-                        arg.var_ref.find('.') == std::string::npos && is_fact(arg.var_ref)) {
+                        arg.var_ref == arg.ref_binding && is_fact(arg.ref_binding, arg.ref_address))
                         return fail(action, "CALL requires explicit fact fields");
-                    }
                 }
-                if (is_value(action.script_result_var) || occupied_bindings_.contains(action.script_result_var))
+                if (lookup(action.script_result_var).source != BindingSource::Unresolved ||
+                    occupied_bindings_.contains(action.script_result_var))
                     return fail(action, "CALL result shadows an existing binding");
-                results_.insert(action.script_result_var);
+                action.script_result_id = next_id_++;
+                results_.emplace(action.script_result_var, action.script_result_id);
                 return true;
             default:
                 break;
         }
 
-        for (auto const& assignment : action.assignments) {
-            if (!check_assignment(action, assignment)) return false;
-        }
-        if (!check_expression(action, action.condition) ||
-            !check_expression(action, action.switch_expr)) return false;
+        for (auto& assignment : action.assignments)
+            if (!bind_assignment(action, assignment)) return false;
+        if (!bind_expression(action, action.condition) ||
+            !bind_expression(action, action.switch_expr)) return false;
 
-        if (!visit_scoped(action.then_actions) ||
-            !visit_scoped(action.else_actions) ||
+        if (!visit_scoped(action.then_actions) || !visit_scoped(action.else_actions) ||
             !visit_scoped(action.body_actions)) return false;
-        for (auto const& branch : action.switch_cases) {
-            if (!check_expression(action, branch.value) || !visit_scoped(branch.actions))
+        for (auto& branch : action.switch_cases) {
+            if (!bind_expression(action, branch.value) || !visit_scoped(branch.actions))
                 return false;
         }
         return true;
     }
 
-    bool visit_actions(std::vector<CompiledAction> const& actions) {
-        for (auto const& action : actions) {
+    bool visit_actions(std::vector<CompiledAction>& actions) {
+        for (auto& action : actions)
             if (!visit_action(action)) return false;
-        }
         return true;
     }
 
     RhsBindingScope const& bindings_;
     std::unordered_set<std::string> const& occupied_bindings_;
-    std::unordered_set<std::string> const& globals_;
-    std::unordered_set<std::string> locals_;
-    std::unordered_set<std::string> results_;
+    std::map<std::string, BindingId> match_ids_;
+    std::map<std::string, BindingId> global_ids_;
+    std::map<std::string, BindingId> locals_;
+    std::map<std::string, BindingId> results_;
+    BindingId next_id_ = 0;
     std::optional<StructuredError> error_;
 };
 
 } // namespace
 
-std::optional<StructuredError> RhsParser::validate_bindings(
-    std::vector<CompiledAction> const& actions,
+std::optional<StructuredError> RhsParser::bind_actions(
+    std::vector<CompiledAction>& actions,
     RhsBindingScope const& bindings,
     std::unordered_set<std::string> const& occupied_bindings,
-    std::unordered_set<std::string> const& globals) {
-    return BindingValidator(bindings, occupied_bindings, globals).validate(actions);
+    std::unordered_set<std::string> const& globals,
+    std::vector<std::string>& match_names) {
+    return BindingBinder(bindings, occupied_bindings, globals, match_names).bind(actions);
 }
 
 } // namespace rulesforge

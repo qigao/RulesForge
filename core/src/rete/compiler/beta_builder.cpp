@@ -90,12 +90,13 @@ BetaNetworkBuilder::BetaNetworkBuilder(CompiledNetwork& network, KnowledgeBase c
 
 std::map<std::string, int> const& BetaNetworkBuilder::get_bindings() const { return binding_to_idx_; }
 
-rulesforge::RhsBindingLayout BetaNetworkBuilder::get_rhs_bindings() const {
+rulesforge::RhsBindingLayout BetaNetworkBuilder::get_rhs_bindings(std::vector<std::string> const& names) const {
     rulesforge::RhsBindingLayout result;
-    for (auto const& [name, depth] : binding_to_idx_) {
+    result.reserve(names.size());
+    for (auto const& name : names) {
         auto const alias = inline_binding_to_field_.find(name);
-        result.emplace(name, rulesforge::RhsBindingSlot{
-            depth, alias == inline_binding_to_field_.end() ? std::string{} : alias->second});
+        result.push_back({binding_to_idx_.at(name),
+            alias == inline_binding_to_field_.end() ? std::string{} : alias->second});
     }
     return result;
 }

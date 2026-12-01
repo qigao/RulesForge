@@ -120,6 +120,9 @@ struct ParsedRule {
   std::vector<std::string> source_imports;
   // Action tree parsed once from the original token stream, then semantically bound.
   std::vector<CompiledAction> compiled_actions;
+  // Canonical match BindingId order for the single RHS plan. Branch-local
+  // token depths and alias field paths are assigned during RETE lowering.
+  std::vector<std::string> rhs_binding_names;
   // Assigned by KnowledgeBase after inheritance lowering. OR terminals share
   // their owning rule's plan. This index belongs
   // to its immutable RHS plan; source names remain diagnostic metadata.

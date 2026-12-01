@@ -56,19 +56,20 @@ private:
     std::optional<ConstraintValue> evaluate_scalar_value(ExpressionDescriptor const& expression);
     std::optional<bool> evaluate_simple_rhs_condition(rulesforge::ExpressionDescriptor const& expr);
     ConstraintValue evaluate_assignment(FieldAssignment const& assign);
-    ConstraintValue resolve_variable(std::string const& var_name);
-    ConstraintValue resolve_variable(ExpressionDescriptor::Variable const& access);
-    ::Fact* get_bound_fact(std::string const& var_name);
-    std::optional<ConstraintValue> read_inline_binding(std::string const& binding, std::string const& field);
+    ConstraintValue read_reference(BindingAddress address, std::string const& binding,
+                                   std::string const& field,
+                                   std::vector<PathSegment> const& path,
+                                   bool bare_fact_identity);
+    ::Fact* get_bound_fact(BindingAddress address);
     std::optional<ConstraintValue> get_global_value(std::string const& name) const;
 
     INetworkCallback& callback_;
     ::Token* current_token_ = nullptr;
     RhsBindingLayout const* bindings_ = nullptr;
-    std::map<std::string, ::Fact*> temp_bindings_;  // FOR loop iteration vars
+    std::map<BindingId, ::Fact*> temp_bindings_;  // FOR loop iteration vars
     std::string current_rule_name_;
     ScriptInvoker *scripts_ = nullptr;
-    std::map<std::string, ConstraintValue> script_results_;
+    std::map<BindingId, ConstraintValue> script_results_;
 };
 
 namespace rhs_prof {

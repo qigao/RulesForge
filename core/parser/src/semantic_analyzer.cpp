@@ -696,7 +696,7 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
     if (!global.name.empty()) globals.insert("$" + global.name);
   }
 
-  if (auto error = rulesforge::RhsParser::validate_bindings(rule.compiled_actions, bindings, occupied_bindings, globals)) {
+  if (auto error = rulesforge::RhsParser::bind_actions(rule.compiled_actions, bindings, occupied_bindings, globals, rule.rhs_binding_names)) {
     add_error({rule.pos.source, error->line, error->column},
               "In rule '" + rule.name + "', " + error->message);
     return;

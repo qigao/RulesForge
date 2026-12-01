@@ -279,6 +279,7 @@ CompiledAction RhsParser::Parser::parse_for() {
     if (match(Token::TOK_DOT)) {
       Token field = consume(Token::TOK_IDENTIFIER, "Expected field name after '.'");
       action.iter_source_field = field.text;
+      action.iter_source_path = parse_field_path(action.iter_source_field);
     }
   } else {
     error("Expected variable or '(' after 'in'");
@@ -444,7 +445,11 @@ FieldAssignment RhsParser::Parser::parse_value() {
     }
   } else if (root.operation == Op::Variable) {
     assign.type = RhsValueType::VAR_REF;
-    assign.var_ref = syntax->variables[root.argument].name;
+    auto& access = syntax->variables[root.argument];
+    assign.var_ref = std::move(access.name);
+    assign.ref_binding = std::move(access.binding);
+    assign.ref_field = std::move(access.field);
+    assign.ref_path = std::move(access.path);
   } else {
     assign.type = RhsValueType::NUMERIC;
     assign.numeric_expr = ExpressionDescriptor::compile_syntax(std::move(*syntax));
@@ -466,6 +471,9 @@ FieldAssignment RhsParser::Parser::parse_field_assignment() {
   assign.numeric_expr = std::move(value.numeric_expr);
   assign.string_literal = std::move(value.string_literal);
   assign.var_ref = std::move(value.var_ref);
+  assign.ref_binding = std::move(value.ref_binding);
+  assign.ref_field = std::move(value.ref_field);
+  assign.ref_path = std::move(value.ref_path);
   assign.has_precomputed_literal = value.has_precomputed_literal;
   assign.precomputed_literal = std::move(value.precomputed_literal);
 

@@ -4,6 +4,29 @@
 
 using namespace rulesforge;
 suite("Script CALL syntax and lexical scopes") {
+  it("binds each result declaration once and carries its ID into direct and MIR operands") {
+    std::string error;
+    auto actions = rulesforge::test::parse_rhs(
+        "call \"price\"(1) into $price "
+        "update $order {total = $price.total, adjusted = $price.total + $order.amount}",
+        {{"$order", 0}}, &error);
+    check(error.empty());
+    check(actions.size() == 2u);
+    if (actions.size() != 2u) return;
+    auto const id = actions[0].script_result_id;
+    check(id != invalid_binding_id);
+    auto const& assignments = actions[1].assignments;
+    check(assignments[0].ref_address.source == BindingSource::ScriptResult);
+    check(assignments[0].ref_address.id == id);
+    auto const ast = assignments[1].numeric_expr->inspect_ast();
+    check(ast.variables->size() == 2u);
+    if (ast.variables->size() != 2u) return;
+    check((*ast.variables)[0].rhs_address.source == BindingSource::ScriptResult);
+    check((*ast.variables)[0].rhs_address.id == id);
+    check((*ast.variables)[1].rhs_address.source == BindingSource::Match);
+    check((*ast.variables)[1].rhs_address.id == 0u);
+  }
+
   it("rejects a statically mistyped literal before a Program can publish") {
     ScriptCatalog catalog;
     ScriptBinding binding;

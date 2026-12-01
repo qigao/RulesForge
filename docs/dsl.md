@@ -425,7 +425,12 @@ The semantic analyzer resolves binding scope and admitted Toad exports from that
 tree; the action source is not stored or re-tokenized. Common OR bindings must
 have compatible kinds and declared types. Inline field aliases are read-only
 values: the terminal's branch-specific access layout selects their actual owner
-slot and field path. Aggregate results and unnest elements cannot be direct
+slot and field path. The semantic binder assigns rule-local BindingIds before
+execution. The shared RHS uses resolved addresses for match, iterator, script
+result and global operands; each terminal holds an indexed layout for the
+common match IDs. Nested loop declarations have distinct IDs even if their
+names match. The host global interface continues to use its declared names.
+Aggregate results and unnest elements cannot be direct
 mutation targets. Every OR branch must
 provide any RHS-visible fact binding, and CALL results cannot shadow names in
 any branch. RHS assignments and conditions now use the scalar parser directly on the original
