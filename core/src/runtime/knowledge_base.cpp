@@ -248,24 +248,6 @@ std::optional<bool> KnowledgeBase::run_native_predicate(
 void KnowledgeBase::build(parser_state&& state) {
     logd("KnowledgeBase::build -> Building from rulesforge/parser state with {} rules.", state.parsed_rules.size());
     this->parser_state_ = std::move(state);
-    // Aggregate expressions are migrated in DSL.3c; constraints are already compiled.
-    auto lower_pattern = [&](auto const& self, ParsedPattern& pattern) -> void {
-        if (auto* accumulate = std::get_if<ParsedAccumulate>(&pattern.source)) {
-            if (accumulate->uses_runtime_value_expression)
-                accumulate->value_program = rulesforge::ExpressionDescriptor::compile_required(accumulate->field);
-            if (accumulate->source_pattern) self(self, *accumulate->source_pattern);
-        }
-        for (auto& nested : pattern.nested_patterns) self(self, nested);
-        if (pattern.forall_info)
-            for (auto& nested : pattern.forall_info->patterns) self(self, nested);
-    };
-    for (auto& rule : parser_state_.parsed_rules)
-        for (auto& group : rule.condition_groups)
-            for (auto& pattern : group) lower_pattern(lower_pattern, pattern);
-    for (auto& query : parser_state_.parsed_queries)
-        for (auto& pattern : query.patterns) lower_pattern(lower_pattern, pattern);
-
-
     auto index_data_bind_type = [this](std::string const& type_name,
                                        std::string const& schema_source) {
         for (std::size_t i = 0; i < parser_state_.imported_data_bind_schemas.size(); ++i) {
