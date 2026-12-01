@@ -37,6 +37,53 @@ size_t matches(StatefulSession &session) {
 }
 
 suite("Accumulate result constraints") {
+  it("evaluates aggregate IR over source fields, source aliases and prior bindings across changes") {
+    auto kb = compile("$threshold: Threshold() $total: Total(result >= 10) "
+                      "from accumulate($p: Input($v: value), "
+                      "sum($p.value*$v + $threshold.minimum-1))");
+    auto session = kb->create_session();
+    auto threshold = std::make_shared<Fact>();
+    threshold->type = "Threshold";
+    threshold->fields["minimum"] = int64_t{2};
+    session->add_fact(threshold);
+    auto first = input(*session);
+    check_equal(matches(*session), size_t{0});
+    auto second = input(*session);
+    check_equal(matches(*session), size_t{0});
+    session->update_fact(second.get(), [](Fact& value) { value.fields["value"] = 3.0; });
+    check_equal(matches(*session), size_t{1}); // 2 + 10 = 12.
+    session->retract_fact(second);
+    check_equal(matches(*session), size_t{0}); // 2 remains.
+  }
+  it("uses direct candidate fields and exact literal arguments without a second expression parser") {
+    for (auto const* argument : {"value", "$p.value", "$v", "1"}) {
+      auto kb = compile(std::string("$total: Total(result >= 2) from accumulate(")
+          + "$p: Input($v: value), sum(" + argument + "))");
+      auto session = kb->create_session();
+      auto first = input(*session);
+      check_equal(matches(*session), size_t{0});
+      auto second = input(*session);
+      check_equal(matches(*session), size_t{1});
+      session->retract_fact(second);
+      check_equal(matches(*session), size_t{0});
+    }
+  }
+  it("resolves a direct aggregate argument from the enclosing token rather than the candidate") {
+    auto kb = compile("$threshold: Threshold() $total: Total(result >= 4) "
+                      "from accumulate(Input(), sum($threshold.minimum))");
+    auto session = kb->create_session();
+    auto threshold = std::make_shared<Fact>();
+    threshold->type = "Threshold";
+    threshold->fields["minimum"] = int64_t{2};
+    session->add_fact(threshold);
+    auto first = input(*session);
+    check_equal(matches(*session), size_t{0});
+    auto second = input(*session);
+    check_equal(matches(*session), size_t{1});
+    session->retract_fact(second);
+    check_equal(matches(*session), size_t{0});
+  }
+
   it("preserves disjunctions in source predicates across MODIFY and RETRACT") {
     auto kb = compile(
         "$total: Total(result >= 1) from accumulate(Input(value < 2.0 || value > 4.0), count())");

@@ -37,34 +37,35 @@ namespace {
         Token const* token,
         std::map<std::string, int> const* bindings)
     {
-        if (info.function == "count" && !info.uses_runtime_value_expression && info.accumulate_field_name.empty()) {
-            return ConstraintValue{int64_t{1}};
+        (void)session;
+        if (!info.argument) return std::nullopt;
+        if (auto const* literal = std::get_if<ConstraintValue>(&*info.argument))
+            return *literal;
+        if (auto const* reference = std::get_if<ScalarReference>(&*info.argument)) {
+            if (reference->binding.empty()) return fact.get_field(reference->field);
+            auto const* bound = token->get_fact_at_depth(bindings->at(reference->binding));
+            return bound ? bound->get_field(reference->field) : std::nullopt;
         }
-        if (info.uses_runtime_value_expression) {
-            return evaluate_runtime_expression(info.value_program, fact, token, bindings, &info.inline_binding_to_field);
-        }
-        // Otherwise use simple field lookup
-        if (!info.accumulate_field_name.empty()) {
-            return fact.get_field(info.accumulate_field_name);
-        }
-        return std::nullopt;
+        auto const& program = std::get<std::shared_ptr<ExpressionDescriptor>>(*info.argument);
+        return evaluate_runtime_expression(program, fact, token, bindings,
+            &info.inline_binding_to_field, &info.source_bindings);
     }
 
     bool uses_numeric_accumulate(ParsedAccumulate const& info) {
-        if (info.function == "count" && !info.uses_runtime_value_expression) {
-            return true;
+        if (info.function == "count") {
+            return !info.argument ||
+                !std::holds_alternative<std::shared_ptr<ExpressionDescriptor>>(*info.argument);
         }
-        if (info.function != "sum"
-            && info.function != "average"
-            && info.function != "min"
-            && info.function != "max") {
+        if (info.function != "sum" && info.function != "average"
+            && info.function != "min" && info.function != "max") {
             return false;
         }
-        return info.uses_runtime_value_expression || !info.accumulate_field_name.empty();
+        return info.argument.has_value();
     }
 
     bool uses_collect_accumulate(ParsedAccumulate const& info) {
-        return !info.uses_runtime_value_expression
+        return (!info.argument ||
+            !std::holds_alternative<std::shared_ptr<ExpressionDescriptor>>(*info.argument))
             && (info.function == "collect" || info.function == "collectList" || info.function == "collectSet");
     }
 
@@ -504,7 +505,13 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
 
 void AccumulateNode::print_node(std::ostream& os) const {
     os << "  \"" << id << "\" [label=\"AccumulateNode (" << id << ")\\nFunction: " << info.function;
-    if (!info.accumulate_field_name.empty()) { os << "\\nField: " << info.accumulate_field_name; }
+    if (info.argument) {
+        if (auto const* reference = std::get_if<ScalarReference>(&*info.argument))
+            os << "\\nField: " << reference->field;
+        else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&*info.argument))
+            os << "\\nExpression: " << (*program)->expression_string();
+        else os << "\\nLiteral: " << to_string(std::get<ConstraintValue>(*info.argument));
+    }
     os << "\\nResult Type: " << result_fact_type;
     if (!join_constraints.empty()) {
         os << "\\nJoins:";
@@ -717,7 +724,7 @@ EvalNode::EvalNode(rulesforge::ParsedEval eval,
         0, CompareOp::None, TemporalOp::None, 0, call->predicate_name};
     resolved_vars_.resize(call->arguments.size());
     for (size_t i = 0; i < call->arguments.size(); ++i) {
-        auto const* reference = std::get_if<rulesforge::EvalReference>(&call->arguments[i]);
+        auto const* reference = std::get_if<rulesforge::ScalarReference>(&call->arguments[i]);
         if (!reference) continue;
         auto& resolved = resolved_vars_[i];
         resolved.token_depth = binding_to_token_idx.at(reference->binding);

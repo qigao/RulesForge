@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "model/fact.hpp"
+#include "model/parsed_eval.hpp"
 
 namespace rulesforge {
 
@@ -59,7 +60,10 @@ public:
     // Parse one expression prefix from the original RFL tokens. consumed is the
     // raw token index of the first unconsumed token, including on syntax failure.
     // The caller owns the surrounding grammar and requires its delimiter.
-    static ScalarSyntax parse_tokens(std::span<RflToken const> tokens, size_t& consumed);
+    enum class Scope { Lexical, CandidateFields };
+    static ScalarSyntax parse_tokens(std::span<RflToken const> tokens, size_t& consumed,
+                                     Scope scope = Scope::Lexical);
+    static ScalarArgument lower_argument(ScalarSyntax syntax);
     static std::shared_ptr<ExpressionDescriptor> compile_syntax(ScalarSyntax syntax);
 
     std::vector<std::string> const& variables() const;

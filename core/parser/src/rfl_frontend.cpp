@@ -275,20 +275,6 @@ void validate_pattern_lowering(ParsedPattern& pattern,
     validate_constraint_tree(pattern.constraint_root.get(), pattern.pos, fallback_source, errors);
 
     if (auto* accumulate = std::get_if<ParsedAccumulate>(&pattern.source)) {
-        if (accumulate->uses_runtime_value_expression) {
-            std::string expr_error;
-            accumulate->value_program =
-                ExpressionDescriptor::compile(accumulate->field, &expr_error);
-            if (!accumulate->value_program) {
-                auto const& file_name =
-                    pattern.pos.source.empty() ? fallback_source : pattern.pos.source;
-                errors.push_back({.file_name = file_name,
-                                  .line = pattern.pos.line,
-                                  .column = pattern.pos.column,
-                                  .message = "Invalid accumulate expression '" +
-                                             accumulate->field + "': " + expr_error});
-            }
-        }
         if (accumulate->source_pattern) {
             validate_pattern_lowering(*accumulate->source_pattern, fallback_source, errors);
         }

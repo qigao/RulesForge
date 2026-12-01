@@ -190,17 +190,30 @@ std::string trim_ascii_copy(std::string value) {
 std::optional<ConstraintValue> evaluate_runtime_expression(
     std::shared_ptr<rulesforge::ExpressionDescriptor> const& program,
     Fact const& fact, Token const* token, std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields) {
+    std::map<std::string, std::string> const* scalar_fields,
+    std::map<std::string, std::string> const* candidate_bindings) {
     if (!program) throw std::logic_error("Scalar expression reached RETE without MIR lowering");
     struct Context {
         Fact const& fact;
         Token const* token;
         std::map<std::string, int> const* bindings;
         std::map<std::string, std::string> const* scalar_fields;
-    } context{fact, token, bindings, scalar_fields};
+        std::map<std::string, std::string> const* candidate_bindings;
+    } context{fact, token, bindings, scalar_fields, candidate_bindings};
     return program->evaluate([](void* opaque, rulesforge::ExpressionDescriptor::Variable const& access)
         -> std::optional<ConstraintValue> {
         auto& c = *static_cast<Context*>(opaque);
+        if (access.binding.empty()) {
+            if (access.field == "this") return ConstraintValue{c.fact.id};
+            return c.fact.get_field(access.path);
+        }
+        if (c.candidate_bindings) {
+            auto const local = c.candidate_bindings->find(access.binding);
+            if (local != c.candidate_bindings->end()) {
+                if (access.field == "this") return c.fact.get_field(local->second);
+                return c.fact.get_field(access.path);
+            }
+        }
         auto const* source = &c.fact;
         auto const* path = &access.path;
         bool direct = access.field == "this";
