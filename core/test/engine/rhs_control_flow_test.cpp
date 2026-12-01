@@ -301,7 +301,7 @@ suite("RHS Control Flow") {
             try {
                 (void)session->fire_all_rules();
             } catch (std::runtime_error const& e) {
-                threw = std::string(e.what()).find("RHS for field '$c.items' not found") != std::string::npos;
+                threw = std::string(e.what()).find("RHS binding value not found: $c.items") != std::string::npos;
             }
             check(threw);
             check(find_fact_by_type(*session, "Done") == nullptr);
@@ -417,7 +417,7 @@ suite("RHS Control Flow") {
             try {
                 (void)session->fire_all_rules();
             } catch (std::runtime_error const& e) {
-                threw = std::string(e.what()).find("RHS variable field") != std::string::npos;
+                threw = std::string(e.what()).find("RHS binding value not found: $s.base") != std::string::npos;
             }
             check(threw);
             check(find_fact_by_type(*session, "Result") == nullptr);
