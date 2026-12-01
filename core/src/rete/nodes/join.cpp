@@ -176,23 +176,26 @@ std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& se
 
 void HashedJoinNode::left_activate(StatefulSession& session, Token const& token) {
     auto& mem = session.net_mem().hashed_join[mem_slot];
+
+    if (token.type != PropagationType::ASSERT) {
+        auto previous = mem.left_keys.extract(token.wme);
+        if (!previous.empty()) {
+            auto const& key = previous.mapped();
+            auto bucket = mem.left.find(key);
+            remove_from_vector(bucket->second, token.wme);
+            if (bucket->second.empty()) mem.left.erase(bucket);
+            if (auto right = mem.right.find(key); right != mem.right.end()) {
+                for (auto* fact : right->second)
+                    propagate_retract(session, token.wme, fact, mem.left_to_children);
+            }
+        }
+        if (token.type == PropagationType::RETRACT) return;
+    }
+
     auto key_opt = get_key(session, token);
     if (!key_opt) return;
     auto const& key = *key_opt;
-
-    if (token.type == PropagationType::RETRACT) {
-        auto mem_it = mem.left.find(key);
-        if (mem_it != mem.left.end()) {
-            remove_from_vector(mem_it->second, token.wme);
-            if (mem_it->second.empty()) mem.left.erase(mem_it);
-        }
-        auto fact_it = mem.right.find(key);
-        if (fact_it != mem.right.end()) {
-            for (auto const& fact : fact_it->second) { propagate_retract(session, token.wme, fact, mem.left_to_children); }
-        }
-        return;
-    }
-
+    mem.left_keys.emplace(token.wme, key);
     mem.left[key].push_back(token.wme);
     auto it_right = mem.right.find(key);
     if (it_right != mem.right.end()) {
@@ -206,41 +209,28 @@ void HashedJoinNode::left_activate(StatefulSession& session, Token const& token)
 
 void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
     auto& mem = session.net_mem().hashed_join[mem_slot];
+
+    // Use the admitted key even when the new field is missing or changed.
+    // Remove the old index membership and matches before reading the new key.
+    if (p_type != PropagationType::ASSERT) {
+        auto previous = mem.right_keys.extract(fact->id);
+        if (!previous.empty()) {
+            auto const& key = previous.mapped();
+            auto bucket = mem.right.find(key);
+            remove_from_vector(bucket->second, fact);
+            if (bucket->second.empty()) mem.right.erase(bucket);
+            if (auto left = mem.left.find(key); left != mem.left.end()) {
+                for (auto* wme : left->second)
+                    propagate_retract(session, wme, fact, mem.left_to_children);
+            }
+        }
+        if (p_type == PropagationType::RETRACT) return;
+    }
+
     auto key_opt = get_key(session, fact);
     if (!key_opt) return;
     auto const& key = *key_opt;
-
-    if (p_type == PropagationType::RETRACT) {
-        auto mem_it = mem.right.find(key);
-        if (mem_it != mem.right.end()) {
-            remove_from_vector(mem_it->second, fact);
-            if (mem_it->second.empty()) mem.right.erase(mem_it);
-        }
-        auto token_it = mem.left.find(key);
-        if (token_it != mem.left.end()) {
-            for (auto const& wme : token_it->second) { propagate_retract(session, wme, fact, mem.left_to_children); }
-        }
-        return;
-    }
-
-    // For MODIFY: first retract old matches, then assert new ones
-    if (p_type == PropagationType::MODIFY) {
-        auto mem_it = mem.right.find(key);
-        if (mem_it != mem.right.end()) {
-            // Check if fact is in the memory for this key
-            auto fact_it = std::find(mem_it->second.begin(), mem_it->second.end(), fact);
-            if (fact_it != mem_it->second.end()) {
-                auto token_it = mem.left.find(key);
-                if (token_it != mem.left.end()) {
-                    for (auto const& wme : token_it->second) { propagate_retract(session, wme, fact, mem.left_to_children); }
-                }
-                // Remove from memory - will be re-added below
-                remove_from_vector(mem_it->second, fact);
-                if (mem_it->second.empty()) mem.right.erase(mem_it);
-            }
-        }
-    }
-
+    mem.right_keys.emplace(fact->id, key);
     mem.right[key].push_back(fact);
     auto it_left = mem.left.find(key);
     if (it_left != mem.left.end()) {
@@ -254,6 +244,10 @@ void HashedJoinNode::right_activate(StatefulSession& session, Fact* fact, Propag
 }
 
 void HashedJoinNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
+    if (p_type != PropagationType::ASSERT) {
+        for (auto* fact : facts) right_activate(session, fact, p_type);
+        return;
+    }
     auto& mem = session.net_mem().hashed_join[mem_slot];
 
     // Index all incoming facts by hash key, store into right memory
@@ -261,6 +255,7 @@ void HashedJoinNode::right_activate_batch(StatefulSession& session, std::vector<
     for (auto& fact : facts) {
         auto key_opt = get_key(session, fact);
         if (!key_opt) continue;
+        mem.right_keys.emplace(fact->id, *key_opt);
         mem.right[*key_opt].push_back(fact);
         facts_by_key[*key_opt].push_back(fact);
     }
