@@ -17,13 +17,16 @@ using namespace rulesforge;
 namespace
 {
 // Match the scalar MIR operand categories without reparsing or executing IR.
-enum class ScalarKind { Unknown, Numeric, Boolean, String, Nil, Other };
+enum class ScalarKind { Unknown, Numeric, Boolean, String, FormattedText, Enumeration, Nil, Other };
 
 ScalarKind scalar_kind(ParsedField const& field) {
   switch (field.type) {
     case FT_Int: case FT_Long: case FT_UInt64: case FT_Double: case FT_Float:
-    case FT_Number: case FT_Duration: case FT_Enum:
+    case FT_Number: case FT_Duration:
       return ScalarKind::Numeric;
+    case FT_Enum: return ScalarKind::Enumeration;
+    case FT_DateTime: case FT_Date: case FT_Time: case FT_Decimal:
+    case FT_BigInt: case FT_Money: return ScalarKind::FormattedText;
     case FT_Unknown: case FT_Object:
       return ScalarKind::Unknown;
     case FT_Boolean: return ScalarKind::Boolean;
@@ -36,9 +39,15 @@ ScalarKind scalar_kind(ConstraintValue const& value) {
   return std::holds_alternative<int64_t>(value) ||
          std::holds_alternative<uint64_t>(value) ||
          std::holds_alternative<double>(value) ||
-         std::holds_alternative<DurationValue>(value) ||
-         std::holds_alternative<EnumValue>(value)
+         std::holds_alternative<DurationValue>(value)
       ? ScalarKind::Numeric
+      : std::holds_alternative<EnumValue>(value) ? ScalarKind::Enumeration
+      : std::holds_alternative<DateTimeValue>(value) ||
+        std::holds_alternative<DateValue>(value) ||
+        std::holds_alternative<TimeValue>(value) ||
+        std::holds_alternative<DecimalValue>(value) ||
+        std::holds_alternative<BigIntValue>(value) ||
+        std::holds_alternative<MoneyValue>(value) ? ScalarKind::FormattedText
       : std::holds_alternative<bool>(value) ? ScalarKind::Boolean
       : std::holds_alternative<std::string>(value) ? ScalarKind::String
       : std::holds_alternative<NilValue>(value) ? ScalarKind::Nil
@@ -47,11 +56,46 @@ ScalarKind scalar_kind(ConstraintValue const& value) {
 
 // Post-order nodes already encode child indices and variable ordinals.
 // A unary function uses the same index for both children.
-bool nonnumeric(ScalarKind kind) {
-  return kind != ScalarKind::Unknown && kind != ScalarKind::Numeric;
+bool numeric_kind(ScalarKind kind) {
+  return kind == ScalarKind::Numeric || kind == ScalarKind::Enumeration;
 }
 
-ScalarKind validate_numeric_operands(ExpressionDescriptor::ScalarAstView const& ast,
+bool textual_kind(ScalarKind kind) {
+  return kind == ScalarKind::String || kind == ScalarKind::FormattedText ||
+         kind == ScalarKind::Enumeration;
+}
+
+bool nonnumeric(ScalarKind kind) {
+  return kind != ScalarKind::Unknown && !numeric_kind(kind);
+}
+
+// Preserve the existing numeric and formatted-text comparison domains.
+// Nominal enum identity and compound value shape are separate semantic gates.
+bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
+  if (lhs == ScalarKind::Unknown || rhs == ScalarKind::Unknown) return true;
+  bool comparable = (numeric_kind(lhs) && numeric_kind(rhs)) ||
+                    (textual_kind(lhs) && textual_kind(rhs));
+  switch (op) {
+    case CompareOp::EQ: case CompareOp::NE:
+      return comparable || lhs == rhs || lhs == ScalarKind::Nil ||
+             rhs == ScalarKind::Nil || lhs == ScalarKind::Other || rhs == ScalarKind::Other;
+    case CompareOp::GT: case CompareOp::GE: case CompareOp::LT: case CompareOp::LE:
+      return comparable;
+    default:
+      return true;
+  }
+}
+
+bool validate_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs,
+                         SemanticAnalyzer& analyzer, SourcePosition const& pos,
+                         ParsedRule const& rule) {
+  if (compatible_comparison(op, lhs, rhs)) return true;
+  analyzer.add_error(pos, "In rule '" + rule.name +
+      "', comparison '" + std::string(compare_op_str(op)) + "' has incompatible operand types.");
+  return false;
+}
+
+ScalarKind validate_scalar_expression(ExpressionDescriptor::ScalarAstView const& ast,
                                      std::vector<ScalarKind> const& variables,
                                      SemanticAnalyzer& analyzer, SourcePosition const& pos,
                                      ParsedRule const& rule) {
@@ -64,7 +108,12 @@ ScalarKind validate_numeric_operands(ExpressionDescriptor::ScalarAstView const& 
     switch (node.op) {
       case Op::Literal: result = scalar_kind(*node.literal); break;
       case Op::Variable: result = variables[node.argument]; break;
-      case Op::Not: case Op::And: case Op::Or: case Op::Compare:
+      case Op::Not: case Op::And: case Op::Or:
+        result = ScalarKind::Boolean; break;
+      case Op::Compare:
+        if (!validate_comparison(static_cast<CompareOp>(node.argument),
+                                 types[node.left], types[node.right], analyzer, pos, rule))
+          return ScalarKind::Unknown;
         result = ScalarKind::Boolean; break;
       case Op::Neg: case Op::Plus:
         invalid = nonnumeric(types[node.left]); break;
@@ -88,7 +137,7 @@ bool compatible_primitive_assignment(FieldType target, ScalarKind value) {
   switch (target) {
     case FT_Int: case FT_Long: case FT_UInt64: case FT_Double:
     case FT_Float: case FT_Number:
-      return value == ScalarKind::Numeric;
+      return numeric_kind(value);
     case FT_Boolean: return value == ScalarKind::Boolean;
     case FT_String: return value == ScalarKind::String;
     default: return true;
@@ -203,10 +252,15 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
             &pattern, depth, constraint.left_field, constraint.field_binding_id};
       }
     }
-    if (!fact_type.empty() && !constraint.left_field.empty() &&
-        !analyzer.resolve_field_path(fact_type, constraint.left_field, rule)) {
-      analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
-          constraint.left_field + "' not found on fact type '" + fact_type + "'.");
+    ScalarKind lhs_kind = ScalarKind::Unknown;
+    if (!fact_type.empty() && !constraint.left_field.empty()) {
+      auto shape = analyzer.resolve_field_path(fact_type, constraint.left_field, rule);
+      if (!shape) {
+        analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
+            constraint.left_field + "' not found on fact type '" + fact_type + "'.");
+      } else {
+        lhs_kind = scalar_kind(*shape);
+      }
     }
     auto symbol_for = [&](std::string const& name) -> SymbolInfo const* {
       if (auto it = existing_symbols.find(name); it != existing_symbols.end())
@@ -237,10 +291,10 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     };
     // Every operand refers to a declaration or the current candidate.
     // The full owner-relative path is resolved exactly once here.
-    auto bind_reference = [&](std::string const& binding, std::string const& field)
-        -> std::optional<ScalarReference> {
+    auto bind_reference = [&](std::string const& binding, std::string const& field,
+                              ScalarKind* kind = nullptr) -> std::optional<ScalarReference> {
       if (auto const* info = symbol_for(binding)) {
-        return ScalarReference{binding, validate_bound_path(*info, field),
+        return ScalarReference{binding, validate_bound_path(*info, field, kind),
             info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}};
       }
       report_unbound(binding);
@@ -248,8 +302,21 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     };
     if (constraint.right_bound_field) {
       auto& ref = *constraint.right_bound_field;
-      if (auto resolved = bind_reference(ref.binding, ref.field))
+      ScalarKind rhs_kind = ScalarKind::Unknown;
+      if (auto resolved = bind_reference(ref.binding, ref.field, &rhs_kind)) {
         ref = std::move(*resolved);
+        validate_comparison(constraint.op, lhs_kind, rhs_kind, analyzer, pos, rule);
+      }
+    }
+    if (constraint.right_literal)
+      validate_comparison(constraint.op, lhs_kind, scalar_kind(*constraint.right_literal),
+                          analyzer, pos, rule);
+    if (constraint.right_value_list &&
+        (constraint.op == CompareOp::In || constraint.op == CompareOp::NotIn)) {
+      for (auto const& value : *constraint.right_value_list) {
+        if (!validate_comparison(CompareOp::EQ, lhs_kind, scalar_kind(value), analyzer, pos, rule))
+          break;
+      }
     }
     if (constraint.temporal_constraint) {
       auto& temporal = *constraint.temporal_constraint;
@@ -285,7 +352,8 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
           report_unbound(variable.binding);
         }
       }
-      validate_numeric_operands(ast, kinds, analyzer, pos, rule);
+      auto rhs_kind = validate_scalar_expression(ast, kinds, analyzer, pos, rule);
+      validate_comparison(constraint.op, lhs_kind, rhs_kind, analyzer, pos, rule);
     }
   } else {
     for (auto const& child : node->children) {
@@ -647,7 +715,7 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
     for (auto const& access : *ast.variables)
       kinds[access.ordinal] = check_match_path(action, access.rhs_address, access.field,
                                                access.name == access.binding);
-    return validate_numeric_operands(ast, kinds, *this,
+    return validate_scalar_expression(ast, kinds, *this,
         {rule.pos.source, action.source_line, action.source_column}, rule);
   };
   auto check_assignment = [&](CompiledAction const& action, FieldAssignment const& value) {
@@ -923,7 +991,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             for (auto const& variable : *ast.variables)
               if (auto resolved = resolve_reference(variable.binding, variable.field, &kinds[variable.ordinal]))
                 (*program)->bind_lhs_variable(variable.ordinal, std::move(*resolved));
-            validate_numeric_operands(ast, kinds, *this, pattern_pos, rule);
+            validate_scalar_expression(ast, kinds, *this, pattern_pos, rule);
           }
         }
 
@@ -1048,7 +1116,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
       for (auto const& variable : *ast.variables)
         if (auto resolved = bind_eval_reference(variable.binding, variable.field, &kinds[variable.ordinal]))
           program.bind_lhs_variable(variable.ordinal, std::move(*resolved));
-      validate_numeric_operands(ast, kinds, *this, pattern.pos, rule);
+      validate_scalar_expression(ast, kinds, *this, pattern.pos, rule);
     };
     auto& body = pattern.eval->body;
     if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&body)) {
