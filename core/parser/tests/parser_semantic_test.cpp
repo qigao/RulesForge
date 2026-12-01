@@ -84,6 +84,50 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("analyzes one action tree against bindings common to every OR branch") {
+        auto result = run_semantic_analysis(R"(
+            declare A value: int end
+            declare B value: int end
+            rule "Common"
+            when
+                $a: A()
+                $b: B()
+            or
+                $b: B()
+                $a: A()
+            then
+                update $a { value = $b.value }
+            end
+        )");
+        check(result.success);
+        check(result.state.parsed_rules.size() == 1u);
+        if (!result.success || result.state.parsed_rules.size() != 1u) return;
+        auto const& actions = result.state.parsed_rules[0].compiled_actions;
+        check(actions.size() == 1u);
+        if (actions.size() != 1u) return;
+        check(actions[0].target_var == "$a");
+        check(actions[0].assignments[0].var_ref == "$b.value");
+    }
+
+    it("rejects RHS references absent from any OR branch at the action location") {
+        auto result = run_semantic_analysis(
+            "declare A value: int end\n"
+            "declare B value: int end\n"
+            "rule \"NotCommon\" when\n"
+            "    $a: A()\n"
+            "or\n"
+            "    $b: B()\n"
+            "then\n"
+            "    update $a { value = 1 }\n"
+            "end\n");
+        check(!result.success);
+        check(result.errors.size() == 1u);
+        if (result.errors.size() != 1u) return;
+        check(result.errors[0].line == 8u);
+        check(result.errors[0].column == 5u);
+        check(result.errors[0].message.find("RHS uses undeclared variable '$a'") != std::string::npos);
+    }
+
     it("parses real RHS actions without treating strings or comments as rule boundaries") {
         auto result = run_semantic_analysis(R"(
             declare Audit message: String end
