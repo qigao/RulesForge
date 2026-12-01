@@ -1,6 +1,8 @@
 #pragma once
 
 #include "model/value_types.hpp"
+#include "model/rule_bindings.hpp"
+#include <optional>
 #include <memory>
 #include <string>
 #include <variant>
@@ -11,8 +13,17 @@ namespace rulesforge {
 class ExpressionDescriptor;
 
 struct ScalarReference {
-    std::string binding; // Empty for an unqualified candidate field.
-    std::string field;
+    std::string binding; // Original name, for diagnostics.
+    std::string field;   // Full owner-relative path after semantic binding.
+    // nullopt = explicit current candidate, invalid_binding_id = unresolved.
+    std::optional<BindingId> declaration_id = invalid_binding_id;
+
+    // Syntax/operand shape is independent of lexical ID numbering. RETE
+    // sharing additionally compares the lowered physical operand layout.
+    bool same_shape(ScalarReference const& other) const {
+        return binding == other.binding && field == other.field &&
+            declaration_id.has_value() == other.declaration_id.has_value();
+    }
 };
 
 using ScalarArgument = std::variant<ConstraintValue, ScalarReference,
