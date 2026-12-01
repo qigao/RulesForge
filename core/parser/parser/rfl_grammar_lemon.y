@@ -923,9 +923,9 @@ from_clause(A) ::= FROM UNNEST LPAREN field_ref(F) RPAREN. {
     ParsedUnnest u;
     std::string const& src = *F;
     size_t dot_pos = src.find('.');
-    if (dot_pos != std::string::npos && src[0] == '$') {
+    if (!src.empty() && src.front() == '$') {
         u.source_binding = src.substr(0, dot_pos);
-        u.source_field = src.substr(dot_pos + 1);
+        u.source_field = dot_pos == std::string::npos ? "this" : src.substr(dot_pos + 1);
     }
     A = new PatternSource(std::move(u));
     delete F;
