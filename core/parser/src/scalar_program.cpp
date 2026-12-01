@@ -1,4 +1,5 @@
 #include "expression_descriptor.hpp"
+#include "model/constraint_types.hpp"
 #include "scalar_lexer.hpp"
 #include "execution/scalar_function.hpp"
 #include "text/scalar_text.hpp"
@@ -167,6 +168,17 @@ class Parser {
             default: return Operation::Compare;
         }
     }
+    static CompareOp comparison(Lexeme kind) {
+        switch (kind) {
+            case Lexeme::EQ: return CompareOp::EQ;
+            case Lexeme::NE: return CompareOp::NE;
+            case Lexeme::GT: return CompareOp::GT;
+            case Lexeme::GE: return CompareOp::GE;
+            case Lexeme::LT: return CompareOp::LT;
+            case Lexeme::LE: return CompareOp::LE;
+            default: throw std::logic_error("Invalid scalar comparison token");
+        }
+    }
     size_t variable(std::string_view name, bool bound) {
         Descriptor::Variable access;
         access.name = name;
@@ -299,7 +311,8 @@ class Parser {
             next();
             size_t right = expression(rank + 1);
             Node node{operation(kind), left, right};
-            node.argument = static_cast<size_t>(kind);
+            if (node.operation == Operation::Compare)
+                node.argument = static_cast<size_t>(comparison(kind));
             node.depth = 1 + std::max(syntax_.nodes[left].depth, syntax_.nodes[right].depth);
             left = add(std::move(node));
         }
@@ -385,14 +398,14 @@ int64_t truth(Frame* frame, int64_t index) noexcept {
     if (slot.kind == Number) return std::fpclassify(slot.number) != FP_ZERO;
     return Descriptor::truthy(*slot.original);
 }
-bool ordered(Lexeme operation, int order) {
+bool ordered(CompareOp operation, int order) {
     switch (operation) {
-        case Lexeme::EQ: return order == 0;
-        case Lexeme::NE: return order != 0;
-        case Lexeme::GT: return order > 0;
-        case Lexeme::GE: return order >= 0;
-        case Lexeme::LT: return order < 0;
-        case Lexeme::LE: return order <= 0;
+        case CompareOp::EQ: return order == 0;
+        case CompareOp::NE: return order != 0;
+        case CompareOp::GT: return order > 0;
+        case CompareOp::GE: return order >= 0;
+        case CompareOp::LT: return order < 0;
+        case CompareOp::LE: return order <= 0;
         default: throw std::logic_error("Invalid MIR comparison operation");
     }
 }
@@ -429,7 +442,7 @@ int numeric_order(Slot const& left, Slot const& right) {
 int64_t compare(Frame* frame, int64_t output, int64_t operation, int64_t a, int64_t b) {
     auto const& left = frame->slots[a];
     auto const& right = frame->slots[b];
-    auto op = static_cast<Lexeme>(operation);
+    auto op = static_cast<CompareOp>(operation);
     bool result;
     if (left.kind <= Number && right.kind <= Number) {
         result = ordered(op, numeric_order(left, right));
@@ -441,9 +454,9 @@ int64_t compare(Frame* frame, int64_t output, int64_t operation, int64_t a, int6
         auto const& rv = right.original ? *right.original : *right_value;
         ScalarTextView lt(lv), rt(rv);
         if (lt && rt) result = ordered(op, lt->compare(*rt));
-        else if (op == Lexeme::EQ || op == Lexeme::NE) {
+        else if (op == CompareOp::EQ || op == CompareOp::NE) {
             bool equal = ConstraintValueEquals{}(lv, rv);
-            result = op == Lexeme::EQ ? equal : !equal;
+            result = op == CompareOp::EQ ? equal : !equal;
         } else result = false;
     }
     frame->slots[output] = Slot{Boolean, result};
