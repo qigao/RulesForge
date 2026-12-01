@@ -1,5 +1,5 @@
 #include "script/script_catalog.hpp"
-#include "rhs_parser.hpp"
+#include "rhs_test_support.hpp"
 #include <tinytest.hpp>
 
 using namespace rulesforge;
@@ -13,16 +13,16 @@ suite("Script CALL syntax and lexical scopes") {
     binding.parameters.push_back(number);
     catalog.bindings.push_back(binding);
     std::string error;
-    auto integer = RhsParser::parse("call \"price\"(1) into $value", {}, &error);
+    auto integer = rulesforge::test::parse_rhs("call \"price\"(1) into $value", {}, &error);
     check(error.empty());
     check_throws_as(catalog.bind(integer), std::runtime_error);
-    auto decimal = RhsParser::parse("call \"price\"(1.0) into $value", {}, &error);
+    auto decimal = rulesforge::test::parse_rhs("call \"price\"(1.0) into $value", {}, &error);
     check(error.empty());
     check_nothrow(catalog.bind(decimal));
   }
   it("parses typed references and keeps CALL contextual") {
     std::string error;
-    auto actions = RhsParser::parse("call \"price\"($order.amount, 7, true) into $price update "
+    auto actions = rulesforge::test::parse_rhs("call \"price\"($order.amount, 7, true) into $price update "
                                     "$order { into = $price.total, call = 1 }",
                                     {{"$order", 0}}, &error);
     info("%s", error.c_str());
@@ -36,7 +36,7 @@ suite("Script CALL syntax and lexical scopes") {
          {"call \"price\"(1) into $order", "call \"price\"(1) into $price retract $price",
           "call \"price\"(1) into $price call \"price\"(2) into $price"}) {
       std::string error;
-      auto actions = RhsParser::parse(text, {{"$order", 0}}, &error);
+      auto actions = rulesforge::test::parse_rhs(text, {{"$order", 0}}, &error);
       check(!error.empty());
       check(actions.empty());
     }
@@ -45,7 +45,7 @@ suite("Script CALL syntax and lexical scopes") {
     for (auto text :
          {"call \"price\"($order) into $price", "call \"price\"($missing.amount) into $price"}) {
       std::string error;
-      RhsParser::parse(text, {{"$order", 0}}, &error);
+      rulesforge::test::parse_rhs(text, {{"$order", 0}}, &error);
       check(!error.empty());
     }
   }
@@ -57,7 +57,7 @@ suite("Script CALL syntax and lexical scopes") {
           "switch 1 {case 1 {call \"price\"(1) into $price} default {update $order "
           "{total=$price.total}}}"}) {
       std::string error;
-      RhsParser::parse(text, {{"$order", 0}}, &error);
+      rulesforge::test::parse_rhs(text, {{"$order", 0}}, &error);
       check(!error.empty());
     }
   }
