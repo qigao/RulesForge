@@ -9,6 +9,32 @@
 #include <string_view>
 
 suite("MIR expressions in the rule engine") {
+    it("evaluates shared constraint IR in alpha and correlated beta matching") {
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Threshold value: long end
+            declare Item value: long name: String end
+            declare Marker value: long end
+            rule "Computed" when
+                $t: Threshold()
+                $i: Item(value >= 1+2*3 && value > $t.value-1 && name == "$literal")
+            then insert Marker { value = $i.value } end
+        )", parsed);
+        if (!parsed.success) throw_parse_failure(parsed);
+        auto session = kb->create_session();
+        auto* threshold = session->create_fact("Threshold");
+        threshold->fields["value"] = int64_t{7};
+        session->add_fact(threshold);
+        for (int64_t value : {6, 7, 8}) {
+            auto* item = session->create_fact("Item");
+            item->fields["value"] = value;
+            item->fields["name"] = std::string(value == 8 ? "other" : "$literal");
+            session->add_fact(item);
+        }
+        check_equal(session->fire_all_rules(), 1);
+        check_equal(session->get_fact_count(), 5u);
+    }
+
     it("executes token-parsed eval with subtraction and literal dollar strings") {
         ParsingResult parsed;
         auto kb = build_knowledge_base(R"(
