@@ -57,8 +57,8 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
                 if (!left_hash_key_ && join.op == CompareOp::EQ && !join.left_binding && !join.right_arith_program) {
                     auto const binding = binding_to_token_idx.find(join.right_bound_field->first);
                     if (binding != binding_to_token_idx.end()) {
-                        left_hash_key_ = std::pair{r_field, binding->second};
-                        right_hash_key_ = join.left_field;
+                        left_hash_key_ = make_lhs_field_access(binding->second, r_field);
+                        right_hash_key_ = make_lhs_field_access(std::nullopt, join.left_field);
                     }
                 }
             }
@@ -127,7 +127,7 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
     StatefulSession const& session, Token const& token) const {
     HashKeyLookup out;
     if (!left_hash_key_) return out;
-    auto const* fact = token.get_fact_at_depth(left_hash_key_->second);
+    auto const* fact = token.get_fact_at_depth(*left_hash_key_->token_depth);
     if (!fact) return out;
     if (left_hash_slot_ >= 0) {
         if (auto const* slots = session.fact_slots_for(fact)) {
@@ -146,7 +146,7 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
             }
         }
     }
-    out.owned = fact->get_field(left_hash_key_->first);
+    out.owned = read_lhs_field(*left_hash_key_, nullptr, &token);
     if (!out.owned) return out;
     if (auto const* i = std::get_if<int64_t>(&*out.owned)) {
         out.kind = HashKeyLookup::Kind::Int64;
@@ -178,7 +178,7 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
             }
         }
     }
-    out.owned = fact->get_field(right_hash_key_);
+    out.owned = read_lhs_field(right_hash_key_, fact, nullptr);
     if (!out.owned) return out;
     if (auto const* i = std::get_if<int64_t>(&*out.owned)) {
         out.kind = HashKeyLookup::Kind::Int64;
