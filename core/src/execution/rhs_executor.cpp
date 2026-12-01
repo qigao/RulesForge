@@ -217,7 +217,7 @@ RhsExecutor::~RhsExecutor() = default;
 
 void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                           ::Token& token,
-                          std::map<std::string, int> const& bindings,
+                          RhsBindingLayout const& bindings,
                           std::string const& rule_name) {
     current_token_ = &token;
     bindings_ = &bindings;
@@ -717,18 +717,10 @@ ConstraintValue RhsExecutor::evaluate_assignment(FieldAssignment const& assign) 
             // Handle $var or $var.field
             std::string const& ref = assign.var_ref;
             size_t dot_pos = ref.find('.');
-            if (dot_pos != std::string::npos) {
-                return resolve_variable(ref);
-            } else {
-                if (auto fact = get_bound_fact(ref)) {
-                    return static_cast<int64_t>(fact->id);
-                }
-                if (auto global_val = get_global_value(ref)) {
-                    return *global_val;
-                }
-                if (auto it = script_results_.find(ref); it != script_results_.end()) return it->second;
-                throw std::runtime_error("RHS variable '" + ref + "' not found");
+            if (dot_pos == std::string::npos) {
+                if (auto fact = get_bound_fact(ref)) return static_cast<int64_t>(fact->id);
             }
+            return resolve_variable(ref);
         }
     }
     throw std::logic_error("Unhandled RhsValueType in RHS assignment evaluation");
@@ -742,6 +734,7 @@ ConstraintValue RhsExecutor::resolve_variable(ExpressionDescriptor::Variable con
         if (!value) throw std::runtime_error("Script result field not found: " + access.name);
         return *value;
     }
+    if (auto value = read_inline_binding(base, access.field)) return *value;
     if (auto* fact = get_bound_fact(base)) {
         if (access.field == "this") return NilValue{};
         auto value = fact->get_field(access.path);
@@ -768,6 +761,7 @@ ConstraintValue RhsExecutor::resolve_variable(std::string const& var_name) {
         return *value;
     }
 
+    if (auto value = read_inline_binding(base_var, field_name)) return *value;
     auto fact = get_bound_fact(base_var);
     if (fact) {
         if (field_name == "this") {
@@ -795,6 +789,22 @@ ConstraintValue RhsExecutor::resolve_variable(std::string const& var_name) {
     return *resolved;
 }
 
+std::optional<ConstraintValue> RhsExecutor::read_inline_binding(
+    std::string const& binding, std::string const& field) {
+    // A loop-local fact shadows the enclosing name, just as in get_bound_fact.
+    if (temp_bindings_.contains(binding)) return std::nullopt;
+    auto const slot = bindings_->find(binding);
+    if (slot == bindings_->end() || slot->second.field.empty()) return std::nullopt;
+    auto const* owner = current_token_->get_fact_at_depth(slot->second.depth);
+    if (!owner) throw std::runtime_error("RHS inline binding owner missing: " + binding);
+    auto value = owner->get_field(slot->second.field);
+    if (!value) throw std::runtime_error("RHS inline binding field missing: " + binding);
+    if (field == "this") return value;
+    auto resolved = resolve_global_field(*value, field);
+    if (!resolved) throw std::runtime_error("RHS inline binding field not found: " + binding + "." + field);
+    return resolved;
+}
+
 ::Fact* RhsExecutor::get_bound_fact(std::string const& var_name) {
     if (var_name.empty()) return nullptr;
 
@@ -807,8 +817,8 @@ ConstraintValue RhsExecutor::resolve_variable(std::string const& var_name) {
     // Check regular bindings ($var)
     if (var_name[0] == '$' && bindings_ && current_token_) {
         auto it = bindings_->find(var_name);
-        if (it != bindings_->end()) {
-            return current_token_->get_fact_at_depth(it->second);
+        if (it != bindings_->end() && it->second.field.empty()) {
+            return current_token_->get_fact_at_depth(it->second.depth);
         }
     }
 
