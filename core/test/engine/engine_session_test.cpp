@@ -659,6 +659,38 @@ suite("Engine Session") {
             check(fixture.session->get_fact_count() == 0);
         }
 
+        it("rejects invalid enum identity and backing before admitting facts in strict mode") {
+            TestFixture fixture;
+            fixture.build_session(R"(
+                package orders
+                enum Status Pending, Paid end
+                enum Decision Reject, Accept end
+                declare Order status: Status end
+            )");
+            fixture.session->set_validation_mode(ValidationMode::Strict);
+            auto make_order = [](EnumValue status) {
+                auto fact = std::make_shared<Fact>();
+                fact->type = "orders.Order";
+                fact->fields["status"] = std::move(status);
+                return fact;
+            };
+            auto valid = make_order({"orders.Status", int64_t{1}, "Paid"});
+            auto wrong_type = make_order({"orders.Decision", int64_t{1}, "Accept"});
+            auto too_large = make_order({"orders.Status", int64_t{2147483648LL}, {}});
+            auto wrong_storage = make_order({"orders.Status", uint64_t{1}, "Paid"});
+
+            check_throws_with(fixture.session->add_facts(
+                                  std::vector<Fact*>{valid.get(), wrong_type.get()}),
+                              "expected 'orders.Status', got 'orders.Decision'");
+            check_throws_with(fixture.session->add_fact(too_large), "outside backing type 'int'");
+            check_throws_with(fixture.session->add_fact(wrong_storage),
+                              "requires the canonical 'int' representation");
+            check_equal(fixture.session->get_fact_count(), 0u);
+
+            fixture.session->add_fact(valid);
+            check_equal(fixture.session->get_fact_count(), 1u);
+        }
+
         it("rolls back update when rhs insert fails in strict mode") {
             TestFixture fixture;
             fixture.build_session(R"(

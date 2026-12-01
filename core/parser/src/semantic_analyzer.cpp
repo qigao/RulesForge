@@ -592,10 +592,17 @@ void SemanticAnalyzer::build_schema()
       } else {
         enum_decl.underlying_type = underlying == FT_Int ? "int" :
             (underlying == FT_Long ? "long" : "uint64");
-        for (std::size_t i = 0; i < enum_decl.values.size(); ++i) {
-          enum_decl.values[i].value = underlying == FT_UInt64
-              ? EnumNumericValue{static_cast<uint64_t>(i)}
-              : EnumNumericValue{static_cast<int64_t>(i)};
+        auto const backing = parse_enum_backing_type(enum_decl.underlying_type).value();
+        if (!enum_decl.values.empty() && !normalize_enum_numeric(
+                static_cast<uint64_t>(enum_decl.values.size() - 1), backing)) {
+          add_error(enum_decl.pos, "Enum '" + enum_decl.enum_name +
+              "' has more members than its backing type can represent.");
+        } else {
+          for (std::size_t i = 0; i < enum_decl.values.size(); ++i) {
+            enum_decl.values[i].value = underlying == FT_UInt64
+                ? EnumNumericValue{static_cast<uint64_t>(i)}
+                : EnumNumericValue{static_cast<int64_t>(i)};
+          }
         }
       }
     }

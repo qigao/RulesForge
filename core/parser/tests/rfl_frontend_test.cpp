@@ -394,10 +394,12 @@ end
             std::string const json = rulesforge::serialize_frontend_result_json(res);
             check(json.find("\"from_schema\":true") != std::string::npos);
             check(json.find("\"name\":\"OrderStatus\"") != std::string::npos);
+            check_contains(json.c_str(), "\"underlying_type\":\"uint8\"");
             check(res.state.parsed_enums.size() == 1u);
             if (res.state.parsed_enums.size() == 1u) {
                 auto const& en = res.state.parsed_enums.front();
                 check(en.enum_name == "OrderStatus");
+                check_equal(en.underlying_type, std::string("uint8"));
                 check(en.values.size() == 3u);
                 if (en.values.size() == 3u) {
                     check(en.values[1].name == "PAID");

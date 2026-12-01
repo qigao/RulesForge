@@ -89,7 +89,9 @@ StatefulSession::StatefulSession(private_key, std::shared_ptr<KnowledgeBase cons
     query_engine_ = std::make_unique<QueryEngine>(kb_);
 
     tms_ = std::make_unique<TruthMaintenanceSystem>(*this);
-    schema_validator_ = std::make_unique<SchemaValidator>(kb_->get_parser_state().parsed_declarations);
+    auto const& state = kb_->get_parser_state();
+    schema_validator_ = std::make_unique<SchemaValidator>(state.parsed_declarations,
+                                                          state.parsed_enums);
 
     // Root WME is managed by TokenPool
     dummy_wme_ = token_pool_.get_root();

@@ -65,9 +65,11 @@ If the host already owns a parsed value, use
 session; the caller retains ownership of the source object or value.
 
 At startup, `ruleforge_kb_has_schema_type` can validate that an external type is
-available. For enum fields, `ruleforge_fact_get_field_as_enum` returns the
-DataBind schema name (when `name_buffer`/`out_actual_length` are provided)
-and/or numeric value (when `out_value` is provided).
+available. Imported enums retain the exact backing type from DataBind. The
+`ruleforge_fact_get_field_as_enum` getter reads the member name through
+`name_buffer` and `out_actual_length`, and writes the numeric value through
+`out_value` when it fits in `int64_t`. Pass `NULL` for `out_value` to read
+the name of a `uint64` member above `INT64_MAX`.
 
 Owned DataBind objects support JSON, YAML, XML, CSV, and schema binary through
 `ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and

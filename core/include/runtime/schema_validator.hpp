@@ -7,7 +7,9 @@
 
 #include <stdexcept>
 #include <map>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <optional>
 
@@ -66,10 +68,14 @@ private:
  */
 class SchemaValidator {
 public:
-    explicit SchemaValidator(std::vector<ParsedDeclaration> const& declarations) {
+    explicit SchemaValidator(std::vector<ParsedDeclaration> const& declarations,
+                             std::span<ParsedEnum const> enums = {}) {
         for (auto const& decl : declarations) {
             declarations_[decl.type_name] = &decl;
             short_name_declarations_[short_type_name(decl.type_name)].push_back(&decl);
+        }
+        for (auto const& enumeration : enums) {
+            enum_declarations_.emplace(enumeration.enum_name, &enumeration);
         }
     }
 
@@ -106,6 +112,15 @@ public:
                     "Type mismatch - expected '" + field_type_name(field.type) +
                     "', got '" + get_value_type_name(it->second) + "'"
                 });
+                continue;
+            }
+            if (field.type == FT_Enum && !field.type_params.empty()) {
+                auto const& name = field.type_params.front().custom_type;
+                auto const* value = std::get_if<EnumValue>(&it->second);
+                if (value && !name.empty()) {
+                    if (auto error = validate_named_enum(*value, name))
+                        errors.push_back({fact.type, field.name, std::move(*error)});
+                }
             }
         }
 
@@ -144,6 +159,21 @@ public:
     }
 
 private:
+    std::optional<std::string> validate_named_enum(EnumValue const& value,
+                                                   std::string const& name) const {
+        if (value.type_name != name) {
+            return "Enum type mismatch - expected '" + name + "', got '" + value.type_name + "'";
+        }
+        auto const& type = enum_declarations_.at(name)->underlying_type;
+        auto const backing = parse_enum_backing_type(type).value();
+        auto normalized = normalize_enum_numeric(value.value, backing);
+        if (!normalized)
+            return "Value for enum '" + name + "' is outside backing type '" + type + "'";
+        if (*normalized != value.value)
+            return "Value for enum '" + name + "' requires the canonical '" + type + "' representation";
+        return std::nullopt;
+    }
+
     struct DeclarationResolution {
         ParsedDeclaration const* declaration = nullptr;
         std::vector<ParsedDeclaration const*> ambiguous_matches;
@@ -315,6 +345,8 @@ private:
 
     std::map<std::string, ParsedDeclaration const*> declarations_;
     std::map<std::string, std::vector<ParsedDeclaration const*>> short_name_declarations_;
+    // Borrowed from the same immutable knowledge base as declarations_.
+    std::map<std::string_view, ParsedEnum const*> enum_declarations_;
 };
 
 #endif // SCHEMA_VALIDATOR_HPP

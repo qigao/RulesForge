@@ -219,6 +219,14 @@ collection keys, and generation lifetime. Migrate bare symbols and integer
 comparisons to `Type.Member` and populate native enum fields with typed values. Pair any
 compiler rollback with the corresponding rule sources and editor examples.
 
+DataBind owns the validation of imported member values against their exact
+backing widths. RulesForge retains those widths with the declarations and
+checks native ordinals before storing them. Session validators borrow the
+immutable KB declarations when checking incoming named enum fields. Keeping
+widths on declarations avoids copying layout metadata into each fact and
+keeps admission consistent across single and batched inserts.
+[DataBind enum storage contract](https://github.com/qigao/salts-utils/blob/v0.1.4/databind/schema/ENUM_CONTRACT.md)
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |

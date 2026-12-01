@@ -3,6 +3,7 @@
 #include "runtime/schema_validator.hpp"
 #include "tinytest.hpp"
 
+#include <limits>
 #include <set>
 #include <type_traits>
 #include <unordered_set>
@@ -37,6 +38,41 @@ suite("ConstraintValue") {
         check(!parse_enum_numeric("18446744073709551616", true));
         check(!parse_enum_numeric("-1", true));
         check(!parse_enum_numeric("12junk", false));
+    }
+
+    it("normalizes enum values within each exact backing range") {
+        struct Range {
+            EnumBackingType backing;
+            int64_t minimum;
+            uint64_t maximum;
+        };
+        Range const ranges[] = {
+            {EnumBackingType::Int8, INT8_MIN, INT8_MAX},
+            {EnumBackingType::UInt8, 0, UINT8_MAX},
+            {EnumBackingType::Int16, INT16_MIN, INT16_MAX},
+            {EnumBackingType::UInt16, 0, UINT16_MAX},
+            {EnumBackingType::Int32, INT32_MIN, INT32_MAX},
+            {EnumBackingType::UInt32, 0, UINT32_MAX},
+            {EnumBackingType::Int64, INT64_MIN, INT64_MAX},
+            {EnumBackingType::UInt64, 0, UINT64_MAX},
+        };
+        for (auto const& range : ranges) {
+            auto minimum = normalize_enum_numeric(range.minimum, range.backing);
+            auto maximum = normalize_enum_numeric(range.maximum, range.backing);
+            check(minimum.has_value());
+            check(maximum.has_value());
+            if (range.backing == EnumBackingType::UInt64) {
+                check(*minimum == EnumNumericValue{uint64_t{0}});
+                check(*maximum == EnumNumericValue{range.maximum});
+            } else {
+                check(*minimum == EnumNumericValue{range.minimum});
+                check(*maximum == EnumNumericValue{static_cast<int64_t>(range.maximum)});
+            }
+            if (range.minimum > std::numeric_limits<int64_t>::min())
+                check(!normalize_enum_numeric(range.minimum - 1, range.backing));
+            if (range.maximum < std::numeric_limits<uint64_t>::max())
+                check(!normalize_enum_numeric(range.maximum + 1, range.backing));
+        }
     }
 
     group("bool") {
