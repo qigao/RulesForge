@@ -1706,9 +1706,9 @@ rule "RollbackFailure"
     when
         $p : Person(name == "Alice")
     then
-        update $p { age = "invalid" }
+        update $p { age = $p.age / 7 }
         retract $p
-        insert Audit { code = "bad" }
+        insert Audit { code = $p.age / 7 }
 end
 )";
             check_equal(ruleforge_kb_load_drl(kb, failing_drl.c_str()), RULES_FORGE_OK);
