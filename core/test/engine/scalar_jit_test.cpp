@@ -10,6 +10,51 @@
 #include <string_view>
 
 suite("MIR expressions in the rule engine") {
+    it("keeps shadowed loop declarations and enclosing match identities distinct") {
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Seed value: long end
+            declare Other value: long end
+            declare Third value: long end
+            declare Output value: long end
+            rule "LexicalSlots" when $x: Seed() $b: Other() $c: Third()
+            then
+                for $x in ($b) {
+                    insert Output {value = $x.value}
+                    for $x in ($c) {
+                        insert Output {value = $x.value + 1}
+                    }
+                    insert Output {value = $x.value + 2}
+                }
+                insert Output {value = $x.value}
+            end
+            query "Outputs" $o: Output() end
+        )", parsed);
+        if (!parsed.success) throw_parse_failure(parsed);
+        auto session = kb->create_session();
+        auto* a = session->create_fact("Seed");
+        a->fields["value"] = int64_t{10};
+        session->add_fact(a);
+        auto* b = session->create_fact("Other");
+        b->fields["value"] = int64_t{20};
+        session->add_fact(b);
+        auto* c = session->create_fact("Third");
+        c->fields["value"] = int64_t{30};
+        session->add_fact(c);
+        check_equal(session->fire_all_rules(), 1);
+        auto outputs = session->execute_query("Outputs");
+        check(outputs.success());
+        check_equal(outputs.size(), size_t{4});
+        std::set<int64_t> seen;
+        for (auto row : outputs)
+            seen.insert(row.getFieldAs<int64_t>("$o", "value").value());
+        check_equal(seen.size(), size_t{4});
+        check(seen.contains(10));
+        check(seen.contains(20));
+        check(seen.contains(31));
+        check(seen.contains(22));
+    }
+
     it("reads branch-specific inline fields and fact slots in one shared RHS plan") {
         ParsingResult parsed;
         auto kb = build_knowledge_base(R"(
