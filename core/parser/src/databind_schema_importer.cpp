@@ -206,6 +206,7 @@ bool append_enums(DataBind* codec,
 
     ParsedEnum parsed;
     parsed.enum_name = copy_string(enum_type.name);
+    parsed.pos.source = schema_path.string();
     parsed.underlying_type = enum_underlying_type(copy_string(enum_type.underlying_type));
     parsed.annotations["schema_source"] = schema_path.string();
     parsed.annotations["schema_decl_kind"] = data_bind_schema_kind_name(enum_type.kind);
