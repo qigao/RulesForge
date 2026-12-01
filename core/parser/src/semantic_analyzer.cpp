@@ -153,20 +153,34 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       analyzer.add_error(pos, "In rule '" + rule.name +
           "', constraint uses undeclared binding '" + binding + "'.");
     };
-    if (constraint.right_bound_field) {
-      auto const& [binding, field] = *constraint.right_bound_field;
+    // Normalize direct references once. Empty binding denotes the candidate,
+    // never an unresolved name; outer aliases retain their owner and full path.
+    auto bind_reference = [&](std::pair<std::string, std::string>& reference) {
+      auto const& [binding, field] = reference;
       if (auto const* info = symbol_for(binding)) {
-        validate_bound_path(*info, field);
-        if (info->source_field_of_binding) {
-          auto const& [owner, source_field] = *info->source_field_of_binding;
-          // Preserve the actual leaf path when an inline record alias is
-          // dereferenced. For an anonymous pattern the alias itself identifies
-          // its token depth, so there is no empty-name owner lookup.
-          auto resolved = source_field;
-          if (field != "this") resolved += "." + field;
-          constraint.right_bound_field = {owner.empty() ? binding : owner, std::move(resolved)};
-        }
+        auto path = validate_bound_path(*info, field);
+        std::string owner = binding;
+        if (info->pattern == &pattern) owner.clear();
+        else if (info->source_field_of_binding &&
+                 !info->source_field_of_binding->first.empty())
+          owner = info->source_field_of_binding->first;
+        reference = {std::move(owner), std::move(path)};
       } else report_unbound(binding);
+    };
+    if (constraint.right_bound_field)
+      bind_reference(*constraint.right_bound_field);
+    if (constraint.temporal_constraint) {
+      auto& temporal = *constraint.temporal_constraint;
+      if (!analyzer.resolve_field_path(fact_type, temporal.lhs_field, rule))
+        analyzer.add_error(pos, "In rule '" + rule.name + "', temporal field '" +
+            temporal.lhs_field + "' not found on fact type '" + fact_type + "'.");
+      if (temporal.rhs_binding_and_field.first.empty() ||
+          temporal.rhs_binding_and_field.second.empty()) {
+        analyzer.add_error(pos, "In rule '" + rule.name +
+            "', temporal constraint requires a bound field reference.");
+      } else {
+        bind_reference(temporal.rhs_binding_and_field);
+      }
     }
     if (constraint.right_arith_program) {
       auto ast = constraint.right_arith_program->inspect_ast();
@@ -766,6 +780,34 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             for (auto const& variable : *ast.variables)
               resolve_reference(variable.binding, variable.field);
           }
+        }
+
+        if constexpr (std::is_same_v<T, ParsedUnnest>) {
+          auto source = symbols.find(arg.source_binding);
+          if (source == symbols.end() || source->second.pattern == &pattern) {
+            add_error(pattern_pos, "In rule '" + rule.name +
+                "', unnest uses undeclared preceding binding '" + arg.source_binding + "'.");
+            return;
+          }
+          auto const& info = source->second;
+          auto path = arg.source_field;
+          if (info.source_field_of_binding) {
+            path = info.source_field_of_binding->second;
+            if (arg.source_field != "this") path += "." + arg.source_field;
+          }
+          auto leaf = resolve_field_path(info.pattern->fact_type, path, rule);
+          if (!leaf) {
+            add_error(pattern_pos, "In rule '" + rule.name + "', unnest field '" +
+                path + "' not found on fact type '" + info.pattern->fact_type + "'.");
+            return;
+          }
+          if (leaf->type != FT_List && leaf->type != FT_Unknown) {
+            add_error(pattern_pos, "In rule '" + rule.name + "', unnest requires a list field.");
+            return;
+          }
+          if (info.source_field_of_binding && !info.source_field_of_binding->first.empty())
+            arg.source_binding = info.source_field_of_binding->first;
+          arg.source_field = std::move(path);
         }
 
         if constexpr (std::is_same_v<T, ParsedQueryCall>) {
