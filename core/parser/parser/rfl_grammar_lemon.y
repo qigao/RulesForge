@@ -244,8 +244,6 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
 %left AND_AND COMMA.
 %left EQ NE.
 %left LT GT LE GE.
-%left PLUS MINUS.
-%left STAR SLASH.
 %right BANG.
 
 program ::= stmt_list.
@@ -903,22 +901,18 @@ opt_from_clause(A) ::= from_clause(F). { A = F; }
 %type from_clause { PatternSource* }
 %destructor from_clause { delete $$; }
 
-// from accumulate(SourcePattern(...), func(field))
+// Aggregate function and optional argument are parsed from original tokens.
 from_clause(A) ::= FROM ACCUMULATE LPAREN accumulate_src_pat(SP) COMMA
-                    IDENTIFIER(FN) LPAREN opt_accum_ref(FR) RPAREN RPAREN. {
-    auto* acc = new ParsedAccumulate();
-    acc->source_pattern = std::unique_ptr<ParsedPattern>(SP);
-    acc->function = FN.as_string();
-    if (FR) { acc->field = *FR; delete FR; }
-    A = new PatternSource(std::move(*acc));
-    delete acc;
+                    AGGREGATE_CALL(C) RPAREN. {
+    auto acc = std::move(ctx->aggregate_calls[C.payload_index]);
+    acc.source_pattern = std::unique_ptr<ParsedPattern>(SP);
+    A = new PatternSource(std::move(acc));
 }
 
 // from collect(pattern)
 from_clause(A) ::= FROM COLLECT LPAREN pattern(P) RPAREN. {
     auto* acc = new ParsedAccumulate();
     acc->function = "collect";
-    if (!P->binding.empty()) { acc->field = P->binding; }
     acc->source_pattern = std::unique_ptr<ParsedPattern>(P);
     A = new PatternSource(std::move(*acc));
     delete acc;
@@ -967,53 +961,6 @@ opt_accum_source_clause(A) ::= accum_source_clause(F). { A = F; }
 // Allowed source clauses for accumulate input pattern.
 accum_source_clause(A) ::= FROM ENTRY_POINT STRING(N). {
     A = new PatternSource(strip_quotes(N.as_sv()));
-}
-
-// --- Optional accumulate field reference ---
-%type opt_accum_ref { std::string* }
-%destructor opt_accum_ref { delete $$; }
-
-opt_accum_ref(A) ::= . { A = nullptr; }
-opt_accum_ref(A) ::= accum_ref(R). { A = R; }
-
-%type accum_ref { std::string* }
-%destructor accum_ref { delete $$; }
-
-// Simple field, variable, integer, or arithmetic expression
-accum_ref(A) ::= field_ref(F). { A = F; }
-accum_ref(A) ::= INTEGER(T). { A = new std::string(T.as_string()); }
-accum_ref(A) ::= DOUBLE(T). { A = new std::string(T.as_string()); }
-accum_ref(A) ::= IDENTIFIER(FN) LPAREN RPAREN. {
-    A = new std::string(FN.as_string());
-    A->append("()");
-}
-accum_ref(A) ::= IDENTIFIER(FN) LPAREN accum_ref(E) RPAREN. {
-    A = new std::string(FN.as_string());
-    A->append("(");
-    A->append(*E);
-    A->append(")");
-    delete E;
-}
-accum_ref(A) ::= IDENTIFIER(FN) LPAREN accum_ref(L) COMMA accum_ref(R) RPAREN. {
-    A = new std::string(FN.as_string());
-    A->append("(");
-    A->append(*L);
-    A->append(", ");
-    A->append(*R);
-    A->append(")");
-    delete L; delete R;
-}
-accum_ref(A) ::= accum_ref(L) PLUS accum_ref(R). {
-    A = L; A->append(" + "); A->append(*R); delete R;
-}
-accum_ref(A) ::= accum_ref(L) MINUS accum_ref(R). {
-    A = L; A->append(" - "); A->append(*R); delete R;
-}
-accum_ref(A) ::= accum_ref(L) STAR accum_ref(R). {
-    A = L; A->append(" * "); A->append(*R); delete R;
-}
-accum_ref(A) ::= accum_ref(L) SLASH accum_ref(R). {
-    A = L; A->append(" / "); A->append(*R); delete R;
 }
 
 // ===================================================================
