@@ -8,6 +8,7 @@
 #include <bit>
 #include <cstddef>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -102,6 +103,7 @@ public:
             case TokenType::TK_RPAREN: return emit(Lexeme::Close);
             case TokenType::TK_COMMA: return emit(Lexeme::Comma);
             case TokenType::TK_DOT: return emit(Lexeme::Dot);
+            case TokenType::TK_BANG_DOT: return emit(Lexeme::SafeDot);
             case TokenType::TK_LBRACKET: return emit(Lexeme::LeftIndex);
             case TokenType::TK_RBRACKET: return emit(Lexeme::RightIndex);
             default:
@@ -169,12 +171,16 @@ class Parser {
         access.binding = token_.text;
         access.name = access.binding;
         next();
-        while (token_.kind == Lexeme::Dot || token_.kind == Lexeme::LeftIndex) {
-            if (token_.kind == Lexeme::Dot) {
+        while (token_.kind == Lexeme::Dot || token_.kind == Lexeme::SafeDot ||
+               token_.kind == Lexeme::LeftIndex) {
+            if (token_.kind == Lexeme::Dot || token_.kind == Lexeme::SafeDot) {
+                bool const safe = token_.kind == Lexeme::SafeDot;
+                if (safe && access.name == access.binding)
+                    throw std::invalid_argument("Null-safe access requires an explicit field");
                 next();
                 if (token_.kind != Lexeme::Identifier)
                     throw std::invalid_argument("Expected scalar field name");
-                access.name.append(".").append(token_.text);
+                access.name.append(safe ? "!." : ".").append(token_.text);
                 next();
             } else {
                 next();
@@ -737,6 +743,48 @@ ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
     }
     return view;
 }
+size_t ExpressionDescriptor::structural_hash() const {
+    auto const& syntax = impl_->syntax;
+    size_t h = syntax.root;
+    auto combine = [&](size_t value) { h ^= value + 0x9e3779b9 + (h << 6) + (h >> 2); };
+    for (auto const& name : syntax.names) combine(std::hash<std::string>{}(name));
+    for (auto const& node : syntax.nodes) {
+        combine(static_cast<size_t>(node.operation));
+        combine(node.left);
+        combine(node.right);
+        combine(node.argument);
+        if (node.operation == ScalarOp::Literal) {
+            combine(node.literal.index());
+            if (auto number = std::get_if<double>(&node.literal))
+                combine(std::hash<uint64_t>{}(std::bit_cast<uint64_t>(*number)));
+            else combine(ConstraintValueHasher{}(node.literal));
+        }
+    }
+    return h;
+}
+
+bool ExpressionDescriptor::structurally_equal(ExpressionDescriptor const& other) const {
+    if (impl_ == other.impl_) return true;
+    auto const& a = impl_->syntax;
+    auto const& b = other.impl_->syntax;
+    if (a.root != b.root || a.names != b.names || a.nodes.size() != b.nodes.size())
+        return false;
+    for (size_t i = 0; i < a.nodes.size(); ++i) {
+        auto const& x = a.nodes[i];
+        auto const& y = b.nodes[i];
+        if (x.operation != y.operation || x.left != y.left || x.right != y.right ||
+            x.argument != y.argument) return false;
+        if (x.operation == ScalarOp::Literal) {
+            if (x.literal.index() != y.literal.index()) return false;
+            if (auto number = std::get_if<double>(&x.literal)) {
+                if (std::bit_cast<uint64_t>(*number) !=
+                    std::bit_cast<uint64_t>(std::get<double>(y.literal))) return false;
+            } else if (!ConstraintValueEquals{}(x.literal, y.literal)) return false;
+        }
+    }
+    return true;
+}
+
 std::optional<ConstraintValue> ExpressionDescriptor::evaluate(Resolver resolver, void* context) const {
     if (!resolver && !impl_->syntax.variables.empty())
         throw std::invalid_argument("Scalar expression requires a variable resolver");
