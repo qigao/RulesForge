@@ -420,7 +420,11 @@ Query invocation pattern is supported using quoted query name:
 
 ## 5. RHS (`then`) Actions
 
-RHS is parsed by `RhsParser` and compiled into the supported RHS execution path.
+RHS is parsed directly from the original RFL token stream into the action tree.
+The semantic analyzer resolves binding scope and admitted Toad exports from that
+tree; the action source is not stored or re-tokenized. Every OR branch must
+provide any RHS-visible fact binding, and CALL results cannot shadow names in
+any branch. The MIR scalar expression subcompiler is still separate until DSL.3.
 
 ### 5.1 Action Types
 
