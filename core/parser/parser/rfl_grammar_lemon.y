@@ -362,12 +362,14 @@ generic_type(A) ::= IDENTIFIER(N) LT generic_type(K) COMMA generic_type(V) GT. {
 // --- Enum ---
 enum_stmt ::= ENUM IDENTIFIER(N) enum_body END. {
     ctx->current_enum.enum_name = N.as_string();
+    ctx->current_enum.pos = {ctx->source_name, N.line, N.column};
     ctx->current_enum.source_package = ctx->state.package_name;
     ctx->state.parsed_enums.push_back(std::move(ctx->current_enum));
     ctx->current_enum = ParsedEnum{};
 }
 enum_stmt ::= ENUM IDENTIFIER(N) LT IDENTIFIER(T) GT enum_body END. {
     ctx->current_enum.enum_name = N.as_string();
+    ctx->current_enum.pos = {ctx->source_name, N.line, N.column};
     ctx->current_enum.underlying_type = T.as_string();
     ctx->current_enum.source_package = ctx->state.package_name;
     ctx->state.parsed_enums.push_back(std::move(ctx->current_enum));
