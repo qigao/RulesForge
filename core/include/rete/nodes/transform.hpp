@@ -59,7 +59,7 @@ class UnnestNode : public ReteNode {
 public:
   static constexpr NodeKind Kind = NodeKind::Unnest;
   UnnestNode() : ReteNode(NodeKind::Unnest) {}
-  UnnestNode(ParsedUnnest const &, std::string target_fact_type, std::map<std::string, int> const &,
+  UnnestNode(rulesforge::LhsFieldAccess source_access, std::string target_fact_type, std::map<std::string, int> const &,
              std::map<std::string, std::string> scalar_fields,
              std::vector<ParsedConstraint> constraints,
              std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates);
