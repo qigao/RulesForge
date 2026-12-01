@@ -12,6 +12,7 @@
 
 #include "model/fact.hpp"
 #include "model/value_types.hpp"
+#include "model/rule_bindings.hpp"
 
 struct SourcePosition {
   std::string source;
@@ -162,6 +163,7 @@ class ExpressionDescriptor;
 
 struct ParsedConstraint {
   std::optional<std::string> field_binding;
+  rulesforge::BindingId field_binding_id = rulesforge::invalid_binding_id;
   std::optional<std::string> left_binding;
   std::string left_field;
   std::vector<PathSegment> cached_left_field_path; // Optimization: parsed path
