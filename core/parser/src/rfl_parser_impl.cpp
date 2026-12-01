@@ -4,6 +4,7 @@
 #include "rhs_parser.hpp"
 #include "eval_parser.hpp"
 #include "expression_descriptor.hpp"
+#include <stdexcept>
 
 // Lemon-generated rulesforge/parser interface (compiled as C++ via LANGUAGE CXX)
 // %extra_context passes ctx at alloc time, not per-parse call.
