@@ -181,7 +181,7 @@ ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size
         operand.right_literal = std::move(root.literal);
     } else if (root.operation == Descriptor::ScalarOp::Variable) {
         auto const& variable = syntax.variables[root.argument];
-        operand.right_bound_field = {variable.binding, variable.field};
+        operand.right_bound_field = rulesforge::ScalarReference{variable.binding, variable.field};
     } else {
         operand.right_arith_program = Descriptor::compile_syntax(std::move(syntax));
     }
