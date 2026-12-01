@@ -30,13 +30,13 @@ static Fact* find_fact_by_type(StatefulSession& session, std::string const& type
 suite("RHS Control Flow") {
     it("executes the common expression AST with literal-first precedence, unary not and short circuit") {
         auto session = build_session(R"(
-            declare Seed base: int enabled: bool end
+            declare Seed base: int active: bool end
             declare Result tight: int loose: int adjacent: int spaced: int end
             rule "SharedExpression"
             when
                 $s: Seed()
             then
-                if !$s.enabled && (true || (1 / 0 > 0)) {
+                if !$s.active && (true || (1 / 0 > 0)) {
                     insert Result {
                         tight = 1+2*3,
                         loose = 1 + 2 * 3,
@@ -49,7 +49,7 @@ suite("RHS Control Flow") {
         auto seed = std::make_shared<Fact>();
         seed->type = "Seed";
         seed->fields["base"] = int64_t{42};
-        seed->fields["enabled"] = false;
+        seed->fields["active"] = false;
         session->add_fact(seed.get());
         session->fire_all_rules();
         auto* result = find_fact_by_type(*session, "Result");
