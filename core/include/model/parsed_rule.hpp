@@ -4,6 +4,7 @@
 #include "text/rfl_strings.hpp"
 #include "model/rhs_actions.hpp"
 #include "model/parsed_eval.hpp"
+#include "model/rule_bindings.hpp"
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -39,11 +40,22 @@ struct ParsedAccumulate {
 struct ParsedUnnest {
   std::string source_binding;
   std::string source_field;
+  rulesforge::BindingId source_id = rulesforge::invalid_binding_id;
+};
+
+struct QueryBindingProjection {
+  rulesforge::BindingId id;
+  std::string name;
+  std::string fact_type;
 };
 
 struct ParsedQueryCall {
   std::string query_name;
   std::vector<std::string> arguments;
+  std::vector<rulesforge::BindingId> argument_ids;
+  // Caller-local declarations, in output order. They are not the callee's
+  // declaration IDs, and each invocation owns its projection.
+  std::vector<QueryBindingProjection> projections;
 };
 
 struct ParsedForall {
@@ -64,6 +76,7 @@ struct ParsedPattern {
   PatternType type = PatternType::STANDARD;
   SourcePosition pos;
   std::string binding;
+  rulesforge::BindingId binding_id = rulesforge::invalid_binding_id;
   std::string fact_type;
   std::unique_ptr<ConstraintNode> constraint_root;
   std::vector<ParsedPattern> nested_patterns;
@@ -123,6 +136,9 @@ struct ParsedRule {
   // Canonical match BindingId order for the single RHS plan. Branch-local
   // token depths and alias field paths are assigned during RETE lowering.
   std::vector<std::string> rhs_binding_names;
+  // For each OR branch, RHS common-ID -> its lexical LHS declaration ID.
+  // The compiler does not have to rediscover exported declarations by name.
+  std::vector<std::vector<rulesforge::BindingId>> rhs_binding_projections;
   // Assigned by KnowledgeBase after inheritance lowering. OR terminals share
   // their owning rule's plan. This index belongs
   // to its immutable RHS plan; source names remain diagnostic metadata.
