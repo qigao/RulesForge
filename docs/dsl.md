@@ -3,6 +3,10 @@
 This document describes the DSL supported by the current rulesforge/parser and runtime.
 If this doc conflicts with code, code wins.
 
+The [RFL 2.0 language contract](rfl-2-language-contract.md) specifies the planned
+DSL convergence tracked in issue #37. It is a target specification, not syntax
+accepted by this implementation. Use this guide for the current release.
+
 
 ## Toad RHS CALL
 
