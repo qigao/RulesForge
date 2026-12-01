@@ -26,6 +26,38 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("validates temporal fields and preceding unnest collection bindings") {
+        const std::string declarations = R"(
+            declare Item value: long end
+            declare Batch rows: List<Item> end
+            declare Event timestamp: long batch: Batch end
+        )";
+        auto valid = rulesforge::compile_rfl_frontend(declarations + R"(
+            rule "Valid" when
+                $e: Event($ts: timestamp, $batch: batch)
+                Event(timestamp after $ts, within 1s of $e)
+                $i: Item() from unnest($batch.rows)
+            then halt end
+        )", "access.rfl");
+        if (!valid.ok && !valid.errors.empty())
+            throw std::runtime_error(valid.errors[0].to_string());
+        check(valid.ok);
+        for (auto const* condition : {
+            "Event(timestamp after $missing.timestamp)",
+            "$e: Event() Event(timestamp after $e.missing)",
+            "$e: Event() Event(missing after $e.timestamp)",
+            "$e: Event() Event(timestamp after timestamp)",
+            "Item() from unnest($missing.rows)",
+            "$e: Event() Item() from unnest($e.batch.missing)",
+            "$e: Event() Item() from unnest($e.timestamp)"
+        }) {
+            auto bad = rulesforge::compile_rfl_frontend(declarations +
+                "rule \"Bad\" when " + condition + " then halt end", "access.rfl");
+            if (bad.ok) throw std::runtime_error(std::string("Accepted invalid access: ") + condition);
+            check(!bad.errors.empty());
+        }
+    }
+
     it("resolves declared nested and indexed leaf types across constraint, Eval, aggregate and RHS paths") {
         const std::string declarations = R"(
             declare Detail amount: long label: String end
