@@ -147,13 +147,23 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     }
 
     if (constraint.right_arith_program) {
+      auto const& schemas = analyzer.get_type_schemas();
+      auto const schema = schemas.find(fact_type);
       auto ast = constraint.right_arith_program->inspect_ast();
       for (auto const& variable : *ast.variables) {
-        if (!existing_symbols.contains(variable.binding) &&
-            !new_symbols.contains(variable.binding)) {
-          analyzer.add_error(pos, "In rule '" + rule.name +
-              "', constraint uses undeclared binding '" + variable.binding + "'.");
+        if (existing_symbols.contains(variable.binding) ||
+            new_symbols.contains(variable.binding)) {
+          continue;
         }
+        // In the current constraint dialect, a bare $field may denote a
+        // field of the candidate. Admit only fields declared in its schema.
+        // A qualified $binding.field must always have a lexical binding.
+        if (variable.name == variable.binding && schema != schemas.end() &&
+            schema->second.contains(variable.binding.substr(1))) {
+          continue;
+        }
+        analyzer.add_error(pos, "In rule '" + rule.name +
+            "', constraint uses undeclared binding '" + variable.binding + "'.");
       }
     }
   } else {
