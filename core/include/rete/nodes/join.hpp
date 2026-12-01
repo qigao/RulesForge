@@ -77,8 +77,8 @@ private:
   std::optional<ConstraintValue> get_key(StatefulSession const &session, Token const &token) const;
   std::optional<ConstraintValue> get_key(StatefulSession const &session, Fact const *fact) const;
   // Immutable config
-  std::pair<std::string, int> left_hash_key_;
-  std::string right_hash_key_;
+  rulesforge::LhsFieldAccess left_hash_key_;
+  rulesforge::LhsFieldAccess right_hash_key_;
   int32_t left_hash_slot_ = -1;
   int32_t right_hash_slot_ = -1;
 };
