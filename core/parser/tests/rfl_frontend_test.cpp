@@ -25,6 +25,37 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("validates Eval IR and native arguments without scanning quoted binding names") {
+        auto result = rulesforge::compile_rfl_frontend(R"(
+            declare Item value: long end
+            rule "Check" when $i: Item()
+                eval($i.value-1 == 41 && "$literal" == "$literal")
+                eval(native.inspect($i.value, "$other", $i.value + 1))
+            then halt end
+        )", "eval.rfl");
+        check(result.ok);
+        check(result.errors.empty());
+    }
+
+    it("reports invalid Eval bodies and undeclared bindings at their source location") {
+        for (auto const* body : {"", "1 +", "$unknown.value > 0",
+                                "native.inspect($unknown.value + 1)", "native.inspect(1,)"}) {
+            std::string source =
+                "declare Item value: long end\n"
+                "rule \"Check\" when $i: Item()\n"
+                "    eval(" + std::string(body) + ")\n"
+                "then halt end\n";
+            auto result = rulesforge::compile_rfl_frontend(source, "invalid-eval.rfl");
+            check(!result.ok);
+            check(!result.errors.empty());
+            if (!result.errors.empty()) {
+                check(result.errors[0].file_name == "invalid-eval.rfl");
+                check(result.errors[0].line == 3u);
+                check(result.errors[0].column >= 5u);
+            }
+        }
+    }
+
     it("compiles valid single-file RFL and serializes symbols") {
         std::string const rfl = R"(
 package com.shop
