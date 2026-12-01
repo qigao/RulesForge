@@ -36,10 +36,10 @@ bool evaluate_ordered_compare(CompareOp op, int comparison);
 std::optional<uint64_t> bit_mask_value(ConstraintValue const& value);
 bool evaluate_compare(CompareOp op, ConstraintValue const& lhs, ConstraintValue const& rhs);
 bool evaluate_literal_membership(ParsedConstraint const& constraint, ConstraintValue const& value);
-bool evaluate_temporal(TemporalOp op, int64_t lhs, int64_t rhs, int64_t window_ms);
 std::string trim_ascii_copy(std::string value);
 
 // These lowerers are called only while constructing the immutable network.
+LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field);
 LhsFieldAccess lower_lhs_field(
     std::string const& binding, std::string const& field,
     std::map<std::string, int> const* bindings,
