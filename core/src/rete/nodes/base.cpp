@@ -39,59 +39,31 @@ void ReteNode::add_child(std::shared_ptr<ReteNode> const& child) {
 
 // --- BetaConditionNode ---
 BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> const& joins,
-                                     std::map<std::string, int> const& bindings,
-                                     std::map<std::string, std::string> scalar_binding_fields,
+                                     LhsBindingLayout const& bindings,
                                      std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_) :
     ReteNode(k),
     join_constraints(joins),
-    binding_to_token_idx(bindings),
-    scalar_binding_to_field(std::move(scalar_binding_fields)),
+    binding_layout_(bindings),
     runtime_predicates(std::move(runtime_predicates_)) {
         // Pre-parse paths for join constraints
         for (auto& join : join_constraints) {
             if (join.left_field.find('.') != std::string::npos || join.left_field.find('[') != std::string::npos) {
                 join.cached_left_field_path = parse_field_path(join.left_field);
             }
-            if (join.right_bound_field) {
-                auto const& r_field = join.right_bound_field->second;
-                if (!left_hash_key_ && join.op == CompareOp::EQ && !join.left_binding && !join.right_arith_program) {
-                    auto const binding = binding_to_token_idx.find(join.right_bound_field->first);
-                    if (binding != binding_to_token_idx.end()) {
-                        left_hash_key_ = make_lhs_field_access(binding->second, r_field);
-                        right_hash_key_ = make_lhs_field_access(std::nullopt, join.left_field);
-                    }
-                }
+            if (!left_hash_key_ && join.op == CompareOp::EQ &&
+                join.right_bound_field && join.right_bound_field->declaration_id &&
+                !join.right_arith_program) {
+                left_hash_key_ = lower_lhs_field(*join.right_bound_field, binding_layout_);
+                right_hash_key_ = make_lhs_field_access(std::nullopt, join.left_field);
             }
         }
         pure_single_eq_hash_ =
             left_hash_key_.has_value()
             && join_constraints.size() == 1
             && join_constraints[0].op == CompareOp::EQ
-            && !join_constraints[0].left_binding.has_value()
             && !join_constraints[0].right_arith_program
             && !join_constraints[0].temporal_constraint.has_value();
     }
-
-void BetaConditionNode::set_fact_types(std::string const& right_type,
-                                       std::map<std::string, std::string> const& binding_types) {
-    if (!fact_types_initialized_) {
-        right_fact_type_ = right_type;
-        binding_to_fact_type_ = binding_types;
-        fact_types_initialized_ = true;
-        return;
-    }
-    if (right_fact_type_ != right_type) {
-        right_fact_type_.clear();
-    }
-    for (auto it = binding_to_fact_type_.begin(); it != binding_to_fact_type_.end();) {
-        auto other = binding_types.find(it->first);
-        if (other == binding_types.end() || other->second != it->second) {
-            it = binding_to_fact_type_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
 
 bool BetaConditionNode::check_join(StatefulSession const& session, Token const& token, Fact const& fact) const {
     g_join_checks.fetch_add(1, std::memory_order_relaxed);
@@ -567,35 +539,12 @@ bool BetaConditionNode::flush_pending(StatefulSession& session) {
 // --- BaseJoinNode ---
 BaseJoinNode::BaseJoinNode(NodeKind k,
                            std::vector<ParsedConstraint> joins,
-                           std::map<std::string, int> bindings,
-                           std::map<std::string, std::string> scalar_binding_fields,
+                           LhsBindingLayout bindings,
                            std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates) :
     ReteNode(k),
     join_constraints_(std::move(joins)),
-    binding_to_token_idx_(std::move(bindings)),
-    scalar_binding_to_field_(std::move(scalar_binding_fields)),
+    binding_layout_(std::move(bindings)),
     runtime_predicates_(std::move(runtime_predicates)) {}
-
-void BaseJoinNode::set_fact_types(std::string const& right_type,
-                                  std::map<std::string, std::string> const& binding_types) {
-    if (!fact_types_initialized_) {
-        right_fact_type_ = right_type;
-        binding_to_fact_type_ = binding_types;
-        fact_types_initialized_ = true;
-        return;
-    }
-    if (right_fact_type_ != right_type) {
-        right_fact_type_.clear();
-    }
-    for (auto it = binding_to_fact_type_.begin(); it != binding_to_fact_type_.end();) {
-        auto other = binding_types.find(it->first);
-        if (other == binding_types.end() || other->second != it->second) {
-            it = binding_to_fact_type_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
 
 bool BaseJoinNode::check_join(StatefulSession const& session, Token const& token, Fact const& fact) const {
     g_join_checks.fetch_add(1, std::memory_order_relaxed);
