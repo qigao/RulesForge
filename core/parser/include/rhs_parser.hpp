@@ -12,36 +12,19 @@
 
 namespace rulesforge {
 
-/**
- * @brief Parser for native RHS syntax.
- *
- * Parses RHS code like:
- *   update $o { status = "processed", tax = total * 0.1 }
- *   insert Discount { amount = $o.total * 0.05, orderId = $o.id }
- *   retract $o
- *   halt
- *   setFocus("group")
- *   if $o.total > 1000 { insert VIPOrder { orderId = $o.id } }
- *   for $item in $order.items { update $item { processed = 1 } }
- *   for $item in ($a, $b, $c) { update $item { processed = 1 } }
- *
- * Returns compiled actions that can be executed by RhsExecutor.
- */
+// Parse one already-tokenized action sequence into the existing action tree.
+// The final token is EOF at the enclosing rule's end position. No source re-lexing.
 class RhsParser {
 public:
-    /**
-     * @brief Parse native RHS code into compiled actions.
-     * @param rhs_code The RHS code string
-     * @param bindings Variable bindings from LHS
-     * @param globals Declared global variables available to RHS
-     * @param error_out Error message if parsing fails
-     * @return Vector of compiled actions, empty on failure
-     */
     static std::vector<CompiledAction> parse(
-        std::string const& rhs_code,
-        std::map<std::string, int> const& bindings,
-        std::string* error_out = nullptr,
-        std::unordered_set<std::string> const& globals = {});
+        std::span<RflToken const> tokens,
+        StructuredError& error);
+
+    // Check a parsed tree against the enclosing rule's semantic scope.
+    static std::optional<StructuredError> validate_bindings(
+        std::vector<CompiledAction> const& actions,
+        std::unordered_set<std::string> const& bindings,
+        std::unordered_set<std::string> const& globals);
 
 private:
     struct Token {
@@ -61,14 +44,15 @@ private:
         size_t column;
     };
 
-    class Lexer {
+    class TokenStream {
     public:
-        explicit Lexer(std::string const& input);
+        explicit TokenStream(std::span<RflToken const> tokens);
         Token next();
         Token peek();
     private:
         Token decode_string(Token token);
-        RflLexer lexer_;
+        std::span<RflToken const> tokens_;
+        size_t cursor_ = 0;
         std::deque<OwnedText> decoded_strings_;
         Token peeked_;
         bool has_peeked_ = false;
@@ -76,11 +60,9 @@ private:
 
     class Parser {
     public:
-        Parser(std::string const& input,
-               std::map<std::string, int> const& bindings,
-               std::unordered_set<std::string> const& globals);
+        explicit Parser(std::span<RflToken const> tokens);
         std::vector<CompiledAction> parse();
-        std::string const& error() const { return error_; }
+        StructuredError const& error() const { return error_; }
     private:
         CompiledAction parse_action();
         CompiledAction parse_call();
@@ -115,18 +97,9 @@ private:
         Token advance();
         Token consume(Token::Type type, std::string const& message);
         void error(std::string const& message);
-        bool is_fact_binding_available(std::string const& name) const;
-        bool is_value_source_available(std::string const& name) const;
-        bool validate_expression_sources(rulesforge::ExpressionDescriptor const& expression);
-        bool validate_value_source_ref(std::string const& ref);
-
-        Lexer lexer_;
-        std::map<std::string, int> const& bindings_;
-        std::unordered_set<std::string> const& globals_;
-        std::unordered_set<std::string> local_bindings_;
-        std::unordered_set<std::string> result_bindings_;
+        TokenStream stream_;
         Token current_;
-        std::string error_;
+        StructuredError error_;
         bool had_error_ = false;
     };
 };
