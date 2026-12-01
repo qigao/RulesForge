@@ -68,7 +68,8 @@ private:
                               ParsedRule const& rule);
     void analyze_pattern(ParsedPattern& pattern, SymbolTable& symbols, ParsedRule const& rule,
                          SourcePosition const& pattern_pos, int depth);
-    void analyze_rhs(ParsedRule& rule, std::unordered_set<std::string> const& bindings);
+    void analyze_rhs(ParsedRule& rule, std::unordered_set<std::string> const& bindings,
+                     std::unordered_set<std::string> const& occupied_bindings);
 
     parser_state& state_;
     std::string source_name_;
