@@ -93,16 +93,8 @@ inline ConstraintValue const& fact_slot_to_value(FactSlot const& slot, Constrain
 // --- noexcept C helpers callable directly from MIR native code ---
 
 void const* rf_rete_bound_fact(void const* token_ptr, void const* fact_ptr, int64_t depth) noexcept {
-    auto const* token = static_cast<Token const*>(token_ptr);
-    if (token != nullptr) {
-        if (auto const* bound = token->get_fact_at_depth(static_cast<int>(depth))) {
-            return bound;
-        }
-        if (static_cast<int>(depth) < token->get_depth()) {
-            return nullptr;
-        }
-    }
-    return fact_ptr;
+    return rete_detail::resolve_lhs_fact(static_cast<Fact const*>(fact_ptr),
+        static_cast<Token const*>(token_ptr), static_cast<int>(depth));
 }
 
 void const* rf_rete_bound_slots(void const* token_ptr,
@@ -1102,7 +1094,7 @@ private:
         // --- Arithmetic expression RHS ---
         if (c.right_arith_program) {
             int64_t const expr_idx = static_cast<int64_t>(router_.arith_exprs.size());
-            router_.arith_exprs.push_back(c.right_arith_program);
+            router_.arith_exprs.push_back(rete_detail::lower_lhs_expression(c.right_arith_program, nullptr));
 
             if (inline_f64_ast.has_value()) {
                 auto error_label = MIR_new_label(ctx_);
@@ -1494,8 +1486,6 @@ public:
           binding_types_(binding_types),
           scalar_fields_(scalar_fields),
           allow_default_nil_rhs_(allow_default_nil_rhs) {
-        program_.bindings = bindings_;
-        program_.scalar_fields = scalar_fields_;
         MIR_type_t result = MIR_T_I64;
         MIR_var_t argument{};
         argument.type = MIR_T_P;
@@ -2045,7 +2035,8 @@ private:
 
         if (c.right_arith_program) {
             int64_t const expr_idx = static_cast<int64_t>(program_.arith_exprs.size());
-            program_.arith_exprs.push_back(c.right_arith_program);
+            program_.arith_exprs.push_back(rete_detail::lower_lhs_expression(
+                c.right_arith_program, bindings_, scalar_fields_));
 
             if (c.op == CompareOp::EQ || c.op == CompareOp::NE || c.op == CompareOp::GT
                 || c.op == CompareOp::GE || c.op == CompareOp::LT || c.op == CompareOp::LE) {
@@ -2179,35 +2170,12 @@ private:
     };
 
     bool resolve_inline_var(ExpressionDescriptor::Variable const& var, ResolvedInlineVar& out) const {
-        if (var.binding.size() <= 1 || var.binding[0] != '$') return false;
-        if (var.field == "this") {
-            bool const in_bindings = bindings_ && bindings_->find(var.binding) != bindings_->end();
-            bool const in_scalar = scalar_fields_ && scalar_fields_->find(var.binding) != scalar_fields_->end();
-            if (!in_bindings && !in_scalar) {
-                std::string const fname = var.binding.substr(1);
-                if (!right_layout_ || !is_simple_layout_field(fname)) return false;
-                int32_t const sid = right_layout_->find_slot(fname);
-                if (sid < 0) return false;
-                out = ResolvedInlineVar{false, {}, right_layout_, sid};
-                return true;
-            }
-            if (in_bindings && in_scalar) {
-                auto const& fname = scalar_fields_->at(var.binding);
-                auto const* bl = layout_for_binding(var.binding);
-                if (!bl || !is_simple_layout_field(fname)) return false;
-                int32_t const sid = bl->find_slot(fname);
-                if (sid < 0) return false;
-                out = ResolvedInlineVar{true, var.binding, bl, sid};
-                return true;
-            }
-            return false;
-        }
-        if (!bindings_ || bindings_->find(var.binding) == bindings_->end()) return false;
-        auto const* bl = layout_for_binding(var.binding);
-        if (!bl || !is_simple_layout_field(var.field)) return false;
-        int32_t const sid = bl->find_slot(var.field);
-        if (sid < 0) return false;
-        out = ResolvedInlineVar{true, var.binding, bl, sid};
+        auto access = rete_detail::lower_lhs_field(var.binding, var.field, bindings_, scalar_fields_);
+        auto const* layout = access.token_depth ? layout_for_binding(var.binding) : right_layout_;
+        if (!layout || !is_simple_layout_field(access.field)) return false;
+        int32_t const slot = layout->find_slot(access.field);
+        if (slot < 0) return false;
+        out = ResolvedInlineVar{access.token_depth.has_value(), var.binding, layout, slot};
         return true;
     }
 
@@ -2487,8 +2455,7 @@ void service_router_host_request(CompiledAlphaRouter const& router,
             if (idx >= router.arith_exprs.size()) {
                 throw std::logic_error("MIR RETE router expression index out of range");
             }
-            scratch.slots[1] = rete_detail::evaluate_runtime_expression(
-                router.arith_exprs[idx], *fact, nullptr, nullptr, nullptr);
+            scratch.slots[1] = rete_detail::evaluate_lhs_expression(router.arith_exprs[idx], fact, nullptr);
             if (!scratch.slots[1].has_value()) {
                 frame.rhs.kind = static_cast<int64_t>(ReteSlotKind::Missing);
                 frame.rhs.payload = 0;
@@ -3208,8 +3175,7 @@ bool execute_rete_predicate_with_host(RetePredicateProgram const& program,
                 if (idx >= program.arith_exprs.size()) {
                     throw std::logic_error("MIR RETE expression index out of range");
                 }
-                scratch.slots[1] = rete_detail::evaluate_runtime_expression(
-                    program.arith_exprs[idx], fact, token, program.bindings, program.scalar_fields);
+                scratch.slots[1] = rete_detail::evaluate_lhs_expression(program.arith_exprs[idx], &fact, token);
                 if (!scratch.slots[1].has_value()) {
                     frame.rhs.kind = static_cast<int64_t>(ReteSlotKind::Missing);
                     frame.rhs.payload = 0;
