@@ -425,8 +425,10 @@ The semantic analyzer resolves binding scope and admitted Toad exports from that
 tree; the action source is not stored or re-tokenized. Every OR branch must
 provide any RHS-visible fact binding, and CALL results cannot shadow names in
 any branch. RHS assignments and conditions now use the scalar parser directly on the original
-RFL tokens, with one owned expression IR for MIR lowering. LHS, eval and
-aggregate expression source migration remains in DSL.3. Signed relational
+RFL tokens, with one owned expression IR for MIR lowering. Eval and native predicate arguments also consume the original token stream and
+reuse compiled scalar programs; literal and reference arguments are structured.
+An empty eval is invalid. LHS arithmetic constraints and aggregate expression
+source migration remain in DSL.3. Signed relational
 literal tokens remain until the relational grammar is migrated.
 
 ### 5.1 Action Types

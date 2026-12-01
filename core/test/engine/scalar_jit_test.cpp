@@ -4,8 +4,67 @@
 #include "test_helpers.hpp"
 #include <tinytest.hpp>
 #include <limits>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
 
 suite("MIR expressions in the rule engine") {
+    it("executes token-parsed eval with subtraction and literal dollar strings") {
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Item value: long end
+            declare Marker value: long end
+            rule "EvalIR" when $i: Item()
+                eval($i.value-1 == 41 && "$literal" == "$literal")
+            then insert Marker { value = $i.value } end
+        )", parsed);
+        if (!parsed.success) throw_parse_failure(parsed);
+        auto session = kb->create_session();
+        for (int64_t value : {41, 42, 43}) {
+            auto* item = session->create_fact("Item");
+            item->fields["value"] = value;
+            session->add_fact(item);
+        }
+        check_equal(session->fire_all_rules(), 1);
+        check_equal(session->get_fact_count(), 4u);
+    }
+
+    it("passes structured literals, field references and MIR arguments to a native eval predicate") {
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Item value: long end
+            declare Marker value: long end
+            rule "NativeEvalIR" when $i: Item()
+                eval(native.inspect($i.value, "$literal\n", $i.value-1))
+            then insert Marker { value = $i.value } end
+        )", parsed);
+        if (!parsed.success) throw_parse_failure(parsed);
+        int calls = 0;
+        kb->register_native_predicate("inspect",
+            [](void* context, int argc, char const** argv, char** out) -> int {
+                ++*static_cast<int*>(context);
+                if (argc != 3) return 1;
+                bool const accepted = std::string_view(argv[0]) == "42"
+                    && std::string_view(argv[1]) == "$literal\n"
+                    && std::string_view(argv[2]) == "41.000000";
+                auto const* text = accepted ? "true" : "false";
+                size_t const length = std::strlen(text) + 1;
+                *out = static_cast<char*>(std::malloc(length));
+                if (!*out) return 1;
+                std::memcpy(*out, text, length);
+                return 0;
+            }, &calls);
+        auto session = kb->create_session();
+        for (int64_t value : {40, 42}) {
+            auto* item = session->create_fact("Item");
+            item->fields["value"] = value;
+            session->add_fact(item);
+        }
+        check_equal(session->fire_all_rules(), 1);
+        check_equal(session->get_fact_count(), 3u);
+        check_equal(calls, 2);
+    }
+
     it("requires reset after synchronous or batched propagation fails") {
         for (bool batch : {false, true}) {
             ParsingResult parsed;

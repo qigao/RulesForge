@@ -23,6 +23,8 @@ struct RflParserContext {
 
   // Temporaries for pattern construction
   ParsedPattern current_pattern;
+  // Typed expression bodies, indexed by synthetic Lemon body tokens.
+  std::vector<rulesforge::ParsedEval> eval_bodies;
 
   // Temporaries for declaration construction
   ParsedDeclaration current_decl;

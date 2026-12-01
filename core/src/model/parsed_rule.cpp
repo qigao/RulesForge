@@ -30,7 +30,7 @@ ParsedRule::ParsedRule() = default;
 
 ParsedPattern::ParsedPattern(ParsedPattern const& other) :
     type(other.type), pos(other.pos), binding(other.binding), fact_type(other.fact_type),
-    nested_patterns(other.nested_patterns), eval_expression(other.eval_expression), forall_info(other.forall_info),
+    nested_patterns(other.nested_patterns), eval(other.eval), forall_info(other.forall_info),
     window_info(other.window_info),
     source(other.source) {
     constraint_root = other.constraint_root ? std::make_unique<ConstraintNode>(*other.constraint_root) : nullptr;
@@ -44,7 +44,7 @@ ParsedPattern& ParsedPattern::operator=(ParsedPattern const& other) {
     fact_type = other.fact_type;
     constraint_root = other.constraint_root ? std::make_unique<ConstraintNode>(*other.constraint_root) : nullptr;
     nested_patterns = other.nested_patterns;
-    eval_expression = other.eval_expression;
+    eval = other.eval;
     forall_info = other.forall_info;
     window_info = other.window_info;
     source = other.source;

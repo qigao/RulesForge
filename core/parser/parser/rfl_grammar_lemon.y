@@ -649,39 +649,12 @@ pattern_list(A) ::= pattern_list(B) COMMA pattern(P). {
 %type eval_pattern { ParsedPattern* }
 %destructor eval_pattern { delete $$; }
 
-eval_pattern(A) ::= EVAL LPAREN eval_content(E) RPAREN. {
+// EVAL_BODY carries a parsed expression owned by the parser context.
+eval_pattern(A) ::= EVAL(E) EVAL_BODY(B). {
     A = new ParsedPattern();
     A->type = PatternType::EVAL;
-    A->eval_expression = *E;
-    delete E;
-}
-
-%type eval_content { std::string* }
-%destructor eval_content { delete $$; }
-
-eval_content(A) ::= . { A = new std::string(); }
-eval_content(A) ::= eval_content(B) IDENTIFIER(T). { A = B; if (!A->empty()) A->append(" "); A->append(T.as_sv()); }
-eval_content(A) ::= eval_content(B) VARIABLE(T). { A = B; if (!A->empty()) A->append(" "); A->append(T.as_sv()); }
-eval_content(A) ::= eval_content(B) INTEGER(T). { A = B; if (!A->empty()) A->append(" "); A->append(T.as_sv()); }
-eval_content(A) ::= eval_content(B) DOUBLE(T). { A = B; if (!A->empty()) A->append(" "); A->append(T.as_sv()); }
-eval_content(A) ::= eval_content(B) STRING(T). { A = B; if (!A->empty()) A->append(" "); A->append(T.as_sv()); }
-eval_content(A) ::= eval_content(B) DOT. { A = B; A->append("."); }
-eval_content(A) ::= eval_content(B) EQ. { A = B; A->append(" == "); }
-eval_content(A) ::= eval_content(B) NE. { A = B; A->append(" != "); }
-eval_content(A) ::= eval_content(B) LT. { A = B; A->append(" < "); }
-eval_content(A) ::= eval_content(B) GT. { A = B; A->append(" > "); }
-eval_content(A) ::= eval_content(B) LE. { A = B; A->append(" <= "); }
-eval_content(A) ::= eval_content(B) GE. { A = B; A->append(" >= "); }
-eval_content(A) ::= eval_content(B) PLUS. { A = B; A->append(" + "); }
-eval_content(A) ::= eval_content(B) MINUS. { A = B; A->append(" - "); }
-eval_content(A) ::= eval_content(B) STAR. { A = B; A->append(" * "); }
-eval_content(A) ::= eval_content(B) SLASH. { A = B; A->append(" / "); }
-eval_content(A) ::= eval_content(B) AND_AND. { A = B; A->append(" && "); }
-eval_content(A) ::= eval_content(B) OR_OR. { A = B; A->append(" || "); }
-eval_content(A) ::= eval_content(B) BANG. { A = B; A->append("!"); }
-eval_content(A) ::= eval_content(B) COMMA. { A = B; A->append(", "); }
-eval_content(A) ::= eval_content(B) LPAREN eval_content(C) RPAREN. {
-    A = B; A->append("("); A->append(*C); A->append(")"); delete C;
+    A->pos = {ctx->source_name, E.line, E.column};
+    A->eval = std::move(ctx->eval_bodies[B.payload_index]);
 }
 
 // --- Query call pattern ---
