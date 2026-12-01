@@ -75,15 +75,16 @@ ParsedEval parse_eval(std::span<RflToken const> tokens, size_t& position) {
     }
     if (tokens.front().type == TokenType::TK_IDENTIFIER && tokens.front().text == "native" &&
         tokens[1].type == TokenType::TK_DOT) {
-        result.body = parse_native_call(tokens, position);
+        auto call = parse_native_call(tokens, position);
+        if (tokens[position].type != TokenType::TK_EOF)
+            throw std::invalid_argument("Trailing eval expression input");
+        result.body = std::move(call);
     } else {
         auto syntax = parse_scalar(tokens, position);
         if (tokens[position].type != TokenType::TK_EOF)
             throw std::invalid_argument("Trailing eval expression input");
         result.body = Descriptor::compile_syntax(std::move(syntax));
     }
-    if (tokens[position].type != TokenType::TK_EOF)
-        throw std::invalid_argument("Trailing eval expression input");
     return result;
 }
 
