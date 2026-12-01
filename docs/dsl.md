@@ -336,6 +336,14 @@ field access plan. A token slot never substitutes the current candidate.
 Unnest validates a preceding collection binding and accepts a nested field
 path or an inline list alias. Its existing FactList element contract is unchanged.
 
+The semantic analyzer assigns unique lexical declaration BindingIds to named
+facts, field aliases, query parameters and caller-local query outputs. Each OR
+branch projects its declarations to the common RHS binding order; the compiler
+lowers that projection by declaration ID rather than rediscovering names.
+Query calls validate the declared fact argument type and lower the selected
+declarations to input token slots; Unnest similarly lowers its source by ID.
+The external named query result API remains unchanged.
+
 ### 4.4 Comparison Operators
 
 - `==`, `!=`, `>`, `<`, `>=`, `<=`

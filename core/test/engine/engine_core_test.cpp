@@ -1255,6 +1255,56 @@ suite("RFL Engine") {
             check(session->fire_all_rules() == 1);
         }
 
+        it("uses caller declaration projections across different OR branch token orders") {
+            auto session = build_session(R"(
+                declare Customer id: long end
+                declare Order customerId: long end
+                declare Gate mode: long end
+                declare Result customerId: long mode: long end
+                query "Orders"(Customer $customer)
+                    $order: Order(customerId == $customer.id)
+                end
+                query "Results" $r: Result() end
+                rule "QueryBranchSlots" when
+                    $c: Customer()
+                    $g: Gate(mode == 1)
+                    "Orders"($c)
+                or
+                    $g: Gate(mode == 2)
+                    $c: Customer()
+                    "Orders"($c)
+                then
+                    insert Result {customerId = $order.customerId, mode = $g.mode}
+                end
+            )");
+            auto customer = std::make_shared<Fact>();
+            customer->type = "Customer";
+            customer->fields["id"] = int64_t{7};
+            session->add_fact(customer);
+            auto order = std::make_shared<Fact>();
+            order->type = "Order";
+            order->fields["customerId"] = int64_t{7};
+            session->add_fact(order);
+            for (int64_t mode : {1, 2}) {
+                auto gate = std::make_shared<Fact>();
+                gate->type = "Gate";
+                gate->fields["mode"] = mode;
+                session->add_fact(gate);
+            }
+            check_equal(session->fire_all_rules(), 2);
+            auto results = session->execute_query("Results");
+            check_equal(results.size(), 2u);
+            int64_t mode_sum = 0;
+            for (auto row : results) {
+                auto const id = row.getFieldAs<int64_t>("$r", "customerId");
+                auto const mode = row.getFieldAs<int64_t>("$r", "mode");
+                check(id.has_value() && *id == 7);
+                check(mode.has_value());
+                if (mode) mode_sum += *mode;
+            }
+            check_equal(mode_sum, int64_t{3});
+        }
+
         it("projects rule-side query result bindings into C++ RHS") {
             auto session = build_session(R"(
                 declare Customer

@@ -628,14 +628,14 @@ void WindowNode::print_node(std::ostream& os) const {
 }
 // --- UnnestNode ---
 UnnestNode::UnnestNode(
-    ParsedUnnest const& unnest_info,
+    LhsFieldAccess source_access,
     std::string target_fact_type,
     std::map<std::string, int> const& bindings,
     std::map<std::string, std::string> scalar_fields,
     std::vector<ParsedConstraint> constraints,
     std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates) :
     ReteNode(NodeKind::Unnest),
-    source_access_(lower_lhs_field(unnest_info.source_binding, unnest_info.source_field, &bindings)),
+    source_access_(std::move(source_access)),
     target_fact_type_(std::move(target_fact_type)),
     binding_to_token_idx(bindings),
     scalar_binding_fields_(std::move(scalar_fields)),

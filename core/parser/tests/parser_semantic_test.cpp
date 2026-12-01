@@ -84,6 +84,55 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("binds query inputs and caller-local output declarations before RETE construction") {
+        auto result = run_semantic_analysis(R"(
+            declare Customer id: long end
+            declare Order customerId: long end
+            query "Orders"(Customer $customer)
+                $order: Order(customerId == $customer.id)
+            end
+            rule "Projection" when
+                $c: Customer()
+                "Orders"($c)
+            then update $order {customerId = $c.id} end
+        )");
+        check(result.success);
+        if (!result.success) return;
+        auto const& rule = result.state.parsed_rules[0];
+        auto const& branch = rule.condition_groups[0];
+        auto const& call = std::get<ParsedQueryCall>(branch[1].source);
+        check(call.argument_ids.size() == 1u);
+        check(call.projections.size() == 1u);
+        if (call.argument_ids.size() != 1u || call.projections.size() != 1u) return;
+        check(call.argument_ids[0] == branch[0].binding_id);
+        auto const& output = call.projections[0];
+        check(output.id != rulesforge::invalid_binding_id);
+        check(output.name == "$order");
+        check(output.fact_type == "Order");
+        check(output.id != result.state.parsed_queries[0].patterns[1].binding_id);
+        auto const index = rule.compiled_actions[0].target_address.id;
+        check(rule.rhs_binding_projections[0].at(index) == output.id);
+    }
+
+    it("rejects wrong fact types and field aliases as query fact arguments") {
+        const std::string declarations = R"(
+            declare Customer id: long end
+            declare Order customerId: long end
+            query "Orders"(Customer $customer)
+                $order: Order(customerId == $customer.id)
+            end
+        )";
+        for (auto const* condition : {"$arg: Order() \"Orders\"($arg)",
+                                     "Customer($arg: id) \"Orders\"($arg)"}) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + condition + " then halt end");
+            check(!result.success);
+            check(!result.errors.empty());
+            if (!result.errors.empty())
+                check(result.errors[0].message.find("requires a fact binding of type 'Customer'") != std::string::npos);
+        }
+    }
+
     it("analyzes one action tree against bindings common to every OR branch") {
         auto result = run_semantic_analysis(R"(
             declare A value: int end
@@ -118,6 +167,20 @@ suite("Semantic Analysis") {
         check(reference.ref_address.source == rulesforge::BindingSource::Match);
         check(reference.ref_address.id == 1u);
         check(reference.ref_field == "value");
+
+        auto const& branches = rule.condition_groups;
+        auto const& projection = rule.rhs_binding_projections;
+        check(projection.size() == 2u);
+        if (projection.size() != 2u) return;
+        check(projection[0].size() == 2u);
+        check(projection[1].size() == 2u);
+        if (projection[0].size() != 2u || projection[1].size() != 2u) return;
+        check(projection[0][0] == branches[0][0].binding_id);
+        check(projection[0][1] == branches[0][1].binding_id);
+        check(projection[1][0] == branches[1][1].binding_id);
+        check(projection[1][1] == branches[1][0].binding_id);
+        check(projection[0][0] != projection[1][0]);
+        check(projection[0][1] != projection[1][1]);
     }
 
     it("rejects CALL result shadowing a binding from only one OR branch") {

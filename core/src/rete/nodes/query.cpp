@@ -300,31 +300,27 @@ void QueryInputNode::print_node(std::ostream& os) const {
 }
 
 // --- QueryCallNode ---
-QueryCallNode::QueryCallNode(ParsedQueryCall call,
-                             std::map<std::string, int> bindings,
+QueryCallNode::QueryCallNode(std::string query_name,
+                             std::vector<int> input_depths,
                              std::vector<std::string> output_bindings)
     : ReteNode(NodeKind::QueryCall),
-      call_(std::move(call)),
-      binding_to_token_idx_(std::move(bindings)),
+      query_name_(std::move(query_name)),
+      input_depths_(std::move(input_depths)),
       output_bindings_(std::move(output_bindings)) {}
 
 std::vector<TokenWME const*> QueryCallNode::project_query_results(StatefulSession& session, Token const& token) const {
     std::vector<TokenWME const*> projected;
     std::vector<Fact*> args;
-    args.reserve(call_.arguments.size());
-    for (auto const& argument : call_.arguments) {
-        auto binding_it = binding_to_token_idx_.find(argument);
-        if (binding_it == binding_to_token_idx_.end()) {
-            return projected;
-        }
-        auto* fact = token.get_fact_at_depth(binding_it->second);
+    args.reserve(input_depths_.size());
+    for (auto depth : input_depths_) {
+        auto* fact = token.get_fact_at_depth(depth);
         if (fact == nullptr) {
             return projected;
         }
         args.push_back(fact);
     }
 
-    auto result = session.execute_query(call_.query_name, args);
+    auto result = session.execute_query(query_name_, args);
     if (!result.success()) {
         return projected;
     }
@@ -429,12 +425,12 @@ void QueryCallNode::refresh(StatefulSession& session) {
 
 void QueryCallNode::print_node(std::ostream& os) const {
     os << "  \"" << id << "\" [label=\"QueryCallNode (" << id << ")\\n"
-       << call_.query_name << "(";
-    for (std::size_t index = 0; index < call_.arguments.size(); ++index) {
+       << query_name_ << "(";
+    for (std::size_t index = 0; index < input_depths_.size(); ++index) {
         if (index != 0) {
             os << ", ";
         }
-        os << call_.arguments[index];
+        os << "slot " << input_depths_[index];
     }
     os << ")\", shape=component, style=filled, fillcolor=lightcyan];";
 }

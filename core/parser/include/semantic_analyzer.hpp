@@ -24,6 +24,7 @@ struct SymbolInfo {
     ParsedPattern const* pattern;
     int depth;
     std::optional<std::pair<std::string, std::string>> source_field_of_binding;
+    rulesforge::BindingId id;
 };
 
 /**
@@ -65,6 +66,9 @@ public:
     std::optional<std::string> resolve_type(std::string const& type_name, std::string const& package_ctx,
                                             std::vector<std::string> const& imports_ctx);
     void add_error(SourcePosition const& pos, std::string const& message);
+    // Declaration IDs are unique within this semantic program, including
+    // branches, nested scopes and copied inheritance prefixes.
+    rulesforge::BindingId allocate_binding_id() { return next_binding_id_++; }
 
 private:
     void build_schema();
@@ -82,6 +86,7 @@ private:
     std::vector<StructuredError> errors_;
     std::map<std::string, ParsedDeclaration const*> type_schemas_;
     ParsedDeclaration number_schema_;
+    rulesforge::BindingId next_binding_id_ = 0;
 };
 
 #endif   // SEMANTIC_ANALYZER_HPP
