@@ -74,7 +74,7 @@ public:
 
 private:
   // Immutable config
-  ParsedUnnest info;
+  rulesforge::LhsFieldAccess source_access_;
   std::string target_fact_type_;
   std::map<std::string, int> binding_to_token_idx;
   std::map<std::string, std::string> binding_to_fact_type_;
