@@ -232,12 +232,17 @@ static ConstraintValue data_bind_value_to_constraint(DataBindValue const *value,
     return NilValue{};
   }
 
-  if (codec && !declared_type.empty() &&
+  auto const kind = data_bind_value_kind(value);
+  // Collection fields pass their element or mapped type to this converter.
+  // Interpret that type at the children, even when the collection is empty.
+  bool const collection = kind == DATA_BIND_VALUE_LIST || kind == DATA_BIND_VALUE_SET ||
+                          kind == DATA_BIND_VALUE_MAP;
+  if (!collection && codec && !declared_type.empty() &&
       data_bind_schema_enum_item_count(codec, declared_type.c_str()) != 0) {
     return data_bind_enum_to_constraint(codec, declared_type, value);
   }
 
-  switch (data_bind_value_kind(value)) {
+  switch (kind) {
   case DATA_BIND_VALUE_NULL:
     return NilValue{};
   case DATA_BIND_VALUE_INT: {

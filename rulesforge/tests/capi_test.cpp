@@ -450,6 +450,50 @@ suite("CAPI") {
             ruleforge_cleanup();
         }
 
+        it("matches imported enum collection entries after strict JSON ingestion") {
+            check_equal(ruleforge_init(), RULES_FORGE_OK);
+            auto schema_path = write_temp_schema(
+                "rulesforge_capi_enum_collections.schema",
+                "schema Collections [id(54), version(1), byte_order(little)]; "
+                "enum Side <uint8> { Buy = 7; Sell = 42; } "
+                "enum Code <uint64> { Max64 = 18446744073709551615; } "
+                "message Order { list<Side> history; set<Code> codes; map<string, Side> regions; }");
+            std::string const rfl = std::string("import schema \"") + schema_path.generic_string()
+                + "\"\nquery \"MatchingOrders\"\n"
+                  "$o: Order(history[1] == Side.Sell, codes contains Code.Max64, regions[\"west\"] == Side.Sell)\n"
+                  "end\n";
+
+            ruleforge_knowledge_base_t kb = nullptr;
+            check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
+            auto loaded = ruleforge_kb_load_drl(kb, rfl.c_str());
+            check(loaded == RULES_FORGE_OK, "%s", ruleforge_get_last_error_message());
+            ruleforge_stateful_session_t session = nullptr;
+            check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
+            check_equal(ruleforge_session_set_validation_mode(session, RULES_FORGE_VALIDATION_STRICT),
+                        RULES_FORGE_OK);
+
+            for (auto const* json : {
+                     R"({"history":["Buy","Sell"],"codes":["Max64"],"regions":{"west":42}})",
+                     R"({"history":[],"codes":[],"regions":{}})"}) {
+                ruleforge_fact_t* facts = nullptr;
+                int count = 0;
+                auto inserted = ruleforge_session_add_facts(session, "Order", RULES_FORGE_FORMAT_JSON,
+                                                            json, std::strlen(json), nullptr, 0, &facts, &count);
+                check(inserted == RULES_FORGE_OK, "%s", ruleforge_get_last_error_message());
+                check_equal(count, 1);
+                ruleforge_fact_array_free(facts);
+            }
+
+            ruleforge_query_result_t result = nullptr;
+            check_equal(ruleforge_session_query(session, "MatchingOrders", &result), RULES_FORGE_OK);
+            check_equal(ruleforge_query_result_get_size(result), 1);
+            check_equal(ruleforge_query_result_destroy(result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_destroy(session), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_destroy(kb), RULES_FORGE_OK);
+            std::filesystem::remove(schema_path);
+            check_equal(ruleforge_cleanup(), RULES_FORGE_OK);
+        }
+
         it("loads RFL") {
             ruleforge_init();
             ruleforge_knowledge_base_t kb = nullptr;

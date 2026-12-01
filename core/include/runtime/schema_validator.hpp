@@ -5,6 +5,7 @@
 #include "model/fact.hpp"
 #include "model/rfl_parser_state.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <map>
 #include <span>
@@ -114,13 +115,11 @@ public:
                 });
                 continue;
             }
-            if (field.type == FT_Enum && !field.type_params.empty()) {
-                auto const& name = field.type_params.front().custom_type;
-                auto const* value = std::get_if<EnumValue>(&it->second);
-                if (value && !name.empty()) {
-                    if (auto error = validate_named_enum(*value, name))
-                        errors.push_back({fact.type, field.name, std::move(*error)});
-                }
+            if (!field.type_params.empty()) {
+                auto error = field.type == FT_Enum
+                    ? validate_enum_parameter(it->second, field.type_params.front())
+                    : validate_enum_collection(it->second, field.type, field.type_params);
+                if (error) errors.push_back({fact.type, field.name, std::move(*error)});
             }
         }
 
@@ -159,18 +158,93 @@ public:
     }
 
 private:
-    std::optional<std::string> validate_named_enum(EnumValue const& value,
+    std::optional<std::string> validate_named_enum(ConstraintValue const& value,
                                                    std::string const& name) const {
-        if (value.type_name != name) {
-            return "Enum type mismatch - expected '" + name + "', got '" + value.type_name + "'";
+        if (name.empty() || std::holds_alternative<NilValue>(value)) return std::nullopt;
+        auto const* enumeration = std::get_if<EnumValue>(&value);
+        if (!enumeration) {
+            return "Type mismatch - expected enum '" + name + "', got '" + get_value_type_name(value) + "'";
+        }
+        if (enumeration->type_name != name) {
+            return "Enum type mismatch - expected '" + name + "', got '" + enumeration->type_name + "'";
         }
         auto const& type = enum_declarations_.at(name)->underlying_type;
         auto const backing = parse_enum_backing_type(type).value();
-        auto normalized = normalize_enum_numeric(value.value, backing);
+        auto normalized = normalize_enum_numeric(enumeration->value, backing);
         if (!normalized)
             return "Value for enum '" + name + "' is outside backing type '" + type + "'";
-        if (*normalized != value.value)
+        if (*normalized != enumeration->value)
             return "Value for enum '" + name + "' requires the canonical '" + type + "' representation";
+        return std::nullopt;
+    }
+
+    static bool contains_named_enum(TypeParameter const& parameter) {
+        if (parameter.base_type == FT_Enum) return !parameter.custom_type.empty();
+        return std::any_of(parameter.arguments.begin(), parameter.arguments.end(), contains_named_enum);
+    }
+
+    std::optional<std::string> validate_enum_parameter(ConstraintValue const& value,
+                                                        TypeParameter const& parameter) const {
+        if (parameter.base_type == FT_Enum) return validate_named_enum(value, parameter.custom_type);
+        return validate_enum_collection(value, parameter.base_type, parameter.arguments);
+    }
+
+    // Follow only collection arguments that lead to a named enum. Each recursive
+    // step consumes a declared argument, so nesting is bounded by the schema.
+    std::optional<std::string> validate_enum_collection(ConstraintValue const& value, FieldType kind,
+                                                         std::span<TypeParameter const> arguments) const {
+        if (arguments.empty() || std::holds_alternative<NilValue>(value)) return std::nullopt;
+        auto type_mismatch = [&value](std::string_view expected) {
+            return "Type mismatch - expected '" + std::string(expected) +
+                   "', got '" + get_value_type_name(value) + "'";
+        };
+
+        if (kind == FT_List || kind == FT_Set) {
+            auto const& element = arguments.front();
+            if (!contains_named_enum(element)) return std::nullopt;
+            auto validate_elements = [&](auto const* container, std::string_view name) -> std::optional<std::string> {
+                if (!container) return type_mismatch(name);
+                if (!*container) return std::nullopt;
+                std::size_t index = 0;
+                for (auto const& item : (*container)->values) {
+                    if (auto error = validate_enum_parameter(item, element)) {
+                        return std::string(name) + " element [" + std::to_string(index) + "] - " + *error;
+                    }
+                    ++index;
+                }
+                return std::nullopt;
+            };
+            if (kind == FT_Set) {
+                return validate_elements(std::get_if<std::shared_ptr<ValueSet>>(&value), "Set");
+            }
+            if (auto const* facts = std::get_if<FactList>(&value)) {
+                if (facts->facts.empty()) return std::nullopt;
+                return "List of fact references cannot supply declared enum elements";
+            }
+            return validate_elements(std::get_if<std::shared_ptr<TypedList>>(&value), "List");
+        }
+
+        if (kind != FT_Map || arguments.size() != 2) return std::nullopt;
+        bool const check_keys = contains_named_enum(arguments[0]);
+        bool const check_values = contains_named_enum(arguments[1]);
+        if (!check_keys && !check_values) return std::nullopt;
+        auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&value);
+        if (!map) return type_mismatch("Map");
+        if (!*map) return std::nullopt;
+        std::size_t index = 0;
+        for (auto const& [key, mapped] : (*map)->entries) {
+            if (check_keys) {
+                if (auto error = validate_enum_parameter(key, arguments[0])) {
+                    return "Map key [" + std::to_string(index) + "] - " + *error;
+                }
+            }
+            if (check_values) {
+                if (auto error = validate_enum_parameter(mapped, arguments[1])) {
+                    return "Map value [" + std::to_string(index) + "] - " + *error;
+                }
+            }
+            ++index;
+        }
         return std::nullopt;
     }
 

@@ -234,6 +234,14 @@ paths, collection predicates, OR bindings, and editor metadata use the same
 resolved arguments, including both the key and the value of a nested map.
 The Lemon stack bounds nesting and reports overflow as a parser error.
 
+Warn and Strict admission borrow the declared collection arguments and the
+fact's values during insertion. The validator walks each collection branch
+that leads to a named enum and applies the scalar identity and backing check
+at the leaf. Recursion consumes one declared type argument at a time. Each
+field reports its first mismatching entry, and Strict validates the entire
+batch before propagating any fact. DataBind supplies borrowed collection
+children to the adapter, which copies each enum into the owning fact value.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |
