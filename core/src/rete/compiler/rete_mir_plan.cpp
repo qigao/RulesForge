@@ -262,7 +262,8 @@ int64_t rf_rete_slot_to_floor_i64(int64_t kind,
             return 1;
         }
         double const fl = std::floor(d);
-        if (require_exact != 0 && fl != d) {
+        // d is finite and floor(d) <= d here; only a fractional value is inexact.
+        if (require_exact != 0 && fl < d) {
             return 0;
         }
         *out_q = static_cast<int64_t>(fl);
