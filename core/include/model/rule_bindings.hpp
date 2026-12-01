@@ -32,4 +32,14 @@ struct RhsBindingSlot {
 };
 using RhsBindingLayout = std::vector<RhsBindingSlot>;
 
+// A lexical declaration's physical owner in one RETE branch. The field is
+// used for the terminal projection; predicate operands already carry the
+// complete owner-relative path from semantic binding.
+struct LhsBindingSlot {
+    int depth;
+    std::string field;
+    std::string fact_type;
+};
+using LhsBindingLayout = std::map<BindingId, LhsBindingSlot>;
+
 } // namespace rulesforge
