@@ -85,6 +85,59 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("rejects statically incompatible RHS fields and primitive assignment types") {
+        std::string const declarations = R"(
+            declare Item amount: long label: String active: boolean end
+        )";
+        for (auto const* action : {
+                "update $i { missing = 1 }",
+                "insert Item { amount = \"wrong\" }",
+                "update $i { active = $i.amount }",
+                "insert Item { label = 2 + 3 }",
+                "update $i { amount = $i.amount > 0 }"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when $i: Item() then " + action + " end");
+            check(!result.success);
+            check(result.errors.size() == 1u);
+            if (result.errors.size() == 1u)
+                check(result.errors[0].message.find("RHS assignment") != std::string::npos);
+        }
+    }
+
+    it("checks numeric RHS operands through the common lexical binding shape") {
+        auto result = run_semantic_analysis(R"(
+            declare A label: String end
+            declare B description: String end
+            declare Result amount: long end
+            rule "Invalid" when
+                A($text: label)
+            or
+                B($text: description)
+            then
+                insert Result { amount = $text + 1 }
+            end
+        )");
+        check(!result.success);
+        check(result.errors.size() == 1u);
+        if (result.errors.size() == 1u)
+            check(result.errors[0].message.find("require numeric operands") != std::string::npos);
+    }
+
+    it("admits correctly typed literals, references and computed RHS values") {
+        auto result = run_semantic_analysis(R"(
+            declare Item amount: long label: String active: boolean payload: Object end
+            rule "Valid" when
+                $i: Item($label: label)
+            then
+                update $i { amount = $i.amount + 1, active = $i.amount > 0 }
+                insert Item { label = $label, amount = $i.payload, active = true }
+            end
+        )");
+        check(result.success);
+        check(result.errors.empty());
+    }
+
     it("rejects nonnumeric scalar operands in comparisons, Eval and aggregate arguments") {
         std::string const declarations = R"(
             declare Item amount: long label: String active: boolean end
