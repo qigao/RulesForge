@@ -186,6 +186,57 @@ suite("Semantic Analysis") {
         check_contains(error.message.c_str(), "Unknown enum member 'Status.Missing'");
     }
 
+    it("uses the full nested enum shape for paths, membership and OR bindings") {
+        std::string const declarations = R"(
+            package catalog
+            enum Status Pending, Paid end
+            enum Other Pending, Paid end
+            declare Order routes: List<Map<String, List<Status>>> end
+            declare Probe
+                route: Map<String, List<Status>>
+                wrong: Map<String, List<Other>>
+                routes: List<Map<String, List<Other>>>
+            end
+        )";
+        auto valid = run_semantic_analysis(declarations + R"(
+            rule "Valid" when
+                $probe: Probe()
+                Order(routes contains $probe.route, routes[0]["west"][0] == Status.Paid)
+            then halt end
+        )");
+        check(valid.success);
+
+        expect_one_error(declarations + R"(
+            rule "Wrong leaf" when Order(routes[0]["west"][0] == Other.Paid) then halt end
+        )", "incompatible operand types");
+        expect_one_error(declarations + R"(
+            rule "Wrong element" when $probe: Probe() Order(routes contains $probe.wrong) then halt end
+        )", "incompatible collection element type");
+        expect_one_error(declarations + R"(
+            rule "Wrong binding" when Order($routes: routes) or Probe($routes: routes) then halt end
+        )", "incompatible binding '$routes' across OR branches");
+    }
+
+    it("rejects incorrect type argument counts at any declaration depth") {
+        for (auto const* field_type : {"List<int, long>", "List<Map<String>>", "String<int>"}) {
+            auto result = run_semantic_analysis(std::string("declare Order field: ") + field_type + " end",
+                                                "arity.rfl");
+            check(!result.success, "Field type: %s", field_type);
+            check_equal(result.errors.size(), 1u);
+            check_equal(result.errors.front().file_name, std::string("arity.rfl"));
+            check_equal(result.errors.front().line, 1u);
+            check_contains(result.errors.front().message.c_str(), "type argument");
+        }
+    }
+
+    it("reports parser stack overflow on excessive generic nesting") {
+        constexpr std::size_t depth = 128;
+        std::string source = "declare Order field: ";
+        for (std::size_t i = 0; i < depth; ++i) source += "List<";
+        source += "String" + std::string(depth, '>') + " end";
+        expect_one_error(source, "RFL nesting exceeds the parser stack limit");
+    }
+
     it("rejects invalid collection receivers and declared element or key types") {
         std::string const declarations = R"(
             declare Bag names: List<String> counts: Set<int> lookup: Map<String, int> end

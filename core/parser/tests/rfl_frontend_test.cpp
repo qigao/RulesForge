@@ -26,6 +26,17 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("reports the complete nested collection type including the named enum") {
+        auto result = rulesforge::compile_rfl_frontend(R"(
+            package catalog
+            enum Status Pending, Paid end
+            declare Order routes: List<Map<String, List<Status>>> end
+        )", "nested-types.rfl");
+        check(result.ok);
+        auto const json = rulesforge::serialize_frontend_result_json(result);
+        check_contains(json.c_str(), "List<Map<String, List<catalog.Status>>>");
+    }
+
     it("validates temporal fields and preceding unnest collection bindings") {
         const std::string declarations = R"(
             declare Item value: long end

@@ -231,12 +231,6 @@ struct BindingShape {
   std::optional<ParsedField> field;
 };
 
-bool same_parameter(TypeParameter const& a, TypeParameter const& b) {
-  return a.base_type == b.base_type && a.custom_type == b.custom_type &&
-    static_cast<bool>(a.nested) == static_cast<bool>(b.nested) &&
-    (!a.nested || same_parameter(*a.nested, *b.nested));
-}
-
 // Collection lookup uses the storage comparator, not relational numeric or
 // formatted-text coercions. A typed key/element must match the stored family.
 // Number and genuinely dynamic values are resolved at execution.
@@ -258,9 +252,8 @@ bool compatible_collection_value(TypeParameter const& expected, ScalarType const
   if (shape && (kind == ScalarKind::Other || kind == ScalarKind::FormattedText) &&
       expected.base_type != shape->type)
     return false;
-  if (expected.nested && shape && !shape->type_params.empty())
-    return shape->type_params.size() == 1 &&
-           same_parameter(*expected.nested, shape->type_params.front());
+  if (!expected.arguments.empty() && shape && !shape->type_params.empty())
+    return expected.arguments == shape->type_params;
   return true;
 }
 
@@ -294,10 +287,7 @@ bool compatible_binding(BindingShape const& a, BindingShape const& b) {
   if (a.kind != BindingKind::Field) return a.owner_type == b.owner_type;
   if (!a.field || !b.field || a.field->type == FT_Unknown || b.field->type == FT_Unknown)
     return a.owner_type == b.owner_type && a.field_path == b.field_path;
-  return a.field->type == b.field->type &&
-    a.field->type_params.size() == b.field->type_params.size() &&
-    std::equal(a.field->type_params.begin(), a.field->type_params.end(),
-               b.field->type_params.begin(), same_parameter);
+  return a.field->type == b.field->type && a.field->type_params == b.field->type_params;
 }
 
 BindingShape binding_shape(SymbolInfo const& info, SemanticAnalyzer& analyzer,
@@ -631,7 +621,7 @@ void SemanticAnalyzer::build_schema()
           parameter.custom_type = std::move(*name);
         }
       }
-      if (parameter.nested) self(self, *parameter.nested);
+      for (auto& argument : parameter.arguments) self(self, argument);
     };
     for (auto& field : decl.fields) {
       for (auto& parameter : field.type_params)
@@ -752,14 +742,10 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
   if (segments.empty()) return std::nullopt;
 
   auto simple = [](FieldType type) { return ParsedField{{}, type, {}}; };
-  auto from_parameter = [&](TypeParameter const& parameter) {
-    auto result = simple(parameter.base_type);
-    if (parameter.base_type == FT_Object || parameter.base_type == FT_Enum) {
-      if (!parameter.custom_type.empty())
-        result.type_params.emplace_back(parameter.base_type, parameter.custom_type);
-    } else if (parameter.nested) {
-      result.type_params.push_back(*parameter.nested);
-    }
+  auto from_parameter = [](TypeParameter&& parameter) {
+    ParsedField result{{}, parameter.base_type, std::move(parameter.arguments)};
+    if (!parameter.custom_type.empty())
+      result.type_params.emplace_back(parameter.base_type, std::move(parameter.custom_type));
     return result;
   };
   auto record = [&](std::string const& name) {
@@ -812,7 +798,7 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
           if (shape.type_params.size() != 2 ||
               shape.type_params[0].base_type != FT_String)
             return std::nullopt;
-          shape = from_parameter(shape.type_params[1]);
+          shape = from_parameter(std::move(shape.type_params[1]));
         }
       } else {
         return std::nullopt;
@@ -829,7 +815,7 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
         case FT_List:
           if (!index.is_integer) return std::nullopt;
           if (shape.type_params.empty()) shape = simple(FT_Unknown);
-          else shape = from_parameter(shape.type_params.front());
+          else shape = from_parameter(std::move(shape.type_params.front()));
           break;
         case FT_Map:
           if (shape.type_params.empty()) {
@@ -840,7 +826,7 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
             if (index.is_integer ? (key != FT_Int && key != FT_Long && key != FT_UInt64)
                                  : key != FT_String)
               return std::nullopt;
-            shape = from_parameter(shape.type_params[1]);
+            shape = from_parameter(std::move(shape.type_params[1]));
           }
           break;
         case FT_String:
@@ -862,7 +848,7 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
       if (auto type = resolve_type(parameter.custom_type, owner_package, context.source_imports))
         parameter.custom_type = std::move(*type);
     }
-    if (parameter.nested) self(self, *parameter.nested);
+    for (auto& argument : parameter.arguments) self(self, argument);
   };
   for (auto& parameter : shape.type_params) canonicalize(canonicalize, parameter);
   return shape;

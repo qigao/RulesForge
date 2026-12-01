@@ -21,23 +21,6 @@ std::optional<bool> rulesforge::compare_enum_operands(CompareOp op, ConstraintVa
     }
 }
 
-// --- TypeParameter copy operations ---
-TypeParameter::TypeParameter(TypeParameter const& other)
-    : base_type(other.base_type), custom_type(other.custom_type) {
-    if (other.nested) {
-        nested = std::make_unique<TypeParameter>(*other.nested);
-    }
-}
-
-TypeParameter& TypeParameter::operator=(TypeParameter const& other) {
-    if (this != &other) {
-        base_type = other.base_type;
-        custom_type = other.custom_type;
-        nested = other.nested ? std::make_unique<TypeParameter>(*other.nested) : nullptr;
-    }
-    return *this;
-}
-
 ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
     : field_binding(other.field_binding),
       field_binding_id(other.field_binding_id),
