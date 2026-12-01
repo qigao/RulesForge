@@ -202,7 +202,6 @@ class Parser {
             throw std::invalid_argument("Indexing requires an explicit scalar field");
         access.field = bound ? (dot == std::string::npos ? "this" : access.name.substr(dot + 1)) : access.name;
         access.path = parse_field_path(access.field);
-        if (bound) access.unqualified_path = parse_field_path(access.binding.substr(1));
         size_t ordinal = 0;
         for (; ordinal < syntax_.names.size(); ++ordinal)
             if (syntax_.names[ordinal] == access.name) break;
