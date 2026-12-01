@@ -631,12 +631,14 @@ UnnestNode::UnnestNode(
     ParsedUnnest const& unnest_info,
     std::string target_fact_type,
     std::map<std::string, int> const& bindings,
+    std::map<std::string, std::string> scalar_fields,
     std::vector<ParsedConstraint> constraints,
     std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates) :
     ReteNode(NodeKind::Unnest),
     source_access_(lower_lhs_field(unnest_info.source_binding, unnest_info.source_field, &bindings)),
     target_fact_type_(std::move(target_fact_type)),
     binding_to_token_idx(bindings),
+    scalar_binding_fields_(std::move(scalar_fields)),
     constraints_(std::move(constraints)),
     runtime_predicates_(std::move(runtime_predicates)) {
     for (auto& constraint : constraints_) {
