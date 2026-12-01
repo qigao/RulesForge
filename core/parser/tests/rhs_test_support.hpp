@@ -30,7 +30,8 @@ inline std::vector<CompiledAction> parse_rhs(
             names.insert(entry.first);
             scope.emplace(entry.first, BindingKind::Fact);
         }
-        if (auto binding_error = RhsParser::bind_actions(actions, scope, names, globals))
+        std::vector<std::string> match_names;
+        if (auto binding_error = RhsParser::bind_actions(actions, scope, names, globals, match_names))
             error = std::move(*binding_error);
     }
     if (error_out) *error_out = error.message.empty() ? std::string{} : error.to_string();
