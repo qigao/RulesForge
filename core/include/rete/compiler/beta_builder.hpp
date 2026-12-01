@@ -22,7 +22,7 @@ public:
   std::shared_ptr<ReteNode> first_beta_node_in_chain;
   std::shared_ptr<ReteNode> build();
   std::map<std::string, int> const &get_bindings() const;
-  rulesforge::RhsBindingLayout get_rhs_bindings() const;
+  rulesforge::RhsBindingLayout get_rhs_bindings(std::vector<std::string> const& names) const;
 
 private:
   std::shared_ptr<ReteNode> create_node_for_pattern(ParsedPattern &pattern, int &pattern_depth);
