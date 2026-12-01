@@ -60,9 +60,9 @@ LhsArgumentPlan lower_lhs_argument(
     std::map<std::string, std::string> const* scalar_fields = nullptr,
     std::map<std::string, std::string> const* candidate_bindings = nullptr);
 
-// A candidate is either selected explicitly or occupies the next token slot
-// during a join. A missing earlier slot never selects the candidate.
-Fact const* resolve_lhs_fact(Fact const* candidate, Token const* token, int depth) noexcept;
+// Token access is strict: only an explicitly candidate-local access selects
+// the candidate, never a missing or next token depth.
+Fact const* resolve_lhs_fact(Token const* token, int depth) noexcept;
 std::optional<ConstraintValue> read_lhs_field(
     LhsFieldAccess const& access, Fact const* candidate, Token const* token);
 std::optional<ConstraintValue> evaluate_lhs_expression(
