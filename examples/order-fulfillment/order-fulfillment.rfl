@@ -60,6 +60,7 @@ end
 declare OrderValidation
     orderId: String
     isValid: boolean
+    productId: String
     issue: String
 end
 
@@ -68,6 +69,8 @@ declare ItemDiscount
     orderId: String
     discountType: String
     discountAmount: double
+    promoCode: String
+    promoPercent: double
     reason: String
 end
 
@@ -108,6 +111,7 @@ end
 declare OrderStatus
     orderId: String
     status: String
+    productId: String
     message: String
 end
 
@@ -129,7 +133,8 @@ rule "Validate - Check Item Inventory"
         insert OrderValidation {
             orderId = $item.orderId,
             isValid = false,
-            issue = ("Insufficient stock for product " + $item.productId)
+            productId = $item.productId,
+            issue = "Insufficient stock"
         }
 end
 
@@ -181,7 +186,9 @@ rule "Discount - Category Promotion"
             orderId = $item.orderId,
             discountType = "PROMO",
             discountAmount = ($item.unitPrice * $item.quantity * ($promo.discountValue / 100)),
-            reason = ($promo.promoCode + " - " + $promo.discountValue + "% off")
+            promoCode = $promo.promoCode,
+            promoPercent = $promo.discountValue,
+            reason = "Category promotion"
         }
 end
 
@@ -481,7 +488,8 @@ rule "Status - Order Failed Validation"
         insert OrderStatus {
             orderId = $order.orderId,
             status = "FAILED",
-            message = ("Order failed: " + $validation.issue)
+            productId = $validation.productId,
+            message = $validation.issue
         }
 end
 

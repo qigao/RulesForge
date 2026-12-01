@@ -106,6 +106,7 @@ declare BookingIssue
     requestId: String
     issueType: String
     message: String
+    processingDays: int
     blocking: boolean
 end
 
@@ -288,7 +289,7 @@ rule "Visa Check - Required"
             visaType = $visa.visaType,
             processingDays = $visa.processingDays,
             cost = $visa.cost,
-            message = ($visa.visaType + " visa required - " + $visa.processingDays + " days processing")
+            message = "Visa required"
         }
 end
 
@@ -422,7 +423,8 @@ rule "Issue - Visa Processing Time Warning"
         insert BookingIssue {
             requestId = $req.requestId,
             issueType = "VISA_TIME",
-            message = ("Visa processing takes " + $visa.processingDays + " days - plan accordingly"),
+            message = "Visa processing exceeds five days - plan accordingly",
+            processingDays = $visa.processingDays,
             blocking = false
         }
 end

@@ -679,7 +679,7 @@ suite("Engine Session") {
                     $p : Person(name == "Alice")
                 then
                     update $p { name = "Diana" }
-                    insert Audit { code = "bad" }
+                    insert Audit { code = $p.age / 7 }
                 end
             )");
             fixture.session->set_validation_mode(ValidationMode::Strict);
@@ -733,7 +733,7 @@ suite("Engine Session") {
                     update $p { name = "Diana" }
                     insert Temp { marker = 1 }
                     retract $p
-                    insert Audit { code = "bad" }
+                    insert Audit { code = $p.age / 7 }
                 end
             )");
             fixture.session->set_validation_mode(ValidationMode::Strict);
@@ -776,9 +776,9 @@ suite("Engine Session") {
                 when
                     $p : Person(name == "Alice")
                 then
-                    update $p { age = "invalid" }
+                    update $p { age = $p.age / 7 }
                     retract $p
-                    insert Audit { code = "bad" }
+                    insert Audit { code = $p.age / 7 }
                 end
             )");
             fixture.session->set_validation_mode(ValidationMode::Strict);
