@@ -2524,13 +2524,13 @@ void ReteMirPlan::build_fact_layouts(CompiledNetwork& network) {
                 auto const& hj = static_cast<HashedJoinNode const&>(*node);
                 collect_constraint_fields(
                     hj.join_constraints_, hj.right_fact_type_, hj.binding_to_fact_type_, fields_by_type);
-                if (!hj.right_fact_type_.empty() && is_simple_layout_field(hj.right_hash_key_)) {
-                    fields_by_type[hj.right_fact_type_].insert(hj.right_hash_key_);
+                if (!hj.right_fact_type_.empty() && is_simple_layout_field(hj.right_hash_key_.field)) {
+                    fields_by_type[hj.right_fact_type_].insert(hj.right_hash_key_.field);
                 }
                 std::string const left_type = find_binding_type_at_depth(
-                    hj.binding_to_token_idx_, hj.binding_to_fact_type_, hj.left_hash_key_.second);
-                if (!left_type.empty() && is_simple_layout_field(hj.left_hash_key_.first)) {
-                    fields_by_type[left_type].insert(hj.left_hash_key_.first);
+                    hj.binding_to_token_idx_, hj.binding_to_fact_type_, *hj.left_hash_key_.token_depth);
+                if (!left_type.empty() && is_simple_layout_field(hj.left_hash_key_.field)) {
+                    fields_by_type[left_type].insert(hj.left_hash_key_.field);
                 }
                 break;
             }
@@ -2546,13 +2546,13 @@ void ReteMirPlan::build_fact_layouts(CompiledNetwork& network) {
                 collect_constraint_fields(
                     bc.join_constraints, bc.right_fact_type_, bc.binding_to_fact_type_, fields_by_type);
                 if (bc.left_hash_key_) {
-                    if (!bc.right_fact_type_.empty() && is_simple_layout_field(bc.right_hash_key_)) {
-                        fields_by_type[bc.right_fact_type_].insert(bc.right_hash_key_);
+                    if (!bc.right_fact_type_.empty() && is_simple_layout_field(bc.right_hash_key_.field)) {
+                        fields_by_type[bc.right_fact_type_].insert(bc.right_hash_key_.field);
                     }
                     std::string const left_type = find_binding_type_at_depth(
-                        bc.binding_to_token_idx, bc.binding_to_fact_type_, bc.left_hash_key_->second);
-                    if (!left_type.empty() && is_simple_layout_field(bc.left_hash_key_->first)) {
-                        fields_by_type[left_type].insert(bc.left_hash_key_->first);
+                        bc.binding_to_token_idx, bc.binding_to_fact_type_, *bc.left_hash_key_->token_depth);
+                    if (!left_type.empty() && is_simple_layout_field(bc.left_hash_key_->field)) {
+                        fields_by_type[left_type].insert(bc.left_hash_key_->field);
                     }
                 }
                 break;
@@ -2660,15 +2660,15 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
             case NodeKind::HashedJoin: {
                 auto& hj = static_cast<HashedJoinNode&>(*node);
                 if (auto const* rl = hj.right_fact_type_.empty() ? nullptr : network.layout_for_type(hj.right_fact_type_)) {
-                    if (is_simple_layout_field(hj.right_hash_key_)) {
-                        hj.right_hash_slot_ = rl->find_slot(hj.right_hash_key_);
+                    if (is_simple_layout_field(hj.right_hash_key_.field)) {
+                        hj.right_hash_slot_ = rl->find_slot(hj.right_hash_key_.field);
                     }
                 }
                 std::string const lt = find_binding_type_at_depth(
-                    hj.binding_to_token_idx_, hj.binding_to_fact_type_, hj.left_hash_key_.second);
+                    hj.binding_to_token_idx_, hj.binding_to_fact_type_, *hj.left_hash_key_.token_depth);
                 if (auto const* ll = lt.empty() ? nullptr : network.layout_for_type(lt)) {
-                    if (is_simple_layout_field(hj.left_hash_key_.first)) {
-                        hj.left_hash_slot_ = ll->find_slot(hj.left_hash_key_.first);
+                    if (is_simple_layout_field(hj.left_hash_key_.field)) {
+                        hj.left_hash_slot_ = ll->find_slot(hj.left_hash_key_.field);
                     }
                 }
                 PredicateMirCompiler compiler(
@@ -2695,15 +2695,15 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
                 auto& bc = static_cast<BetaConditionNode&>(*node);
                 if (bc.left_hash_key_) {
                     if (auto const* rl = bc.right_fact_type_.empty() ? nullptr : network.layout_for_type(bc.right_fact_type_)) {
-                        if (is_simple_layout_field(bc.right_hash_key_)) {
-                            bc.right_hash_slot_ = rl->find_slot(bc.right_hash_key_);
+                        if (is_simple_layout_field(bc.right_hash_key_.field)) {
+                            bc.right_hash_slot_ = rl->find_slot(bc.right_hash_key_.field);
                         }
                     }
                     std::string const lt = find_binding_type_at_depth(
-                        bc.binding_to_token_idx, bc.binding_to_fact_type_, bc.left_hash_key_->second);
+                        bc.binding_to_token_idx, bc.binding_to_fact_type_, *bc.left_hash_key_->token_depth);
                     if (auto const* ll = lt.empty() ? nullptr : network.layout_for_type(lt)) {
-                        if (is_simple_layout_field(bc.left_hash_key_->first)) {
-                            bc.left_hash_slot_ = ll->find_slot(bc.left_hash_key_->first);
+                        if (is_simple_layout_field(bc.left_hash_key_->field)) {
+                            bc.left_hash_slot_ = ll->find_slot(bc.left_hash_key_->field);
                         }
                     }
                 }
@@ -2744,7 +2744,7 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
                 PredicateMirCompiler compiler(
                     ctx, helpers, "rete_unnest_" + std::to_string(unnest.id), unnest.unnest_program_,
                     network, unnest.target_fact_type_, &unnest.binding_to_token_idx,
-                    &unnest.binding_to_fact_type_, nullptr, true);
+                    &unnest.binding_to_fact_type_, &unnest.scalar_binding_fields_, true);
                 pending_predicates.push_back({&unnest.unnest_program_, compiler.compile_flat(unnest.constraints_)});
                 break;
             }
