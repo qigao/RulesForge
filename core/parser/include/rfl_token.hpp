@@ -137,6 +137,7 @@ struct RflLemonToken {
     std::size_t text_len;
     std::size_t line;
     std::size_t column;
+    std::size_t payload_index; // Parser-context index for structured bodies.
 
     std::string_view as_sv() const { return {text, text_len}; }
     std::string as_string() const { return std::string(text, text_len); }
