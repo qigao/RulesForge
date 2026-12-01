@@ -146,11 +146,11 @@ HashedJoinNode::HashedJoinNode(std::vector<ParsedConstraint> joins,
                  std::move(bindings),
                  std::move(scalar_binding_fields),
                  std::move(runtime_predicates)),
-    left_hash_key_(std::move(left_hash_key)),
-    right_hash_key_(std::move(right_hash_key)) {}
+    left_hash_key_(make_lhs_field_access(left_hash_key.second, std::move(left_hash_key.first))),
+    right_hash_key_(make_lhs_field_access(std::nullopt, std::move(right_hash_key))) {}
 
 std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& session, Token const& token) const {
-    auto fact_at_depth = token.get_fact_at_depth(left_hash_key_.second);
+    auto fact_at_depth = token.get_fact_at_depth(*left_hash_key_.token_depth);
     if (!fact_at_depth) return std::nullopt;
     if (left_hash_slot_ >= 0) {
         if (auto const* slots = session.fact_slots_for(fact_at_depth)) {
@@ -159,7 +159,7 @@ std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& se
             if (s.raw != nullptr) return *static_cast<ConstraintValue const*>(s.raw);
         }
     }
-    return fact_at_depth->get_field(left_hash_key_.first);
+    return read_lhs_field(left_hash_key_, nullptr, &token);
 }
 
 std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& session, Fact const* fact) const {
@@ -171,7 +171,7 @@ std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& se
             if (s.raw != nullptr) return *static_cast<ConstraintValue const*>(s.raw);
         }
     }
-    return fact->get_field(right_hash_key_);
+    return read_lhs_field(right_hash_key_, fact, nullptr);
 }
 
 void HashedJoinNode::left_activate(StatefulSession& session, Token const& token) {
@@ -309,8 +309,8 @@ bool HashedJoinNode::flush_pending(StatefulSession& session) {
 }
 
 void HashedJoinNode::print_node(std::ostream& os) const {
-    os << "  \"" << id << "\" [label=\"HashedJoinNode (" << id << ")\\nIndex: " << right_hash_key_ << " == $"
-       << left_hash_key_.second << "." << left_hash_key_.first;
+    os << "  \"" << id << "\" [label=\"HashedJoinNode (" << id << ")\\nIndex: " << right_hash_key_.field << " == $"
+       << *left_hash_key_.token_depth << "." << left_hash_key_.field;
     if (!join_constraints_.empty()) {
         os << "\\nJoins:";
         print_join_constraints_with_runtime_predicates(os,
