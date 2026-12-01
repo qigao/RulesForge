@@ -355,6 +355,36 @@ suite("RFL Engine") {
             check(status.has_value());
             check_equal(status->type_name, std::string("catalog.Status"));
         }
+
+        it("copies compatible nested enum collections through a rule update") {
+            auto session = build_session(R"(
+                enum Status Pending, Paid end
+                declare Order routes: List<Map<String, List<Status>>> pending: boolean end
+                declare Source routes: List<Map<String, List<Status>>> end
+                rule "Copy routes" when
+                    $order: Order(pending == true)
+                    Source($routes: routes)
+                then
+                    update $order { routes = $routes, pending = false }
+                end
+                query "Paid"
+                    $order: Order(routes[0]["west"][0] == Status.Paid)
+                end
+            )");
+            session->set_validation_mode(ValidationMode::Strict);
+            auto route = std::make_shared<ValueMap>();
+            route->entries[std::string("west")] = make_typed_list({EnumValue{"Status", int64_t{1}, "Paid"}});
+            auto* source = session->create_fact("Source");
+            source->fields["routes"] = make_typed_list({std::move(route)});
+            auto* order = session->create_fact("Order");
+            order->fields["routes"] = make_typed_list();
+            order->fields["pending"] = true;
+            session->add_facts(std::vector<Fact*>{source, order});
+
+            check_equal(session->execute_query("Paid").size(), 0u);
+            check_equal(session->fire_all_rules(), 1);
+            check_equal(session->execute_query("Paid").size(), 1u);
+        }
     }
 
     group("Simple Rule Fire") {

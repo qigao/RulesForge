@@ -242,6 +242,12 @@ field reports its first mismatching entry, and Strict validates the entire
 batch before propagating any fact. DataBind supplies borrowed collection
 children to the adapter, which copies each enum into the owning fact value.
 
+RHS assignment analysis uses the source field shape from the shared logical
+binding scope or the resolved field path. It compares collection families and
+named enum arguments along the declared type tree before publishing a rule.
+The compiler and fact validator share the type model's named enum traversal.
+Explicit dynamic arguments can defer the corresponding types to execution.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |
