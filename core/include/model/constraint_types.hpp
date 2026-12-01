@@ -305,10 +305,15 @@ struct ParsedDeclaration {
   std::string source_package;
 };
 
+struct ParsedEnumMember {
+  std::string name;
+  EnumNumericValue value = int64_t{0};
+};
+
 struct ParsedEnum {
   std::string enum_name;
   std::string underlying_type = "int"; /* default int32 */
-  std::vector<std::string> values;
+  std::vector<ParsedEnumMember> values;
   std::map<std::string, std::string> annotations;
   std::string source_package;
 };
