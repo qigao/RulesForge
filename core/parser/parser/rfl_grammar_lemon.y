@@ -736,8 +736,9 @@ constraint_item(A) ::= field_ref(F) temporal_op(OP) field_ref(R). {
     tc.lhs_field = *F;
     std::string rhs = *R;
     size_t dot_pos = rhs.find('.');
-    if (dot_pos != std::string::npos && rhs[0] == '$') {
-        tc.rhs_binding_and_field = {rhs.substr(0, dot_pos), rhs.substr(dot_pos + 1)};
+    if (!rhs.empty() && rhs.front() == '$') {
+        tc.rhs_binding_and_field = {rhs.substr(0, dot_pos),
+            dot_pos == std::string::npos ? "this" : rhs.substr(dot_pos + 1)};
     }
     A->constraint.temporal_constraint = tc;
     delete F; delete R; delete OP;
