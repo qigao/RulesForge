@@ -257,19 +257,21 @@ end
         check(json.find("\"generated_rfl\":") != std::string::npos);
     }
 
-    it("tokenizes RFL source including THEN RHS code chunks") {
+    it("tokenizes RHS with the same lexical tokens and source positions") {
         std::string const rfl =
             "rule \"R1\"\nwhen\n    $o: Order(total > 10)\nthen\n    halt\nend\n";
         auto tokens = rulesforge::tokenize_rfl_frontend(rfl, "tok.rfl");
         check(!tokens.empty());
         check(tokens[0].kind == "RULE");
-        bool saw_code_chunk = false;
+        bool saw_halt = false;
         for (auto const& tok : tokens) {
-            if (tok.kind == "CODE_CHUNK") {
-                saw_code_chunk = true;
+            if (tok.kind == "IDENTIFIER" && tok.text == "halt") {
+                check(tok.line == 5u);
+                check(tok.column == 5u);
+                saw_halt = true;
             }
         }
-        check(saw_code_chunk);
+        check(saw_halt);
 
         std::string const json = rulesforge::serialize_tokens_json(tokens);
         check(json.starts_with("{\"tokens\":["));
