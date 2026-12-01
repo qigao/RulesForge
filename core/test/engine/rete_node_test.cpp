@@ -51,6 +51,64 @@ suite("Bit predicates") {
     }
 }
 
+suite("Collection predicates") {
+    it("matches typed collection elements and map keys in literal and correlated RETE predicates") {
+        QueryTestFixture fixture;
+        fixture.build(R"(
+            declare Bag id: long names: List<String> counts: Set<int> lookup: Map<String, int> end
+            declare Probe label: String amount: int end
+            query "ListContains" $b: Bag(names contains "a") end
+            query "SetContains" $b: Bag(counts contains 3) end
+            query "MapKey" $b: Bag(lookup containsKey "a") end
+            query "ListAbsent" $b: Bag(names not contains "a") end
+            query "SetAbsent" $b: Bag(counts not contains 3) end
+            query "KeyAbsent" $b: Bag(lookup not containsKey "a") end
+            query "Member" $b: Bag(id == 1) $p: Probe(label memberOf $b.names) end
+            query "NotMember" $b: Bag(id == 1) $p: Probe(amount not memberOf $b.counts) end
+            query "BoundKey" $p: Probe(amount == 3) $b: Bag(lookup containsKey $p.label) end
+        )");
+
+        auto names = std::make_shared<TypedList>();
+        names->values.emplace_back(std::string("a"));
+        auto counts = std::make_shared<ValueSet>();
+        counts->values.insert(int64_t{3});
+        auto lookup = std::make_shared<ValueMap>();
+        lookup->entries.emplace(std::string("a"), int64_t{9});
+        auto populated = fixture.createFact("Bag", {{"id", int64_t{1}}, {"names", names},
+            {"counts", counts}, {"lookup", lookup}});
+        auto empty = fixture.createFact("Bag", {{"id", int64_t{2}},
+            {"names", std::make_shared<TypedList>()}, {"counts", std::make_shared<ValueSet>()},
+            {"lookup", std::make_shared<ValueMap>()}});
+        fixture.createFact("Bag", {{"id", int64_t{3}}}); // Missing collections do not match negation.
+        auto matching = fixture.createFact("Probe", {{"label", std::string("a")}, {"amount", int64_t{3}}});
+        auto other = fixture.createFact("Probe", {{"label", std::string("b")}, {"amount", int64_t{4}}});
+
+        auto expect_row = [&](char const* name, char const* binding, Fact const& expected) {
+            auto result = fixture.session->execute_query(name);
+            check(result.success());
+            check(result.size() == 1u);
+            if (result.size() == 1u) {
+                auto value = result.single().get(binding);
+                check(value.has_value());
+                if (value) check((*value)->id == expected.id);
+            }
+        };
+        for (auto name : {"ListContains", "SetContains", "MapKey", "BoundKey"})
+            expect_row(name, "$b", *populated);
+        for (auto name : {"ListAbsent", "SetAbsent", "KeyAbsent"})
+            expect_row(name, "$b", *empty);
+        expect_row("Member", "$p", *matching);
+        expect_row("NotMember", "$p", *other);
+
+        fixture.session->update_fact(populated.get(), [](Fact& fact) {
+            fact.fields["names"] = std::make_shared<TypedList>();
+        });
+        check(fixture.session->execute_query("ListContains").empty());
+        check(fixture.session->execute_query("Member").empty());
+        check(fixture.session->execute_query("ListAbsent").size() == 2u);
+    }
+}
+
 suite("Query Terminal Node") {
     it("shares equivalent physical joins and separates different alias paths despite identical names") {
         QueryTestFixture fixture;

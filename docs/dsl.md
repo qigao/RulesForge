@@ -363,6 +363,17 @@ while different owner slots and paths cannot share it accidentally.
 - `memberOf`, `not memberOf`
 - `in (...)`, `not in (...)`
 
+For collections, `contains` tests a List or Set element, `memberOf` tests the
+same relation with reversed operands, and `containsKey` tests a Map key.
+Their negative forms invert a valid lookup; an absent or invalid receiver
+does not become an empty collection. Lookup uses the existing
+`ConstraintValue` storage identity (no relational numeric/text coercion);
+Set and Map use their ordered container lookup. Native FactList membership
+uses a positive fact ID. Known incompatible declared element and key types
+are rejected during semantic analysis; dynamic values are resolved at
+execution. Full nominal record/enum identity and recursive generic schema
+validation remain separate semantic work.
+
 ### 4.5 Temporal Operators
 
 Supported temporal constraints:
