@@ -521,6 +521,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_unnest_node(ParsedPattern& 
         un,
         p.fact_type,
         binding_to_idx_,
+        inline_binding_to_field_,
         std::move(constraints),
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
     node->set_fact_types(binding_to_fact_type_);
