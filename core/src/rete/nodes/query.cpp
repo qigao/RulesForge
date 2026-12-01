@@ -28,8 +28,8 @@ using namespace rulesforge;
 using namespace rulesforge::rete_detail;
 
 // --- TerminalNode ---
-TerminalNode::TerminalNode(ParsedRule const& r,std::map<std::string, int> b) :
-    ReteNode(NodeKind::Terminal), rule_name(r.name), cached_rule_(&r), binding_to_token_idx(std::move(b)) {}
+TerminalNode::TerminalNode(ParsedRule const& r, rulesforge::RhsBindingLayout b) :
+    ReteNode(NodeKind::Terminal), rule_name(r.name), cached_rule_(&r), rhs_bindings_(std::move(b)) {}
 
 void TerminalNode::left_activate(StatefulSession& session, Token const& token) {
     auto& mem = session.net_mem().terminal[mem_slot];
@@ -50,7 +50,7 @@ void TerminalNode::left_activate(StatefulSession& session, Token const& token) {
         if (inserted) {
             size_t hash = session.allocate_activation_id();
             it->second = hash;
-            Activation activation{rule, token, hash, &this->binding_to_token_idx};
+            Activation activation{rule, token, hash, &rhs_bindings_};
             session.add_activation(activation);
             // Notify listeners about creation
             auto& listeners = session.get_listeners();
@@ -98,7 +98,7 @@ void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Tok
             if (inserted) {
                 size_t hash = session.allocate_activation_id();
                 it->second = hash;
-                session.add_activation(Activation{rule, token, hash, &this->binding_to_token_idx});
+                session.add_activation(Activation{rule, token, hash, &rhs_bindings_});
                 added_any = true;
                 if (has_listeners) {
                     for (auto& listener : listeners) {
@@ -154,7 +154,7 @@ void TerminalNode::right_activate_direct(StatefulSession& session, Fact* fact, P
         it->second.activation_id = hash;
         it->second.wme = wme;
         Token tok{wme, PropagationType::ASSERT};
-        session.add_activation(Activation{rule, tok, hash, &this->binding_to_token_idx});
+        session.add_activation(Activation{rule, tok, hash, &rhs_bindings_});
         if (has_listeners) {
             for (auto& listener : listeners) {
                 listener->on_activation_created(rule->name, tok.get_facts());
@@ -184,7 +184,7 @@ void TerminalNode::right_activate_direct_batch(StatefulSession& session, std::sp
             it->second.activation_id = hash;
             it->second.wme = wme;
             Token tok{wme, PropagationType::ASSERT};
-            session.add_activation(Activation{rule, tok, hash, &this->binding_to_token_idx});
+            session.add_activation(Activation{rule, tok, hash, &rhs_bindings_});
             added_any = true;
             if (has_listeners) {
                 for (auto& listener : listeners) {
