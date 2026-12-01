@@ -170,7 +170,6 @@ struct ParsedConstraint {
   std::vector<PathSegment> cached_right_field_path; // Optimization: parsed path for RHS binding
   std::optional<std::vector<ConstraintValue>> right_value_list;
   std::optional<ParsedTemporalConstraint> temporal_constraint;
-  std::optional<std::string> right_arith_expr; // Diagnostic source.
   std::shared_ptr<rulesforge::ExpressionDescriptor> right_arith_program;
   ParsedConstraint() = default;
   ParsedConstraint(ParsedConstraint &&) = default;
