@@ -391,17 +391,16 @@ CompiledAction RhsParser::Parser::parse_continue() {
 
 std::vector<FieldAssignment> RhsParser::Parser::parse_field_assignments() {
   std::vector<FieldAssignment> assignments;
+  std::unordered_set<std::string_view> field_names;
 
-  if (check(Token::TOK_RBRACE)) {
-    return assignments; // Empty assignments
-  }
-
-  assignments.push_back(parse_field_assignment());
-
-  while (match(Token::TOK_COMMA)) {
-    if (check(Token::TOK_RBRACE))
-      break; // Trailing comma
+  while (!check(Token::TOK_RBRACE)) {
+    if (check(Token::TOK_IDENTIFIER) && !field_names.insert(current_.text).second) {
+      error("Duplicate assignment for field '" + std::string(current_.text) + "'");
+      break;
+    }
     assignments.push_back(parse_field_assignment());
+    if (had_error_ || !match(Token::TOK_COMMA))
+      break;
   }
 
   return assignments;

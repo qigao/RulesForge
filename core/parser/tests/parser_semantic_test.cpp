@@ -723,6 +723,23 @@ suite("Semantic Analysis") {
         check(result.state.parsed_rules[1].compiled_actions.size() == 1u);
     }
 
+    it("points duplicate RHS field assignments at the second field name") {
+        for (auto const* action : {"update $item", "insert Item", "insertLogical Item"}) {
+            auto result = run_semantic_analysis(
+                std::string("declare Item amount: int end\n"
+                            "rule \"Duplicate\" when $item: Item() then\n") +
+                action + " { amount = 1,\n  amount = 2 }\nend\n", "duplicates.rfl");
+
+            check(!result.success, "Action: %s", action);
+            check_equal(result.errors.size(), 1u);
+            auto const& error = result.errors.front();
+            check_equal(error.file_name, std::string("duplicates.rfl"));
+            check_equal(error.line, 4u);
+            check_equal(error.column, 3u);
+            check_contains(error.message.c_str(), "Duplicate assignment for field 'amount'");
+        }
+    }
+
     it("rejects an unclosed RHS delimiter and unterminated block comment") {
         for (auto const* source : {
             "rule \"broken\" when then insert Audit { end",

@@ -788,6 +788,33 @@ suite("RFL Engine") {
             check(stats.expression_error_count == 0);
         }
 
+        it("reads all update assignments from the pre-action state") {
+            auto session = build_session(R"(
+                declare Pair left: int right: int pending: boolean end
+                rule "Swap" when
+                    $p: Pair(pending == true)
+                then
+                    update $p { left = $p.right, right = $p.left + 0, pending = false }
+                end
+                query "Swapped"
+                    $p: Pair(left == 11, right == 7, pending == false)
+                end
+            )");
+
+            auto pair = std::make_shared<Fact>();
+            pair->type = "Pair";
+            pair->fields["left"] = int64_t{7};
+            pair->fields["right"] = int64_t{11};
+            pair->fields["pending"] = true;
+            session->add_fact(pair);
+
+            check_equal(session->fire_all_rules(), 1);
+            check_equal(std::get<int64_t>(pair->fields["left"]), int64_t{11});
+            check_equal(std::get<int64_t>(pair->fields["right"]), int64_t{7});
+            check_equal(session->runtime_counters().propagate_modify_calls, 1u);
+            check_equal(session->execute_query("Swapped").size(), 1u);
+        }
+
         it("assigns non-scalar globals directly without using the expression backend") {
             auto session = build_session(R"(
                 global List results

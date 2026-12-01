@@ -789,6 +789,7 @@ suite("Engine Session") {
             check_throws_with(fixture.session->fire_all_rules(),
                               "Enum type mismatch - expected 'Status', got 'Other'");
             check_true(fixture.session->is_consistent());
+            check_equal(fixture.session->runtime_counters().propagate_modify_calls, 0u);
             check_equal(fixture.session->get_metrics().rules_fired_total, 0u);
             check_equal(fixture.session->get_fact_count(), 2u);
             check_equal(fixture.session->execute_query("Pending").size(), 1u);

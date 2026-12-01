@@ -458,73 +458,61 @@ void RhsExecutor::execute_update(CompiledAction const& action) {
         throw std::runtime_error("RHS update target '" + action.target_var + "' not found");
     }
 
-    bool changed = false;
-    bool snapshot_taken = false;
-    rulesforge::ModifiedFieldsHint changed_fields;
-    auto ensure_snapshot = [&]() {
-        if (!snapshot_taken) {
-            callback_.track_rhs_update_snapshot(*fact);
-            snapshot_taken = true;
-        }
+    auto field_key = [](FieldAssignment const& assign) {
+        return assign.field_key.empty() ? std::string_view(assign.field_name) : assign.field_key;
     };
-    auto mark_changed = [&](std::string_view field_name) {
-        changed = true;
-        changed_fields.add(field_name);
-    };
-
-    for (auto const& assign : action.assignments) {
-        std::string_view field_key = assign.field_key.empty() ? std::string_view(assign.field_name) : assign.field_key;
-        rulesforge::InternedString interned_key(field_key);
-        if (assign.has_precomputed_literal) {
-            auto it = fact->fields.find(field_key);
-            ConstraintValue new_value = it != fact->fields.end()
-                ? coerce_numeric_assignment_to_existing_type(it->second, assign.precomputed_literal)
-                : assign.precomputed_literal;
-            auto declared_type = callback_.validate_rhs_update(fact->type, field_key, new_value);
-            new_value = coerce_assignment_to_declared_type(declared_type, std::move(new_value));
-            if (it != fact->fields.end()) {
-                if (it->second == new_value) {
-                    continue;
-                }
-                if (auto const* lit = std::get_if<std::string>(&new_value)) {
-                    if (auto* cur = std::get_if<std::string>(&it->second)) {
-                        ensure_snapshot();
-                        *cur = *lit;
-                        mark_changed(assign.field_name);
-                        continue;
-                    }
-                }
-                ensure_snapshot();
-                it->second = std::move(new_value);
-                mark_changed(assign.field_name);
-            } else {
-                ensure_snapshot();
-                fact->fields[interned_key] = std::move(new_value);
-                mark_changed(assign.field_name);
-            }
-            continue;
-        }
-
+    auto prepare = [&](FieldAssignment const& assign) {
+        auto const key = field_key(assign);
         ConstraintValue value = evaluate_assignment(assign);
-        auto it = fact->fields.find(field_key);
-        auto declared_type = callback_.validate_rhs_update(fact->type, field_key, value);
+        auto current = fact->fields.find(key);
+        if (assign.has_precomputed_literal && current != fact->fields.end()) {
+            value = coerce_numeric_assignment_to_existing_type(current->second, std::move(value));
+        }
+        auto declared_type = callback_.validate_rhs_update(fact->type, key, value);
         value = coerce_assignment_to_declared_type(declared_type, std::move(value));
-        if (it != fact->fields.end()) {
-            value = coerce_numeric_assignment_to_existing_type(it->second, std::move(value));
-            if (it->second == value) {
-                continue;
-            }
-            ensure_snapshot();
-            it->second = std::move(value);
-            mark_changed(assign.field_name);
+        if (!assign.has_precomputed_literal && current != fact->fields.end()) {
+            value = coerce_numeric_assignment_to_existing_type(current->second, std::move(value));
+        }
+        return value;
+    };
+
+    rulesforge::ModifiedFieldsHint changed_fields;
+    auto apply = [&](FieldAssignment const& assign, ConstraintValue value) {
+        auto const key = field_key(assign);
+        auto current = fact->fields.find(key);
+        if (current != fact->fields.end() && current->second == value) {
+            return;
+        }
+        if (changed_fields.count == 0) {
+            callback_.track_rhs_update_snapshot(*fact);
+        }
+        if (current == fact->fields.end()) {
+            fact->fields[rulesforge::InternedString(key)] = std::move(value);
+        } else if (assign.has_precomputed_literal && std::holds_alternative<std::string>(value) &&
+                   std::holds_alternative<std::string>(current->second)) {
+            std::get<std::string>(current->second) = std::get<std::string>(value);
         } else {
-            ensure_snapshot();
-            fact->fields[interned_key] = std::move(value);
-            mark_changed(assign.field_name);
+            current->second = std::move(value);
+        }
+        changed_fields.add(assign.field_name);
+    };
+
+    if (action.assignments.size() == 1) {
+        auto const& assignment = action.assignments.front();
+        apply(assignment, prepare(assignment));
+    } else {
+        // Evaluate and validate every assignment before the first write.
+        std::vector<ConstraintValue> values;
+        values.reserve(action.assignments.size());
+        for (auto const& assignment : action.assignments) {
+            values.push_back(prepare(assignment));
+        }
+        for (size_t i = 0; i < values.size(); ++i) {
+            apply(action.assignments[i], std::move(values[i]));
         }
     }
 
-    if (changed) {
+    if (changed_fields.count != 0) {
         callback_.propagate_modify(fact, changed_fields.overflow ? nullptr : &changed_fields);
     }
 }
