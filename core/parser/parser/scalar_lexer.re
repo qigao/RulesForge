@@ -43,6 +43,7 @@ Token Lexer::next() {
             "(" { return emit(Lexeme::Open); }
             ")" { return emit(Lexeme::Close); }
             "," { return emit(Lexeme::Comma); }
+            "!." { return emit(Lexeme::SafeDot); }
             "." { return emit(Lexeme::Dot); }
             "[" { return emit(Lexeme::LeftIndex); }
             "]" { return emit(Lexeme::RightIndex); }
