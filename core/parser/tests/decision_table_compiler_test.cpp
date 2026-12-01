@@ -451,8 +451,8 @@ suite("DecisionTableCompiler") {
         check(state.parsed_rules.size() == 1);
         auto const& c = state.parsed_rules[0].condition_groups[0][0].constraint_root->constraint;
         check(c.right_bound_field.has_value());
-        check(c.right_bound_field->first == "$base");
-        check(c.right_bound_field->second == "this");
+        check(c.right_bound_field->binding == "$base");
+        check(c.right_bound_field->field == "this");
     }
 
     it("directly parses comparison arithmetic into the scalar program") {

@@ -603,16 +603,16 @@ suite("Parser") {
             auto const& after_tc = *after_constraint_node->constraint.temporal_constraint;
             check(after_tc.op == TemporalOp::After);
             check(after_tc.lhs_field == "timestamp");
-            check(after_tc.rhs_binding_and_field.first == "$e1");
-            check(after_tc.rhs_binding_and_field.second == "timestamp");
+            check(after_tc.rhs.binding == "$e1");
+            check(after_tc.rhs.field == "timestamp");
 
             auto const& within_constraint_node = pattern2.constraint_root->children[1];
             check(within_constraint_node->constraint.temporal_constraint.has_value());
             auto const& within_tc = *within_constraint_node->constraint.temporal_constraint;
             check(within_tc.op == TemporalOp::Within);
             check(within_tc.lhs_field == "timestamp");
-            check(within_tc.rhs_binding_and_field.first == "$e1");
-            check(within_tc.rhs_binding_and_field.second == "timestamp");
+            check(within_tc.rhs.binding == "$e1");
+            check(within_tc.rhs.field == "timestamp");
             check(within_tc.window_ms == 60000);
         }
     }

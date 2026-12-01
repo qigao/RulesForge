@@ -137,17 +137,14 @@ void EntryPointNode::print_node(std::ostream& os) const {
 
 // --- HashedJoinNode ---
 HashedJoinNode::HashedJoinNode(std::vector<ParsedConstraint> joins,
-                               std::map<std::string, int> bindings,
-                               std::map<std::string, std::string> scalar_binding_fields,
+                               LhsBindingLayout bindings,
                                std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates,
-                               std::pair<std::string, int> left_hash_key, std::string right_hash_key) :
+                               LhsFieldAccess left_hash_key, LhsFieldAccess right_hash_key) :
     BaseJoinNode(NodeKind::HashedJoin,
                  std::move(joins),
                  std::move(bindings),
-                 std::move(scalar_binding_fields),
                  std::move(runtime_predicates)),
-    left_hash_key_(make_lhs_field_access(left_hash_key.second, std::move(left_hash_key.first))),
-    right_hash_key_(make_lhs_field_access(std::nullopt, std::move(right_hash_key))) {}
+    left_hash_key_(std::move(left_hash_key)), right_hash_key_(std::move(right_hash_key)) {}
 
 std::optional<ConstraintValue> HashedJoinNode::get_key(StatefulSession const& session, Token const& token) const {
     auto fact_at_depth = token.get_fact_at_depth(*left_hash_key_.token_depth);
@@ -317,10 +314,9 @@ void HashedJoinNode::print_node(std::ostream& os) const {
 
 // --- CrossProductJoinNode ---
 CrossProductJoinNode::CrossProductJoinNode(std::vector<ParsedConstraint> joins,
-                                           std::map<std::string, int> bindings,
-                                           std::map<std::string, std::string> scalar_binding_fields,
+                                           LhsBindingLayout bindings,
                                            std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates) :
-    BaseJoinNode(NodeKind::CrossProductJoin, std::move(joins), std::move(bindings), std::move(scalar_binding_fields),
+    BaseJoinNode(NodeKind::CrossProductJoin, std::move(joins), std::move(bindings),
                  std::move(runtime_predicates)) {}
 
 void CrossProductJoinNode::left_activate(StatefulSession& session, Token const& token) {
@@ -441,13 +437,11 @@ void CrossProductJoinNode::print_node(std::ostream& os) const {
 
 // --- NotNode ---
 NotNode::NotNode(std::vector<ParsedConstraint> const& joins,
-                 std::map<std::string, int> const& bindings,
-                 std::map<std::string, std::string> scalar_binding_fields,
+                 LhsBindingLayout const& bindings,
                  std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_) :
     BetaConditionNode(NodeKind::Not,
                       joins,
                       bindings,
-                      std::move(scalar_binding_fields),
                       std::move(runtime_predicates_)) {}
 
 void NotNode::print_node(std::ostream& os) const {
@@ -463,13 +457,11 @@ void NotNode::print_node(std::ostream& os) const {
 
 // --- ExistsNode ---
 ExistsNode::ExistsNode(std::vector<ParsedConstraint> const& joins,
-                       std::map<std::string, int> const& bindings,
-                       std::map<std::string, std::string> scalar_binding_fields,
+                       LhsBindingLayout const& bindings,
                        std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_) :
     BetaConditionNode(NodeKind::Exists,
                       joins,
                       bindings,
-                      std::move(scalar_binding_fields),
                       std::move(runtime_predicates_)) {}
 
 void ExistsNode::print_node(std::ostream& os) const {

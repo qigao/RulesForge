@@ -16,11 +16,7 @@ namespace {
 void collect_leaf_constraints(ConstraintNode const* node, std::vector<ParsedConstraint>& out) {
     if (!node) return;
     if (node->type == NodeType::LEAF) {
-        ParsedConstraint c = node->constraint;
-        // Inline field-binding metadata is for rulesforge/parser symbol resolution; it should not force
-        // a token lookup during runtime comparison.
-        c.left_binding = std::nullopt;
-        out.push_back(std::move(c));
+        out.push_back(node->constraint);
         return;
     }
     for (auto const& child : node->children) {
@@ -63,8 +59,10 @@ rulesforge::RhsBindingLayout BetaNetworkBuilder::get_rhs_bindings(
     std::vector<rulesforge::BindingId> const& declarations) const {
     rulesforge::RhsBindingLayout result;
     result.reserve(declarations.size());
-    for (auto id : declarations)
-        result.push_back(binding_slots_.at(id));
+    for (auto id : declarations) {
+        auto const& slot = binding_slots_.at(id);
+        result.push_back({slot.depth, slot.field});
+    }
     return result;
 }
 
@@ -73,8 +71,6 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::build() {
     last_node_ = nullptr;
     binding_slots_.clear();
     binding_to_idx_.clear();
-    binding_to_fact_type_.clear();
-    inline_binding_to_field_.clear();
     first_beta_node_in_chain = nullptr;
     int pattern_depth = 0;
 
@@ -155,11 +151,9 @@ void BetaNetworkBuilder::register_binding(BindingId id, std::string const& name,
                                          std::string const& field) {
     if (id == invalid_binding_id)
         throw std::logic_error("Unbound LHS declaration: " + name);
-    if (!binding_slots_.emplace(id, RhsBindingSlot{depth, field}).second)
+    if (!binding_slots_.emplace(id, LhsBindingSlot{depth, field, fact_type}).second)
         throw std::logic_error("Duplicate LHS declaration identity: " + name);
-    binding_to_idx_.insert_or_assign(name, depth);
-    if (!fact_type.empty()) binding_to_fact_type_.insert_or_assign(name, fact_type);
-    if (!field.empty()) inline_binding_to_field_.insert_or_assign(name, field);
+    if (is_query_build_) binding_to_idx_.insert_or_assign(name, depth);
 }
 
 void BetaNetworkBuilder::collect_inline_bindings(ConstraintNode const* node, int depth, std::string const& fact_type) {
@@ -277,46 +271,43 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
         detail::BetaCacheKey key;
         key.kind = NodeKind::CrossProductJoin;
         key.constraints = join_constraints;
-        key.bindings = binding_to_idx_;
-        key.eval_scalar_fields = inline_binding_to_field_;
+        key.right_fact_type = fact_type;
+        key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
         logd("  -> Creating/Sharing initial CrossProductJoinNode with {} join constraints", join_constraints.size());
         join_node = std::static_pointer_cast<BaseJoinNode>(
             network_.find_or_create_beta_node<CrossProductJoinNode>(parents, std::move(key),
-                join_constraints, binding_to_idx_, inline_binding_to_field_, runtime_predicates)
+                join_constraints, binding_slots_, runtime_predicates)
         );
-        join_node->set_fact_types(fact_type, binding_to_fact_type_);
+        join_node->set_fact_type(fact_type);
         return join_node;
     }
 
-    std::optional<std::pair<std::string, int>> left_hash_info;
-    std::optional<std::string> right_hash_field;
+    std::optional<LhsFieldAccess> left_hash_key;
+    std::optional<LhsFieldAccess> right_hash_key;
     for (auto const& join : join_constraints) {
-        if (join.op == CompareOp::EQ && join.right_bound_field) {
-            if (auto it_bind = binding_to_idx_.find(join.right_bound_field->first); it_bind != binding_to_idx_.end()) {
-                right_hash_field = join.left_field;
-                left_hash_info = {{join.right_bound_field->second, it_bind->second}};
-                break;
-            }
+        if (join.op == CompareOp::EQ && join.right_bound_field &&
+            join.right_bound_field->declaration_id) {
+            left_hash_key = rete_detail::lower_lhs_field(*join.right_bound_field, binding_slots_);
+            right_hash_key = rete_detail::make_lhs_field_access(std::nullopt, join.left_field);
+            break;
         }
     }
 
-    if (left_hash_info && right_hash_field) {
+    if (left_hash_key && right_hash_key) {
         logd("  -> Creating/Sharing HashedJoinNode with {} join constraints, left_hash: {}.{}, right_hash: {}",
-                  join_constraints.size(), left_hash_info->second, left_hash_info->first, *right_hash_field);
+                  join_constraints.size(), *left_hash_key->token_depth, left_hash_key->field, right_hash_key->field);
 
         detail::BetaCacheKey key;
         key.kind = NodeKind::HashedJoin;
         key.constraints = join_constraints;
-        key.bindings = binding_to_idx_;
-        key.eval_scalar_fields = inline_binding_to_field_;
-        key.left_hash_info = *left_hash_info;
-        key.right_hash_field = *right_hash_field;
+        key.right_fact_type = fact_type;
+        key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
         join_node = std::static_pointer_cast<BaseJoinNode>(
             network_.find_or_create_beta_node<HashedJoinNode>(parents, std::move(key),
-                join_constraints, binding_to_idx_, inline_binding_to_field_, runtime_predicates,
-                *left_hash_info, *right_hash_field)
+                join_constraints, binding_slots_, runtime_predicates,
+                *left_hash_key, *right_hash_key)
         );
     } else {
         logd("  -> Creating/Sharing CrossProductJoinNode with {} join constraints", join_constraints.size());
@@ -324,16 +315,16 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
         detail::BetaCacheKey key;
         key.kind = NodeKind::CrossProductJoin;
         key.constraints = join_constraints;
-        key.bindings = binding_to_idx_;
-        key.eval_scalar_fields = inline_binding_to_field_;
+        key.right_fact_type = fact_type;
+        key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
         join_node = std::static_pointer_cast<BaseJoinNode>(
              network_.find_or_create_beta_node<CrossProductJoinNode>(parents, std::move(key),
-                 join_constraints, binding_to_idx_, inline_binding_to_field_, runtime_predicates)
+                 join_constraints, binding_slots_, runtime_predicates)
         );
     }
 
-    join_node->set_fact_types(fact_type, binding_to_fact_type_);
+    join_node->set_fact_type(fact_type);
     return join_node;
 }
 
@@ -349,18 +340,17 @@ BetaNetworkBuilder::create_negative_node(ParsedPattern& not_pattern,
     detail::BetaCacheKey key;
     key.kind = NodeKind::Not;
     key.constraints = join_constraints;
-    key.bindings = binding_to_idx_;
-    key.eval_scalar_fields = inline_binding_to_field_;
+    key.right_fact_type = fact_type;
+        key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
     validate_constraints_compile_time(join_constraints);
     auto node = network_.find_or_create_beta_node<NotNode>(
         parents,
         std::move(key),
         join_constraints,
-        binding_to_idx_,
-        inline_binding_to_field_,
+        binding_slots_,
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
-    static_cast<BetaConditionNode*>(node.get())->set_fact_types(fact_type, binding_to_fact_type_);
+    static_cast<BetaConditionNode*>(node.get())->set_fact_type(fact_type);
     return node;
 }
 
@@ -376,18 +366,17 @@ BetaNetworkBuilder::create_existential_node(ParsedPattern& /*exists_pattern*/,
     detail::BetaCacheKey key;
     key.kind = NodeKind::Exists;
     key.constraints = join_constraints;
-    key.bindings = binding_to_idx_;
-    key.eval_scalar_fields = inline_binding_to_field_;
+    key.right_fact_type = fact_type;
+        key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
     validate_constraints_compile_time(join_constraints);
     auto node = network_.find_or_create_beta_node<ExistsNode>(
         parents,
         std::move(key),
         join_constraints,
-        binding_to_idx_,
-        inline_binding_to_field_,
+        binding_slots_,
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
-    static_cast<BetaConditionNode*>(node.get())->set_fact_types(fact_type, binding_to_fact_type_);
+    static_cast<BetaConditionNode*>(node.get())->set_fact_type(fact_type);
     return node;
 }
 
@@ -398,11 +387,10 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_eval_node(ParsedPattern& p)
     detail::BetaCacheKey key;
     key.kind = NodeKind::Eval;
     key.eval_expr = p.eval->source;
-    key.bindings = binding_to_idx_;
-    key.eval_scalar_fields = inline_binding_to_field_;
+    key.accesses = rete_detail::eval_accesses(*p.eval, binding_slots_);
 
     auto node = network_.find_or_create_beta_node<EvalNode>(
-        parents, std::move(key), *p.eval, binding_to_idx_, inline_binding_to_field_);
+        parents, std::move(key), *p.eval, binding_slots_);
     logd("  -> Created/Shared EvalNode (ID: {}), code: '{}'", node->id, p.eval->source);
     return node;
 }
@@ -450,12 +438,12 @@ BetaNetworkBuilder::create_accumulate_node(ParsedPattern& p, ParsedAccumulate& a
     }
     std::string const source_fact_type = acc.source_pattern ? acc.source_pattern->fact_type : std::string{};
     auto node =
-        network_.create_node<AccumulateNode>(prototype, std::move(acc), p.fact_type, binding_to_idx_,
-            join_constraints, inline_binding_to_field_,
+        network_.create_node<AccumulateNode>(prototype, std::move(acc), p.fact_type, binding_slots_,
+            join_constraints,
             p.constraint_root ? std::make_unique<ConstraintNode>(*p.constraint_root) : nullptr,
             std::move(result_constraints), std::vector<std::optional<rulesforge::RuntimePredicateRef>>{},
             std::move(source_root), std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
-    node->set_fact_types(source_fact_type, binding_to_fact_type_);
+    node->set_fact_type(source_fact_type);
 
     if (last_node_) {
         logd("    -> Attaching AccumulateNode ID {} to previous node ID {}", node->id, last_node_->id);
@@ -481,11 +469,9 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_unnest_node(ParsedPattern& 
     auto node = network_.create_node<UnnestNode>(
         rete_detail::make_lhs_field_access(binding_slots_.at(un.source_id).depth, un.source_field),
         p.fact_type,
-        binding_to_idx_,
-        inline_binding_to_field_,
+        binding_slots_,
         std::move(constraints),
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
-    node->set_fact_types(binding_to_fact_type_);
 
     if (last_node_) {
         logd("    -> Attaching UnnestNode ID {} to previous node ID {}", node->id, last_node_->id);

@@ -2,6 +2,7 @@
 #include "runtime/knowledge_base.hpp"
 #include "runtime/query_result.hpp"
 #include "runtime/stateful_session.hpp"
+#include "rete/compiler/compiled_network.hpp"
 #include "test_helpers.hpp"
 #include "tinytest.hpp"
 
@@ -51,6 +52,34 @@ suite("Bit predicates") {
 }
 
 suite("Query Terminal Node") {
+    it("shares equivalent physical joins and separates different alias paths despite identical names") {
+        QueryTestFixture fixture;
+        fixture.build(R"(
+            declare Source first: long second: long end
+            declare Item key: long end
+            query "First" $s: Source($v: first) $i: Item(key == $v) end
+            query "Shared" $s: Source($v: first) $i: Item(key == $v) end
+            query "Second" $s: Source($v: second) $i: Item(key == $v) end
+        )");
+        size_t joins = 0;
+        for (auto const& node : fixture.kb->network().all_nodes)
+            if (node->kind == NodeKind::HashedJoin) ++joins;
+        check_equal(joins, size_t{2});
+
+        fixture.createFact("Source", {{"first", int64_t{7}}, {"second", int64_t{9}}});
+        fixture.createFact("Item", {{"key", int64_t{7}}});
+        fixture.createFact("Item", {{"key", int64_t{9}}});
+        for (auto const* name : {"First", "Shared", "Second"}) {
+            auto rows = fixture.session->execute_query(name);
+            check_equal(rows.size(), 1u);
+            if (rows.size() == 1u) {
+                auto const key = rows.single().getFieldAs<int64_t>("$i", "key");
+                check(key.has_value());
+                if (key) check_equal(*key, std::string_view(name) == "Second" ? int64_t{9} : int64_t{7});
+            }
+        }
+    }
+
     group("Non-Parameterized (Live) Queries") {
         it("returns no results initially") {
             QueryTestFixture fixture;

@@ -11,6 +11,7 @@
 #include "rfl_parser_impl.hpp"    // rfl_parse_lemon
 #include "ast_transformer.hpp"    // AstTransformer
 #include "semantic_analyzer.hpp"  // SemanticAnalyzer
+#include "expression_descriptor.hpp"
 #include "model/rfl_parser_state.hpp"
 #include "diagnostics/errors.hpp"
 #include "tinytest.hpp"
@@ -84,6 +85,50 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("binds direct, temporal, computed and native Eval operands to lexical identities") {
+        auto result = run_semantic_analysis(R"(
+            declare Event timestamp: long other: long end
+            rule "Operands" when
+                $a: Event($stamp: timestamp)
+                $b: Event(timestamp == $stamp,
+                          timestamp after $a.other,
+                          other == $b.timestamp + $stamp)
+                eval(native.inspect($stamp, $b.other + $stamp))
+                $total: Number() from accumulate(
+                    Event($local: timestamp), sum($local + $stamp))
+            then halt end
+        )");
+        check(result.success);
+        if (!result.success) return;
+        auto const& patterns = result.state.parsed_rules[0].condition_groups[0];
+        auto const& alias = patterns[0].constraint_root->constraint;
+        auto const id = alias.field_binding_id;
+        check(id != rulesforge::invalid_binding_id);
+        auto const& constraints = patterns[1].constraint_root->children;
+        auto const& direct = constraints[0]->constraint.right_bound_field.value();
+        check(direct.declaration_id == id);
+        check(direct.field == "timestamp");
+        auto const& temporal = constraints[1]->constraint.temporal_constraint.value();
+        check(temporal.rhs.declaration_id == patterns[0].binding_id);
+        check(temporal.rhs.field == "other");
+        auto ast = constraints[2]->constraint.right_arith_program->inspect_ast();
+        check(ast.variables->size() == 2u);
+        auto const& local = (*ast.variables)[0].lhs_reference.value();
+        check(!local.declaration_id.has_value());
+        check(local.field == "timestamp");
+        check((*ast.variables)[1].lhs_reference->declaration_id == id);
+        auto const& native = std::get<rulesforge::NativeEvalCall>(patterns[2].eval->body);
+        check(std::get<rulesforge::ScalarReference>(native.arguments[0]).declaration_id == id);
+        auto eval_ast = std::get<std::shared_ptr<rulesforge::ExpressionDescriptor>>(native.arguments[1])->inspect_ast();
+        check((*eval_ast.variables)[0].lhs_reference->declaration_id == patterns[1].binding_id);
+        check((*eval_ast.variables)[1].lhs_reference->declaration_id == id);
+        auto const& aggregate = std::get<ParsedAccumulate>(patterns[3].source);
+        auto aggregate_ast = std::get<std::shared_ptr<rulesforge::ExpressionDescriptor>>(*aggregate.argument)->inspect_ast();
+        check(!(*aggregate_ast.variables)[0].lhs_reference->declaration_id.has_value());
+        check((*aggregate_ast.variables)[0].lhs_reference->field == "timestamp");
+        check((*aggregate_ast.variables)[1].lhs_reference->declaration_id == id);
+    }
+
     it("binds query inputs and caller-local output declarations before RETE construction") {
         auto result = run_semantic_analysis(R"(
             declare Customer id: long end

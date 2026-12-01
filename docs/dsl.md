@@ -344,6 +344,15 @@ Query calls validate the declared fact argument type and lower the selected
 declarations to input token slots; Unnest similarly lowers its source by ID.
 The external named query result API remains unchanged.
 
+All LHS comparison, temporal, scalar, Eval and aggregate operands carry
+a normalized owner-relative path and a lexical declaration ID (or an explicit
+current-candidate reference). RETE compilation resolves these IDs through
+one branch layout; no predicate or aggregate binding-name maps remain.
+Node sharing compares the operand shape and the ordered physical accesses
+(depth, owner type and field path), not the declaration numbering. Equivalent
+physical predicates may therefore share a node across different rules and queries,
+while different owner slots and paths cannot share it accidentally.
+
 ### 4.4 Comparison Operators
 
 - `==`, `!=`, `>`, `<`, `>=`, `<=`

@@ -25,10 +25,6 @@ struct ParsedAccumulate {
   std::unique_ptr<ParsedPattern> source_pattern;
   std::string function;
   std::optional<rulesforge::ScalarArgument> argument;
-  // Only source-local names are in source_bindings. Outer aliases keep their
-  // lexical token depth and field mapping in the normal RETE binding scope.
-  std::map<std::string, std::string> source_bindings;
-  std::map<std::string, std::string> inline_binding_to_field;
   ParsedAccumulate();
   ParsedAccumulate(ParsedAccumulate const &other);
   ParsedAccumulate(ParsedAccumulate &&) = default;

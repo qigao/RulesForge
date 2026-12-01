@@ -3,8 +3,7 @@
 ParsedAccumulate::ParsedAccumulate() {}
 
 ParsedAccumulate::ParsedAccumulate(ParsedAccumulate const& other) :
-    function(other.function), argument(other.argument), source_bindings(other.source_bindings),
-    inline_binding_to_field(other.inline_binding_to_field) {
+    function(other.function), argument(other.argument) {
     if (other.source_pattern) { source_pattern = std::make_unique<ParsedPattern>(*other.source_pattern); }
 }
 
@@ -12,8 +11,6 @@ ParsedAccumulate& ParsedAccumulate::operator=(ParsedAccumulate const& other) {
     if (this == &other) return *this;
     function = other.function;
     argument = other.argument;
-    source_bindings = other.source_bindings;
-    inline_binding_to_field = other.inline_binding_to_field;
     source_pattern = other.source_pattern ? std::make_unique<ParsedPattern>(*other.source_pattern) : nullptr;
     return *this;
 }

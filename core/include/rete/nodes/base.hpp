@@ -155,8 +155,7 @@ class BetaConditionNode : public ReteNode
 public:
   BetaConditionNode(NodeKind k) : ReteNode(k) {}
   BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> const& joins,
-                    std::map<std::string, int> const& bindings,
-                    std::map<std::string, std::string> scalar_binding_fields = {},
+                    rulesforge::LhsBindingLayout const& bindings,
                     std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates = {});
   void left_activate(StatefulSession& session,
                      Token const& token) override;
@@ -175,8 +174,7 @@ public:
                                      std::vector<Fact*>& facts,
                                      PropagationType p_type) override;
   bool flush_pending(StatefulSession& session) override;
-  void set_fact_types(std::string const& right_type,
-                      std::map<std::string, std::string> const& binding_types);
+  void set_fact_type(std::string const& right_type) { right_fact_type_ = right_type; }
 
 protected:
   virtual bool condition_passes(size_t match_count) const = 0;
@@ -184,14 +182,11 @@ protected:
 
   // Immutable config (set at build time)
   std::vector<ParsedConstraint> join_constraints;
-  std::map<std::string, int> binding_to_token_idx;
-  std::map<std::string, std::string> scalar_binding_to_field;
+  rulesforge::LhsBindingLayout binding_layout_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates;
   std::optional<rulesforge::LhsFieldAccess> left_hash_key_;
   rulesforge::LhsFieldAccess right_hash_key_;
   std::string right_fact_type_;
-  std::map<std::string, std::string> binding_to_fact_type_;
-  bool fact_types_initialized_ = false;
   bool pure_single_eq_hash_ = false;
   int32_t left_hash_slot_ = -1;
   int32_t right_hash_slot_ = -1;
@@ -229,16 +224,14 @@ class BaseJoinNode : public ReteNode
 {
 public:
   BaseJoinNode(NodeKind k, std::vector<ParsedConstraint> joins,
-               std::map<std::string, int> bindings,
-               std::map<std::string, std::string> scalar_binding_fields = {},
+               rulesforge::LhsBindingLayout bindings,
                std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates = {});
   void left_activate(StatefulSession& session,
                      Token const& token) override = 0;
   void right_activate(StatefulSession& session,
                       Fact* fact,
                       PropagationType p_type) override = 0;
-  void set_fact_types(std::string const& right_type,
-                      std::map<std::string, std::string> const& binding_types);
+  void set_fact_type(std::string const& right_type) { right_fact_type_ = right_type; }
   bool is_unconstrained() const noexcept { return join_constraints_.empty(); }
 
 protected:
@@ -258,12 +251,9 @@ protected:
 
   // Immutable config
   std::vector<ParsedConstraint> join_constraints_;
-  std::map<std::string, int> binding_to_token_idx_;
-  std::map<std::string, std::string> scalar_binding_to_field_;
+  rulesforge::LhsBindingLayout binding_layout_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
   std::string right_fact_type_;
-  std::map<std::string, std::string> binding_to_fact_type_;
-  bool fact_types_initialized_ = false;
   rulesforge::RetePredicateProgram join_program_;
 
   friend class rulesforge::ReteMirPlan;

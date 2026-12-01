@@ -57,10 +57,9 @@ class HashedJoinNode : public BaseJoinNode {
 public:
   static constexpr NodeKind Kind = NodeKind::HashedJoin;
 
-  HashedJoinNode(std::vector<ParsedConstraint> joins, std::map<std::string, int> bindings,
-                 std::map<std::string, std::string> scalar_binding_fields,
+  HashedJoinNode(std::vector<ParsedConstraint> joins, rulesforge::LhsBindingLayout bindings,
                  std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates,
-                 std::pair<std::string, int> left_hash_key, std::string right_hash_key);
+                 rulesforge::LhsFieldAccess left_hash_key, rulesforge::LhsFieldAccess right_hash_key);
   void left_activate(StatefulSession &session, Token const &token) override;
   void right_activate(StatefulSession &session, Fact *fact, PropagationType p_type) override;
   void right_activate_batch(StatefulSession &session, std::vector<Fact *> &facts,
@@ -88,8 +87,7 @@ public:
   static constexpr NodeKind Kind = NodeKind::CrossProductJoin;
 
   CrossProductJoinNode(
-      std::vector<ParsedConstraint> joins, std::map<std::string, int> bindings,
-      std::map<std::string, std::string> scalar_binding_fields = {},
+      std::vector<ParsedConstraint> joins, rulesforge::LhsBindingLayout bindings,
       std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates = {});
   void left_activate(StatefulSession &session, Token const &token) override;
   void right_activate(StatefulSession &session, Fact *fact, PropagationType p_type) override;
@@ -107,8 +105,7 @@ class NotNode : public BetaConditionNode {
 public:
   static constexpr NodeKind Kind = NodeKind::Not;
   NotNode() : BetaConditionNode(NodeKind::Not, {}, {}) {}
-  NotNode(std::vector<ParsedConstraint> const &joins, std::map<std::string, int> const &bindings,
-          std::map<std::string, std::string> scalar_binding_fields = {},
+  NotNode(std::vector<ParsedConstraint> const &joins, rulesforge::LhsBindingLayout const& bindings,
           std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates = {});
   void print_node(std::ostream &os) const override;
 
@@ -122,8 +119,7 @@ class ExistsNode : public BetaConditionNode {
 public:
   static constexpr NodeKind Kind = NodeKind::Exists;
   ExistsNode() : BetaConditionNode(NodeKind::Exists, {}, {}) {}
-  ExistsNode(std::vector<ParsedConstraint> const &joins, std::map<std::string, int> const &bindings,
-             std::map<std::string, std::string> scalar_binding_fields = {},
+  ExistsNode(std::vector<ParsedConstraint> const &joins, rulesforge::LhsBindingLayout const& bindings,
              std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates = {});
   void print_node(std::ostream &os) const override;
 

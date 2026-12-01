@@ -46,7 +46,7 @@ BindingShape binding_shape(SymbolInfo const& info, SemanticAnalyzer& analyzer,
                            ParsedRule const& rule) {
   auto const& pattern = *info.pattern;
   if (info.source_field_of_binding) {
-    auto const& path = info.source_field_of_binding->second;
+    auto const& path = *info.source_field_of_binding;
     return {BindingKind::Field, pattern.fact_type, path,
             analyzer.resolve_field_path(pattern.fact_type, path, rule)};
   }
@@ -104,7 +104,6 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
   // Get context from the pattern object directly
   SourcePosition const& pos = pattern.pos;
   std::string const& fact_type = pattern.fact_type;
-  std::string const& fact_binding = pattern.binding;
 
   if (node->type == NodeType::LEAF) {
     auto& constraint = node->constraint;
@@ -122,7 +121,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
                   constraint.left_field);
         constraint.field_binding_id = analyzer.allocate_binding_id();
         new_symbols[*constraint.field_binding] = SymbolInfo {
-            &pattern, depth, {{fact_binding, constraint.left_field}}, constraint.field_binding_id};
+            &pattern, depth, constraint.left_field, constraint.field_binding_id};
       }
     }
     if (!fact_type.empty() && !constraint.left_field.empty() &&
@@ -140,7 +139,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     auto validate_bound_path = [&](SymbolInfo const& info, std::string const& field) {
       auto path = field;
       if (info.source_field_of_binding) {
-        path = info.source_field_of_binding->second;
+        path = *info.source_field_of_binding;
         if (field != "this") path += "." + field;
       }
       if (!analyzer.resolve_field_path(info.pattern->fact_type, path, rule)) {
@@ -153,45 +152,45 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       analyzer.add_error(pos, "In rule '" + rule.name +
           "', constraint uses undeclared binding '" + binding + "'.");
     };
-    // Normalize direct references once. Empty binding denotes the candidate,
-    // never an unresolved name; outer aliases retain their owner and full path.
-    auto bind_reference = [&](std::pair<std::string, std::string>& reference) {
-      auto const& [binding, field] = reference;
+    // Every operand refers to a declaration or the current candidate.
+    // The full owner-relative path is resolved exactly once here.
+    auto bind_reference = [&](std::string const& binding, std::string const& field)
+        -> std::optional<ScalarReference> {
       if (auto const* info = symbol_for(binding)) {
-        auto path = validate_bound_path(*info, field);
-        std::string owner = binding;
-        if (info->pattern == &pattern) owner.clear();
-        else if (info->source_field_of_binding &&
-                 !info->source_field_of_binding->first.empty())
-          owner = info->source_field_of_binding->first;
-        reference = {std::move(owner), std::move(path)};
-      } else report_unbound(binding);
+        return ScalarReference{binding, validate_bound_path(*info, field),
+            info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}};
+      }
+      report_unbound(binding);
+      return std::nullopt;
     };
-    if (constraint.right_bound_field)
-      bind_reference(*constraint.right_bound_field);
+    if (constraint.right_bound_field) {
+      auto& ref = *constraint.right_bound_field;
+      if (auto resolved = bind_reference(ref.binding, ref.field))
+        ref = std::move(*resolved);
+    }
     if (constraint.temporal_constraint) {
       auto& temporal = *constraint.temporal_constraint;
       if (!analyzer.resolve_field_path(fact_type, temporal.lhs_field, rule))
         analyzer.add_error(pos, "In rule '" + rule.name + "', temporal field '" +
             temporal.lhs_field + "' not found on fact type '" + fact_type + "'.");
-      if (temporal.rhs_binding_and_field.first.empty() ||
-          temporal.rhs_binding_and_field.second.empty()) {
+      if (temporal.rhs.binding.empty() || temporal.rhs.field.empty()) {
         analyzer.add_error(pos, "In rule '" + rule.name +
             "', temporal constraint requires a bound field reference.");
-      } else {
-        bind_reference(temporal.rhs_binding_and_field);
+      } else if (auto resolved = bind_reference(temporal.rhs.binding, temporal.rhs.field)) {
+        temporal.rhs = std::move(*resolved);
       }
     }
     if (constraint.right_arith_program) {
       auto ast = constraint.right_arith_program->inspect_ast();
       for (auto const& variable : *ast.variables) {
         if (auto const* info = symbol_for(variable.binding)) {
-          auto path = validate_bound_path(*info, variable.field);
-          if (info->pattern == &pattern)
-            constraint.right_arith_program->bind_lhs_candidate(variable.ordinal, std::move(path));
+          constraint.right_arith_program->bind_lhs_variable(variable.ordinal,
+              ScalarReference{variable.binding, validate_bound_path(*info, variable.field),
+                  info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}});
         } else if (variable.name == variable.binding &&
                    analyzer.resolve_field_path(fact_type, variable.binding.substr(1), rule)) {
-          constraint.right_arith_program->bind_lhs_candidate(variable.ordinal, variable.binding.substr(1));
+          constraint.right_arith_program->bind_lhs_variable(variable.ordinal,
+              ScalarReference{variable.binding, variable.binding.substr(1), std::nullopt});
         } else {
           report_unbound(variable.binding);
         }
@@ -762,7 +761,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
               -> std::optional<ScalarReference> {
             std::string resolved_field = field;
             std::string type = arg.source_pattern->fact_type;
-            bool source_local = binding.empty();
+            std::optional<BindingId> declaration;
             if (!binding.empty()) {
               auto symbol = combined_source_scope.find(binding);
               if (symbol == combined_source_scope.end()) {
@@ -771,17 +770,11 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
                 return std::nullopt;
               }
               auto const& info = symbol->second;
-              source_local = info.pattern == arg.source_pattern.get();
+              if (info.pattern != arg.source_pattern.get()) declaration = info.id;
               type = info.pattern->fact_type;
               if (info.source_field_of_binding) {
-                resolved_field = info.source_field_of_binding->second;
+                resolved_field = *info.source_field_of_binding;
                 if (field != "this") resolved_field += "." + field;
-              }
-              if (source_local) {
-                arg.source_bindings[binding] = info.source_field_of_binding
-                    ? info.source_field_of_binding->second : "this";
-              } else if (info.source_field_of_binding) {
-                arg.inline_binding_to_field[binding] = info.source_field_of_binding->second;
               }
             }
             if (resolved_field != "this") {
@@ -791,7 +784,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
                 return std::nullopt;
               }
             }
-            return ScalarReference{source_local ? std::string{} : binding, std::move(resolved_field)};
+            return ScalarReference{binding, std::move(resolved_field), declaration};
           };
 
           if (auto* reference = std::get_if<ScalarReference>(&*arg.argument)) {
@@ -800,7 +793,8 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
           } else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&*arg.argument)) {
             auto ast = (*program)->inspect_ast();
             for (auto const& variable : *ast.variables)
-              resolve_reference(variable.binding, variable.field);
+              if (auto resolved = resolve_reference(variable.binding, variable.field))
+                (*program)->bind_lhs_variable(variable.ordinal, std::move(*resolved));
           }
         }
 
@@ -814,7 +808,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
           auto const& info = source->second;
           auto path = arg.source_field;
           if (info.source_field_of_binding) {
-            path = info.source_field_of_binding->second;
+            path = *info.source_field_of_binding;
             if (arg.source_field != "this") path += "." + arg.source_field;
           }
           auto leaf = resolve_field_path(info.pattern->fact_type, path, rule);
@@ -896,35 +890,42 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
   if (pattern.eval) {
     // The syntax tree distinguishes real references from quoted literal text.
     std::set<std::string> unbound;
-    auto check_binding = [&](std::string const& binding, std::string const& field) {
+    auto bind_eval_reference = [&](std::string const& binding, std::string const& field)
+        -> std::optional<ScalarReference> {
       auto symbol = symbols.find(binding);
       if (symbol == symbols.end()) {
         unbound.insert(binding);
-        return;
+        return std::nullopt;
       }
       auto const& info = symbol->second;
       auto path = field;
       if (info.source_field_of_binding) {
-        path = info.source_field_of_binding->second;
+        path = *info.source_field_of_binding;
         if (field != "this") path += "." + field;
       }
-      if (!resolve_field_path(info.pattern->fact_type, path, rule))
+      if (!resolve_field_path(info.pattern->fact_type, path, rule)) {
         add_error(pattern.pos, "In " + rule.name + ", eval field '" + path +
             "' not found on fact type '" + info.pattern->fact_type + "'.");
+        return std::nullopt;
+      }
+      return ScalarReference{binding, std::move(path), info.id};
     };
-    auto check_expression = [&](ExpressionDescriptor const& program) {
+    auto bind_expression = [&](ExpressionDescriptor& program) {
       auto ast = program.inspect_ast();
-      for (auto const& variable : *ast.variables) check_binding(variable.binding, variable.field);
+      for (auto const& variable : *ast.variables)
+        if (auto resolved = bind_eval_reference(variable.binding, variable.field))
+          program.bind_lhs_variable(variable.ordinal, std::move(*resolved));
     };
-    auto const& body = pattern.eval->body;
+    auto& body = pattern.eval->body;
     if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&body)) {
-      check_expression(**program);
+      bind_expression(**program);
     } else {
-      for (auto const& argument : std::get<NativeEvalCall>(body).arguments) {
-        if (auto const* reference = std::get_if<ScalarReference>(&argument))
-          check_binding(reference->binding, reference->field);
-        else if (auto const* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument))
-          check_expression(**expression);
+      for (auto& argument : std::get<NativeEvalCall>(body).arguments) {
+        if (auto* reference = std::get_if<ScalarReference>(&argument)) {
+          if (auto resolved = bind_eval_reference(reference->binding, reference->field))
+            *reference = std::move(*resolved);
+        } else if (auto const* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument))
+          bind_expression(**expression);
       }
     }
     for (auto const& binding : unbound) {

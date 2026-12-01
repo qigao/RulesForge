@@ -57,12 +57,9 @@ private:
   bool is_query_build_;
   int parameter_count_;
   std::shared_ptr<ReteNode> last_node_;
-  std::map<rulesforge::BindingId, rulesforge::RhsBindingSlot> binding_slots_;
-  // Remaining predicate compiler metadata and the public named query API.
-  // They are not used to select declaration identities.
+  rulesforge::LhsBindingLayout binding_slots_;
+  // Public named query result interface only.
   std::map<std::string, int> binding_to_idx_;
-  std::map<std::string, std::string> binding_to_fact_type_;
-  std::map<std::string, std::string> inline_binding_to_field_;
 };
 
 #endif // BETA_BUILDER_HPP

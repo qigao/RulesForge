@@ -22,7 +22,6 @@ TypeParameter& TypeParameter::operator=(TypeParameter const& other) {
 ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
     : field_binding(other.field_binding),
       field_binding_id(other.field_binding_id),
-      left_binding(other.left_binding),
       left_field(other.left_field),
       op(other.op),
       right_literal(other.right_literal),
@@ -38,7 +37,6 @@ ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
     if (this != &other) {
         field_binding = other.field_binding;
         field_binding_id = other.field_binding_id;
-        left_binding = other.left_binding;
         left_field = other.left_field;
         op = other.op;
         right_literal = other.right_literal;
@@ -56,9 +54,9 @@ bool ParsedConstraint::operator==(ParsedConstraint const& other) const {
     if (op != other.op) return false;
     if (left_field != other.left_field) return false;
     if (field_binding != other.field_binding) return false;
-    if (left_binding != other.left_binding) return false;
     if (right_literal != other.right_literal) return false;
-    if (right_bound_field != other.right_bound_field) return false;
+    if (right_bound_field.has_value() != other.right_bound_field.has_value()) return false;
+    if (right_bound_field && !right_bound_field->same_shape(*other.right_bound_field)) return false;
     if (right_value_list != other.right_value_list) return false;
     if (static_cast<bool>(right_arith_program) != static_cast<bool>(other.right_arith_program))
         return false;
@@ -74,7 +72,7 @@ bool ParsedConstraint::operator==(ParsedConstraint const& other) const {
         auto const& t2 = *other.temporal_constraint;
         if (t1.op != t2.op) return false;
         if (t1.lhs_field != t2.lhs_field) return false;
-        if (t1.rhs_binding_and_field != t2.rhs_binding_and_field) return false;
+        if (!t1.rhs.same_shape(t2.rhs)) return false;
         if (t1.window_ms != t2.window_ms) return false;
     }
 
@@ -87,20 +85,15 @@ std::string constraint_to_string(ParsedConstraint const& c) {
     if (c.temporal_constraint) {
         auto const& tc = *c.temporal_constraint;
         oss << "temporal " << tc.lhs_field << " " << temporal_op_str(tc.op) << " "
-            << tc.rhs_binding_and_field.first << "." << tc.rhs_binding_and_field.second;
+            << tc.rhs.binding << "." << tc.rhs.field;
         if (tc.op == TemporalOp::Within) { oss << " " << tc.window_ms << "ms"; }
         return oss.str();
     }
 
-    if (c.left_binding) {
-        oss << *c.left_binding;
-    } else {
-        oss << "fact";
-    }
-    oss << "." << c.left_field << " " << compare_op_str(c.op) << " ";
+    oss << "fact." << c.left_field << " " << compare_op_str(c.op) << " ";
 
     if (c.right_bound_field) {
-        oss << c.right_bound_field->first << "." << c.right_bound_field->second;
+        oss << c.right_bound_field->binding << "." << c.right_bound_field->field;
     } else if (c.right_literal) {
         oss << to_string(*c.right_literal);
     } else if (c.right_arith_program) {

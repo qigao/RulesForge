@@ -25,7 +25,7 @@ void print_constraint_node(ConstraintNode const *node, int level) {
     if (c.right_literal) {
       std::cout << ::to_string(*c.right_literal);
     } else if (c.right_bound_field) {
-      std::cout << c.right_bound_field->first << "." << c.right_bound_field->second;
+      std::cout << c.right_bound_field->binding << "." << c.right_bound_field->field;
     }
     std::cout << std::endl;
     break;

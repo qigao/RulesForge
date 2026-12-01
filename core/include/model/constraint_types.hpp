@@ -13,6 +13,7 @@
 #include "model/fact.hpp"
 #include "model/value_types.hpp"
 #include "model/rule_bindings.hpp"
+#include "model/parsed_eval.hpp"
 
 struct SourcePosition {
   std::string source;
@@ -152,8 +153,7 @@ inline char const *temporal_op_str(TemporalOp op) {
 struct ParsedTemporalConstraint {
   TemporalOp op = TemporalOp::None;
   std::string lhs_field;
-  // After semantic binding, an empty binding selects the current candidate.
-  std::pair<std::string, std::string> rhs_binding_and_field;
+  rulesforge::ScalarReference rhs;
   int64_t window_ms = -1;
 };
 
@@ -164,13 +164,11 @@ class ExpressionDescriptor;
 struct ParsedConstraint {
   std::optional<std::string> field_binding;
   rulesforge::BindingId field_binding_id = rulesforge::invalid_binding_id;
-  std::optional<std::string> left_binding;
   std::string left_field;
   std::vector<PathSegment> cached_left_field_path; // Optimization: parsed path
   CompareOp op = CompareOp::None;
   std::optional<ConstraintValue> right_literal;
-  // Canonical owner and field path. Empty owner selects the current candidate.
-  std::optional<std::pair<std::string, std::string>> right_bound_field;
+  std::optional<rulesforge::ScalarReference> right_bound_field;
   std::optional<std::vector<ConstraintValue>> right_value_list;
   std::optional<ParsedTemporalConstraint> temporal_constraint;
   std::shared_ptr<rulesforge::ExpressionDescriptor> right_arith_program;

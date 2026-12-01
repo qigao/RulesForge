@@ -169,7 +169,7 @@ static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& t
 static void set_rhs_field(ParsedConstraint& c, std::string const& name) {
     if (!name.empty() && name.front() == '$') {
         auto const dot = name.find('.');
-        c.right_bound_field = {name.substr(0, dot),
+        c.right_bound_field = rulesforge::ScalarReference{name.substr(0, dot),
             dot == std::string::npos ? "this" : name.substr(dot + 1)};
     } else {
         c.right_literal = name;
@@ -723,7 +723,7 @@ constraint_item(A) ::= WITHIN DURATION(D) OF VARIABLE(V). {
     ParsedTemporalConstraint tc;
     tc.op = TemporalOp::Within;
     tc.lhs_field = "timestamp";
-    tc.rhs_binding_and_field = {V.as_string(), "timestamp"};
+    tc.rhs = {V.as_string(), "timestamp"};
     tc.window_ms = parse_duration_ms(ctx, D);
     A->constraint.temporal_constraint = tc;
 }
@@ -737,7 +737,7 @@ constraint_item(A) ::= field_ref(F) temporal_op(OP) field_ref(R). {
     std::string rhs = *R;
     size_t dot_pos = rhs.find('.');
     if (!rhs.empty() && rhs.front() == '$') {
-        tc.rhs_binding_and_field = {rhs.substr(0, dot_pos),
+        tc.rhs = {rhs.substr(0, dot_pos),
             dot_pos == std::string::npos ? "this" : rhs.substr(dot_pos + 1)};
     }
     A->constraint.temporal_constraint = tc;
