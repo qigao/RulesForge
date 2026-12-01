@@ -23,8 +23,8 @@ public:
         StructuredError& error);
 
     // Check a parsed tree against the enclosing rule's semantic scope.
-    static std::optional<StructuredError> validate_bindings(
-        std::vector<CompiledAction> const& actions,
+    static std::optional<StructuredError> bind_actions(
+        std::vector<CompiledAction>& actions,
         RhsBindingScope const& bindings,
         std::unordered_set<std::string> const& occupied_bindings,
         std::unordered_set<std::string> const& globals);
