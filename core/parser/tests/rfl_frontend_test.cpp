@@ -25,6 +25,32 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("validates aggregate argument IR in the source and enclosing lexical scopes") {
+        auto valid = rulesforge::compile_rfl_frontend(R"(
+            declare Threshold minimum: long end
+            declare Input value: long end
+            rule "Aggregate" when
+                $t: Threshold()
+                $a: Number() from accumulate($p: Input($v: value), sum(max($p.value, $v) + $t.minimum))
+                $b: Number() from accumulate(Input(), sum(value))
+                $c: Number() from accumulate(Input(), sum(1+2*3))
+                $d: Number() from accumulate(Input(), count())
+            then halt end
+        )", "aggregate.rfl");
+        check(valid.ok);
+        check(valid.errors.empty());
+
+        for (auto const* argument : {"$missing.value", "$p.missing", "missing+1",
+                                     "$p.value +", "unknownfunc(1)", "1, 2"}) {
+            auto source = std::string("declare Input value: long end\n")
+                + "rule \"Bad\" when Number() from accumulate($p: Input(), sum("
+                + argument + ")) then halt end\n";
+            auto invalid = rulesforge::compile_rfl_frontend(source, "aggregate.rfl");
+            check(!invalid.ok);
+            check(!invalid.errors.empty());
+        }
+    }
+
     it("rejects invalid comparison expressions and unknown computed bindings") {
         for (auto const* operand : {"1 +", "1 % 2", "unknownfunc(1)", "$absent.value-1",
                                     "$absent-1", "$value.missing-1"}) {
