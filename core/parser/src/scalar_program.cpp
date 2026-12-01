@@ -745,6 +745,9 @@ std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile(std::string 
 }
 std::vector<std::string> const& ExpressionDescriptor::variables() const { return impl_->syntax.names; }
 std::string const& ExpressionDescriptor::expression_string() const { return impl_->syntax.source; }
+void ExpressionDescriptor::bind_rhs_variable(size_t ordinal, BindingAddress address) {
+    impl_->syntax.variables.at(ordinal).rhs_address = address;
+}
 ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
     ScalarAstView view;
     view.variables = &impl_->syntax.variables;
