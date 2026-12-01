@@ -243,7 +243,6 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
         struct ActiveForLoop {
             BindingId iterator_id;
             std::vector<::Fact*> items;
-            std::optional<::Fact*> saved_binding;
         };
         std::vector<ActiveForLoop> for_stack;
         struct ForStackGuard {
@@ -253,11 +252,7 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                 while (!stack.empty()) {
                     auto active = std::move(stack.back());
                     stack.pop_back();
-                    if (active.saved_binding.has_value()) {
-                        target[active.iterator_id] = *active.saved_binding;
-                    } else {
-                        target.erase(active.iterator_id);
-                    }
+                    target.erase(active.iterator_id);
                 }
             }
         } for_guard{temp_bindings_, for_stack};
@@ -356,11 +351,7 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                     auto items = collect_for_items(action);
                     frame.flag = static_cast<int64_t>(items.size());
                     if (!items.empty()) {
-                        std::optional<::Fact*> saved;
-                        if (auto it = temp_bindings_.find(action.iterator_id); it != temp_bindings_.end()) {
-                            saved = it->second;
-                        }
-                        for_stack.push_back(ActiveForLoop{action.iterator_id, std::move(items), saved});
+                        for_stack.push_back(ActiveForLoop{action.iterator_id, std::move(items)});
                     }
                     break;
                 }
@@ -382,11 +373,7 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                     }
                     auto active = std::move(for_stack.back());
                     for_stack.pop_back();
-                    if (active.saved_binding.has_value()) {
-                        temp_bindings_[active.iterator_id] = *active.saved_binding;
-                    } else {
-                        temp_bindings_.erase(active.iterator_id);
-                    }
+                    temp_bindings_.erase(active.iterator_id);
                     break;
                 }
                 case RhsHostRequest::EnterScope: {
@@ -623,7 +610,7 @@ std::vector<::Fact*> RhsExecutor::collect_for_items(CompiledAction const& action
     } else {
         auto const field = action.iter_source_field.empty() ? std::string("this") : action.iter_source_field;
         auto const value = read_reference(action.iter_source_address, action.iter_source_var,
-                                           field, parse_field_path(field), false);
+                                           field, action.iter_source_path, false);
         if (auto const* fl = std::get_if<FactList>(&value)) {
             for (auto* fact : fl->facts) if (fact) items.push_back(fact);
         } else if (auto const* tl = std::get_if<std::shared_ptr<TypedList>>(&value)) {
@@ -696,55 +683,44 @@ ConstraintValue RhsExecutor::evaluate_assignment(FieldAssignment const& assign) 
 ConstraintValue RhsExecutor::read_reference(
     BindingAddress address, std::string const& binding, std::string const& field,
     std::vector<PathSegment> const& path, bool bare_fact_identity) {
+    Fact const* fact = nullptr;
+    std::optional<ConstraintValue> value;
     switch (address.source) {
         case BindingSource::Match: {
             auto const& slot = bindings_->at(address.id);
-            auto const* fact = current_token_->get_fact_at_depth(slot.depth);
+            fact = current_token_->get_fact_at_depth(slot.depth);
             if (!fact) throw std::runtime_error("RHS binding owner missing: " + binding);
             if (!slot.field.empty()) {
-                auto value = fact->get_field(slot.field);
-                if (!value) throw std::runtime_error("RHS inline binding field missing: " + binding);
-                if (field == "this") return *value;
-                auto resolved = resolve_global_field(*value, field);
-                if (!resolved) throw std::runtime_error("RHS inline binding field not found: " + binding + "." + field);
-                return *resolved;
+                value = fact->get_field(slot.field);
+                fact = nullptr;
             }
-            if (field == "this") {
-                if (bare_fact_identity) return static_cast<int64_t>(fact->id);
-                return NilValue{};
-            }
-            auto value = fact->get_field(path);
-            if (!value) throw std::runtime_error("RHS binding field not found: " + binding + "." + field);
-            return *value;
+            break;
         }
-        case BindingSource::Iterator: {
-            auto* fact = temp_bindings_.at(address.id);
-            if (field == "this") {
-                if (bare_fact_identity) return static_cast<int64_t>(fact->id);
-                return NilValue{};
-            }
-            auto value = fact->get_field(path);
-            if (!value) throw std::runtime_error("RHS iterator field not found: " + binding + "." + field);
-            return *value;
-        }
-        case BindingSource::ScriptResult: {
-            auto const& value = script_results_.at(address.id);
-            if (field == "this") return value;
-            auto resolved = resolve_global_field(value, field);
-            if (!resolved) throw std::runtime_error("Script result field not found: " + binding + "." + field);
-            return *resolved;
-        }
-        case BindingSource::Global: {
-            auto value = get_global_value(binding);
-            if (!value) throw std::runtime_error("RHS global binding missing: " + binding);
-            auto resolved = resolve_global_field(*value, field);
-            if (!resolved) throw std::runtime_error("RHS global field not found: " + binding + "." + field);
-            return *resolved;
-        }
+        case BindingSource::Iterator:
+            fact = temp_bindings_.at(address.id);
+            break;
+        case BindingSource::ScriptResult:
+            value = script_results_.at(address.id);
+            break;
+        case BindingSource::Global:
+            value = get_global_value(binding);
+            break;
         case BindingSource::Unresolved:
             throw std::logic_error("Unresolved RHS binding reached execution: " + binding);
     }
-    throw std::logic_error("Invalid RHS binding source");
+    if (fact) {
+        if (field == "this") {
+            if (bare_fact_identity) return static_cast<int64_t>(fact->id);
+            return NilValue{};
+        }
+        auto result = fact->get_field(path);
+        if (result) return *result;
+    } else if (value) {
+        if (field == "this") return *value;
+        auto result = resolve_global_field(*value, field);
+        if (result) return *result;
+    }
+    throw std::runtime_error("RHS binding value not found: " + binding + "." + field);
 }
 
 ::Fact* RhsExecutor::get_bound_fact(BindingAddress address) {
