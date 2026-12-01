@@ -105,7 +105,11 @@ suite("Declared nested scalar constraint admission") {
     // Removal of a key must retract the admitted match, and restoring it
     // must produce exactly one match, not a duplicate stale bucket entry.
     session->update_fact(next.get(), [](Fact& value) {
-        value.fields.erase("metrics");
+        // InternedKeyMap exposes clear and insertion, not per-key erase.
+        // Preserve every other field while removing the indexed record.
+        value.fields.clear();
+        value.fields["expected"] = int64_t{124};
+        value.fields["deadline"] = int64_t{125};
     });
     check_equal(session->execute_query("Direct").size(), 0u);
     session->update_fact(next.get(), [](Fact& value) {
@@ -144,8 +148,11 @@ suite("Declared nested scalar constraint admission") {
     session->add_fact(owner);
     auto result = session->execute_query("Elements");
     check_equal(result.size(), 1u);
-    if (result.size() == 1u)
-      check_equal(result.single().getFieldAs<int64_t>("$i", "value").value(), int64_t{20});
+    if (result.size() == 1u) {
+      auto const value = result.single().getFieldAs<int64_t>("$i", "value");
+      check(value.has_value());
+      if (value) check_equal(*value, int64_t{20});
+    }
     session->retract_fact(owner);
     check_equal(session->execute_query("Elements").size(), 0u);
   }
@@ -246,8 +253,11 @@ suite("Declared nested scalar constraint admission") {
     check_equal(session->fire_all_rules(), 1);
     auto outputs = session->execute_query("Outputs");
     check_equal(outputs.size(), size_t{1});
-    if (outputs.size() == 1u)
-        check_equal(outputs.single().getFieldAs<int64_t>("$o", "value").value(), int64_t{16});
+    if (outputs.size() == 1u) {
+        auto const value = outputs.single().getFieldAs<int64_t>("$o", "value");
+        check(value.has_value());
+        if (value) check_equal(*value, int64_t{16});
+    }
   }
 
   it("reads owned DataBind record fields through a dotted path") {
