@@ -120,9 +120,9 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         logd("  -> Found new inline binding: '{}' for field '{}'",
                   *constraint.field_binding,
                   constraint.left_field);
-        // This is the critical fix: use the provided pattern and depth
+        constraint.field_binding_id = analyzer.allocate_binding_id();
         new_symbols[*constraint.field_binding] = SymbolInfo {
-            &pattern, depth, {{fact_binding, constraint.left_field}}};
+            &pattern, depth, {{fact_binding, constraint.left_field}}, constraint.field_binding_id};
       }
     }
     if (!fact_type.empty() && !constraint.left_field.empty() &&
@@ -474,15 +474,19 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
   std::map<std::string, BindingShape> common_shapes;
   std::unordered_set<std::string> incompatible;
   std::unordered_set<std::string> occupied_bindings;
+  std::vector<std::map<std::string, BindingId>> branch_declarations;
+  branch_declarations.reserve(rule.condition_groups.size());
   bool first = true;
   for (auto& group : rule.condition_groups) {
     SymbolTable symbols;
     int depth = 0;
     analyze_pattern_list(group, symbols, depth, rule);
+    auto& declarations = branch_declarations.emplace_back();
     for (auto const& entry : symbols) {
       auto const& name = entry.first;
       if (!name.empty() && name.front() == '$') {
         occupied_bindings.insert(name);
+        declarations.emplace(name, entry.second.id);
         auto shape = binding_shape(entry.second, *this, rule);
         if (first) common_shapes.emplace(name, std::move(shape));
         else if (auto it = common_shapes.find(name); it != common_shapes.end() &&
@@ -510,6 +514,15 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
   auto const errors_before = errors_.size();
   analyze_rhs(rule, common_bindings, occupied_bindings);
   if (errors_.size() != errors_before) return;
+
+  rule.rhs_binding_projections.clear();
+  rule.rhs_binding_projections.reserve(branch_declarations.size());
+  for (auto const& declarations : branch_declarations) {
+    auto& projection = rule.rhs_binding_projections.emplace_back();
+    projection.reserve(rule.rhs_binding_names.size());
+    for (auto const& name : rule.rhs_binding_names)
+      projection.push_back(declarations.at(name));
+  }
 
   // RHS operands have already been resolved by BindingId. Validate paths
   // against their common declared binding shape, not a physical branch slot.
@@ -611,7 +624,8 @@ void SemanticAnalyzer::analyze_pattern_list(
       } else {
         logd(
             "  -> Found new binding '{}' at depth {}", pattern.binding, depth);
-        symbols[pattern.binding] = SymbolInfo {&pattern, depth, std::nullopt};
+        pattern.binding_id = allocate_binding_id();
+        symbols[pattern.binding] = SymbolInfo {&pattern, depth, std::nullopt, pattern.binding_id};
       }
     } else if (!pattern.binding.empty()
                && !std::holds_alternative<ParsedQueryCall>(pattern.source)) {
@@ -620,7 +634,8 @@ void SemanticAnalyzer::analyze_pattern_list(
                     + "', pattern binding is only supported for fact-producing patterns.");
     }
     analyze_pattern(pattern, symbols, rule, pattern.pos, depth);
-    if (auto const* query_call = std::get_if<ParsedQueryCall>(&pattern.source)) {
+    if (auto* query_call = std::get_if<ParsedQueryCall>(&pattern.source)) {
+      query_call->projections.clear();
       if (auto const* query = find_query_by_name(state_.parsed_queries, query_call->query_name)) {
         for (std::size_t index = static_cast<std::size_t>(query->parameter_count);
              index < query->patterns.size();
@@ -643,8 +658,13 @@ void SemanticAnalyzer::analyze_pattern_list(
                query_call->query_name,
                query_pattern.binding,
                depth);
+          auto id = allocate_binding_id();
+          auto type = resolve_type(query_pattern.fact_type, query->source_package,
+                                   query->source_imports);
+          query_call->projections.push_back({id, query_pattern.binding,
+                                            type.value_or(query_pattern.fact_type)});
           symbols[query_pattern.binding] =
-              SymbolInfo {&query_pattern, depth, std::nullopt};
+              SymbolInfo {&query_pattern, depth, std::nullopt, id};
           depth++;
         }
       }
@@ -712,8 +732,10 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
 
           SymbolTable source_symbols = symbols;
           if (!arg.source_pattern->binding.empty()) {
+            arg.source_pattern->binding_id = allocate_binding_id();
             source_symbols[arg.source_pattern->binding] =
-                SymbolInfo {arg.source_pattern.get(), 0, std::nullopt};
+                SymbolInfo {arg.source_pattern.get(), 0, std::nullopt,
+                            arg.source_pattern->binding_id};
           }
 
           SymbolTable source_new_symbols;
@@ -805,8 +827,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             add_error(pattern_pos, "In rule '" + rule.name + "', unnest requires a list field.");
             return;
           }
-          if (info.source_field_of_binding && !info.source_field_of_binding->first.empty())
-            arg.source_binding = info.source_field_of_binding->first;
+          arg.source_id = info.id;
           arg.source_field = std::move(path);
         }
 
@@ -831,12 +852,29 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
                           + " argument(s) but got " + std::to_string(arg.arguments.size()) + ".");
             return;
           }
-          for (auto const& argument : arg.arguments) {
-            if (symbols.find(argument) == symbols.end()) {
+          arg.argument_ids.clear();
+          arg.argument_ids.reserve(arg.arguments.size());
+          for (size_t i = 0; i < arg.arguments.size(); ++i) {
+            auto const& argument = arg.arguments[i];
+            auto symbol = symbols.find(argument);
+            if (symbol == symbols.end()) {
               add_error(pattern_pos,
                         "In rule '" + rule.name + "', query call '" + arg.query_name
                             + "' uses undeclared binding '" + argument + "'.");
+              continue;
             }
+            auto const& info = symbol->second;
+            auto expected = resolve_type(query->patterns[i].fact_type,
+                                         query->source_package, query->source_imports);
+            auto actual = resolve_type(info.pattern->fact_type,
+                                       rule.source_package, rule.source_imports);
+            if (info.source_field_of_binding || !expected || !actual || *expected != *actual) {
+              add_error(pattern_pos, "In rule '" + rule.name + "', query call '" +
+                  arg.query_name + "' argument '" + argument +
+                  "' requires a fact binding of type '" + query->patterns[i].fact_type + "'.");
+              continue;
+            }
+            arg.argument_ids.push_back(info.id);
           }
         }
 
