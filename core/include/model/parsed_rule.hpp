@@ -3,6 +3,7 @@
 #include "model/constraint_types.hpp"
 #include "text/rfl_strings.hpp"
 #include "model/rhs_actions.hpp"
+#include "model/parsed_eval.hpp"
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -66,7 +67,7 @@ struct ParsedPattern {
   std::string fact_type;
   std::unique_ptr<ConstraintNode> constraint_root;
   std::vector<ParsedPattern> nested_patterns;
-  std::optional<std::string> eval_expression;
+  std::optional<rulesforge::ParsedEval> eval;
   std::optional<ParsedForall> forall_info;
   std::optional<ParsedWindow> window_info;
   PatternSource source;
