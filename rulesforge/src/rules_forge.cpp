@@ -124,7 +124,7 @@ using DataBindObjectHandle = std::unique_ptr<DataBindObject, DataBindObjectDelet
 using DataBindStreamHandle = std::unique_ptr<data_bind_stream_t, DataBindStreamDeleter>;
 
 constexpr int kMinimumDataBindVersion = 30000;
-constexpr int kRequiredDataBindAbi = 10;
+constexpr int kRequiredDataBindAbi = 12;
 
 struct DataBindView {
   DataBind *value = nullptr;
@@ -939,8 +939,6 @@ static data_bind_stream_t *create_configured_data_bind_stream(
   return status == DATA_BIND_OK ? stream : nullptr;
 }
 
-using DataBindObjectTextParser = DataBindStatus (*)(DataBind *, char const *, char const *, size_t,
-                                                    DataBindObject **, DataBindError *);
 using DataBindObjectSerializer = DataBindStatus (*)(DataBind *, DataBindObject const *, char **,
                                                     size_t *, DataBindError *);
 using DataBindObjectWriter = DataBindStatus (*)(DataBind *, DataBindObject const *, DataBindWriteFn,
@@ -976,31 +974,6 @@ static ruleforge_status_t publish_data_bind_object(DataBindHandle codec,
     set_error("Failed to allocate DataBindObject handle");
     return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
   }
-}
-
-static ruleforge_status_t
-create_text_data_bind_object(char const *schema_path, char const *fact_type, char const *text,
-                             size_t len, ruleforge_data_bind_object_t *out_object,
-                             DataBindObjectTextParser parse, char const *operation) {
-  if (out_object) {
-    *out_object = nullptr;
-  }
-  if (!schema_path || !fact_type || !text || !out_object) {
-    set_error("Schema path, fact type, text input, or output object is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  auto codec = create_data_bind_or_set_error(schema_path);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindObject *raw_object = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = parse(codec.get(), fact_type, text, len, &raw_object, &error);
-  DataBindObjectHandle object(raw_object);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error(operation, status, error);
-  }
-  return publish_data_bind_object(std::move(codec), std::move(object), out_object);
 }
 
 static ruleforge_status_t serialize_data_bind_object(ruleforge_data_bind_object_t object,
@@ -1439,56 +1412,52 @@ ruleforge_status_t ruleforge_data_bind_object_parse(char const *schema_path, cha
     set_error("Row index is only supported for CSV format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
+  DataBindFormat bind_format;
+  char const *operation;
   switch (format) {
   case RULES_FORGE_FORMAT_JSON:
-    return create_text_data_bind_object(schema_path, fact_type, static_cast<char const *>(data),
-                                        len, out_object, data_bind_object_from_json,
-                                        "DataBind JSON object parse failed: ");
+    bind_format = DATA_BIND_FORMAT_JSON;
+    operation = "DataBind JSON object parse failed: ";
+    break;
   case RULES_FORGE_FORMAT_YAML:
-    return create_text_data_bind_object(schema_path, fact_type, static_cast<char const *>(data),
-                                        len, out_object, data_bind_object_from_yaml,
-                                        "DataBind YAML object parse failed: ");
+    bind_format = DATA_BIND_FORMAT_YAML;
+    operation = "DataBind YAML object parse failed: ";
+    break;
   case RULES_FORGE_FORMAT_XML:
-    return create_text_data_bind_object(schema_path, fact_type, static_cast<char const *>(data),
-                                        len, out_object, data_bind_object_from_xml,
-                                        "DataBind XML object parse failed: ");
-  case RULES_FORGE_FORMAT_CSV: {
-    auto codec = create_data_bind_or_set_error(schema_path);
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    DataBindObject *raw_object = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus status = data_bind_object_from_csv(
-        codec.get(), fact_type, static_cast<char const *>(data), len, row, &raw_object, &error);
-    DataBindObjectHandle object(raw_object);
-    if (status != DATA_BIND_OK) {
-      return map_data_bind_object_error("DataBind CSV object parse failed: ", status, error);
-    }
-    return publish_data_bind_object(std::move(codec), std::move(object), out_object);
-  }
-  case RULES_FORGE_FORMAT_BINARY: {
+    bind_format = DATA_BIND_FORMAT_XML;
+    operation = "DataBind XML object parse failed: ";
+    break;
+  case RULES_FORGE_FORMAT_CSV:
+    bind_format = DATA_BIND_FORMAT_CSV;
+    operation = "DataBind CSV object parse failed: ";
+    break;
+  case RULES_FORGE_FORMAT_BINARY:
     if (len == 0) {
       set_error("Binary input length must be positive");
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
-    auto codec = create_data_bind_or_set_error(schema_path);
-    if (!codec) {
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    DataBindObject *raw_object = nullptr;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus status = data_bind_object_from_bin(
-        codec.get(), fact_type, static_cast<uint8_t const *>(data), len, &raw_object, &error);
-    DataBindObjectHandle object(raw_object);
-    if (status != DATA_BIND_OK) {
-      return map_data_bind_object_error("DataBind binary object parse failed: ", status, error);
-    }
-    return publish_data_bind_object(std::move(codec), std::move(object), out_object);
+    bind_format = DATA_BIND_FORMAT_BINARY;
+    operation = "DataBind binary object parse failed: ";
+    break;
+  default:
+    set_error("Unsupported DataBind format");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
+  auto codec = create_data_bind_or_set_error(schema_path);
+  if (!codec) {
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  set_error("Unsupported DataBind format");
-  return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  DataBindObjectOptions options = DATA_BIND_OBJECT_OPTIONS_INIT;
+  options.csv_row = row;
+  DataBindObject *raw_object = nullptr;
+  DataBindError error = DATA_BIND_ERROR_INIT;
+  DataBindStatus status = data_bind_object_from(
+      codec.get(), fact_type, bind_format, data, len, &options, &raw_object, &error);
+  DataBindObjectHandle object(raw_object);
+  if (status != DATA_BIND_OK) {
+    return map_data_bind_object_error(operation, status, error);
+  }
+  return publish_data_bind_object(std::move(codec), std::move(object), out_object);
 }
 
 ruleforge_status_t ruleforge_data_bind_object_clone(ruleforge_data_bind_object_t object,
@@ -1889,24 +1858,24 @@ ruleforge_status_t ruleforge_continuous_push(ruleforge_continuous_session_t sess
   DataBindStatus bind_status = DATA_BIND_ERR_INVALID_ARG;
   switch (format) {
   case RULES_FORGE_FORMAT_JSON:
-    bind_status = data_bind_object_from_json(codec.get(), fact_type, static_cast<char const *>(data),
-                                             len, &raw_object, &error);
+    bind_status = data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_JSON,
+                            static_cast<char const *>(data), len, nullptr, &raw_object, &error);
     break;
   case RULES_FORGE_FORMAT_YAML:
-    bind_status = data_bind_object_from_yaml(codec.get(), fact_type, static_cast<char const *>(data),
-                                             len, &raw_object, &error);
+    bind_status = data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_YAML,
+                            static_cast<char const *>(data), len, nullptr, &raw_object, &error);
     break;
   case RULES_FORGE_FORMAT_XML:
-    bind_status = data_bind_object_from_xml(codec.get(), fact_type, static_cast<char const *>(data),
-                                            len, &raw_object, &error);
+    bind_status = data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_XML,
+                            static_cast<char const *>(data), len, nullptr, &raw_object, &error);
     break;
   case RULES_FORGE_FORMAT_BINARY:
     if (len == 0) {
       set_error("Binary payload length must be positive");
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
-    bind_status = data_bind_object_from_bin(
-        codec.get(), fact_type, static_cast<uint8_t const *>(data), len, &raw_object, &error);
+    bind_status = data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_BINARY,
+                            static_cast<uint8_t const *>(data), len, nullptr, &raw_object, &error);
     break;
   default:
     set_error("Unsupported continuous single-event format");
@@ -2702,8 +2671,8 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
         return RULES_FORGE_ERROR_INVALID_ARGUMENT;
       }
       DataBindObject *raw_object = nullptr;
-      DataBindStatus bind_status = data_bind_object_from_bin(
-          codec.get(), fact_type, static_cast<uint8_t const *>(data), len, &raw_object, &error);
+      DataBindStatus bind_status = data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_BINARY,
+                            static_cast<uint8_t const *>(data), len, nullptr, &raw_object, &error);
       DataBindObjectHandle object(raw_object);
       if (bind_status != DATA_BIND_OK) {
         set_error_fmt("DataBind binary parse failed: ", data_bind_error_detail(bind_status, error));
@@ -2722,7 +2691,8 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
       if (!has_path && !multiple) {
         DataBindObject *raw_object = nullptr;
         DataBindStatus bind_status =
-            data_bind_object_from_json(codec.get(), fact_type, text, len, &raw_object, &error);
+            data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_JSON,
+                            text, len, nullptr, &raw_object, &error);
         DataBindObjectHandle object(raw_object);
         if (bind_status != DATA_BIND_OK) {
           set_error_fmt("DataBind JSON parse failed: ", data_bind_error_detail(bind_status, error));
@@ -2774,7 +2744,8 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
       if (!has_path && !multiple) {
         DataBindObject *raw_object = nullptr;
         DataBindStatus bind_status =
-            data_bind_object_from_yaml(codec.get(), fact_type, text, len, &raw_object, &error);
+            data_bind_object_from(codec.get(), fact_type, DATA_BIND_FORMAT_YAML,
+                            text, len, nullptr, &raw_object, &error);
         DataBindObjectHandle object(raw_object);
         if (bind_status != DATA_BIND_OK) {
           set_error_fmt("DataBind YAML parse failed: ", data_bind_error_detail(bind_status, error));
