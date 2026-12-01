@@ -33,8 +33,16 @@ inline size_t constraint_hash(ParsedConstraint const &c) {
   if (c.right_arith_program) {
     combine(c.right_arith_program->structural_hash());
   }
-  if (c.left_binding) {
-    combine(std::hash<std::string>{}(*c.left_binding));
+  if (c.right_bound_field) {
+    combine(std::hash<std::string>{}(c.right_bound_field->binding));
+    combine(std::hash<std::string>{}(c.right_bound_field->field));
+  }
+  if (c.temporal_constraint) {
+    auto const& temporal = *c.temporal_constraint;
+    combine(static_cast<size_t>(temporal.op));
+    combine(std::hash<std::string>{}(temporal.lhs_field));
+    combine(std::hash<std::string>{}(temporal.rhs.field));
+    combine(std::hash<int64_t>{}(temporal.window_ms));
   }
   return h;
 }
@@ -62,25 +70,15 @@ struct BetaCacheKey {
   NodeKind kind;
   std::vector<int> parent_ids;
   std::vector<ParsedConstraint> constraints;
-  // Map comparison/hashing is expensive, but necessary for correctness.
-  // Using a sorted vector of pairs might be faster for hashing/eq if map is small.
-  // keys is sorted by assumption/construction if we convert map->vector?
-  // For now, store the map.
-  std::map<std::string, int> bindings;
-
-  // Extra fields for HashedJoin
-  std::string right_hash_field;
-  std::pair<std::string, int> left_hash_info; // pair<name, depth>
-
-  // EvalNode specific
+  // Physical operand equivalence, independent of declaration numbering.
+  std::string right_fact_type;
+  std::vector<rulesforge::LhsFieldAccess> accesses;
   std::string eval_expr;
-  std::map<std::string, std::string> eval_scalar_fields;
 
   bool operator==(BetaCacheKey const &o) const {
     return kind == o.kind && parent_ids == o.parent_ids && constraints == o.constraints &&
-           bindings == o.bindings && right_hash_field == o.right_hash_field &&
-           left_hash_info == o.left_hash_info && eval_expr == o.eval_expr &&
-           eval_scalar_fields == o.eval_scalar_fields;
+           right_fact_type == o.right_fact_type && accesses == o.accesses &&
+           eval_expr == o.eval_expr;
   }
 };
 
@@ -94,34 +92,14 @@ struct BetaCacheHasher {
       h ^= detail::constraint_hash(c) + 0x9e3779b9 + (h << 6) + (h >> 2);
     }
 
-    // Order-independent hash for bindings map
-    size_t map_h = 0;
-    for (auto const &kv : k.bindings) {
-      size_t entry = std::hash<std::string>{}(kv.first) ^ std::hash<int>{}(kv.second);
-      // scramble
-      entry = (entry ^ (entry >> 16)) * 0x45d9f3b;
-      map_h ^= entry;
+    auto combine = [&](size_t value) { h ^= value + 0x9e3779b9 + (h << 6) + (h >> 2); };
+    combine(std::hash<std::string>{}(k.right_fact_type));
+    combine(std::hash<std::string>{}(k.eval_expr));
+    for (auto const& access : k.accesses) {
+      combine(std::hash<std::optional<int>>{}(access.token_depth));
+      combine(std::hash<std::string>{}(access.field));
+      combine(std::hash<std::string>{}(access.owner_type));
     }
-    h ^= map_h + 0x9e3779b9 + (h << 6) + (h >> 2);
-
-    if (!k.right_hash_field.empty()) {
-      h ^= std::hash<std::string>{}(k.right_hash_field) + 0x9e3779b9 + (h << 6) + (h >> 2);
-    }
-    if (!k.left_hash_info.first.empty()) {
-      h ^= std::hash<std::string>{}(k.left_hash_info.first);
-      h ^= std::hash<int>{}(k.left_hash_info.second);
-    }
-    if (!k.eval_expr.empty()) {
-      h ^= std::hash<std::string>{}(k.eval_expr) + 0x9e3779b9 + (h << 6) + (h >> 2);
-    }
-    size_t scalar_h = 0;
-    for (auto const &kv : k.eval_scalar_fields) {
-      size_t entry =
-          std::hash<std::string>{}(kv.first) ^ (std::hash<std::string>{}(kv.second) << 1);
-      entry = (entry ^ (entry >> 16)) * 0x45d9f3b;
-      scalar_h ^= entry;
-    }
-    h ^= scalar_h + 0x9e3779b9 + (h << 6) + (h >> 2);
     return h;
   }
 };
