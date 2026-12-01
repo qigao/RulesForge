@@ -248,19 +248,6 @@ void validate_constraint_tree(ConstraintNode* node,
     auto const& file_name = pos.source.empty() ? fallback_source : pos.source;
     auto const& c = node->constraint;
 
-    if (c.right_arith_expr.has_value() && !c.right_arith_expr->empty()) {
-        std::string expr_error;
-        node->constraint.right_arith_program =
-            ExpressionDescriptor::compile(*c.right_arith_expr, &expr_error);
-        if (!node->constraint.right_arith_program) {
-            errors.push_back({.file_name = file_name,
-                              .line = pos.line,
-                              .column = pos.column,
-                              .message = "Invalid scalar constraint expression '" +
-                                         *c.right_arith_expr + "': " + expr_error});
-        }
-    }
-
     if ((c.op == CompareOp::Matches || c.op == CompareOp::NotMatches) &&
         c.right_literal.has_value()) {
         if (auto const* pattern = std::get_if<std::string>(&*c.right_literal)) {
