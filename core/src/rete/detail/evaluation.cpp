@@ -103,7 +103,44 @@ std::optional<uint64_t> bit_mask_value(ConstraintValue const& value) {
     return std::nullopt;
 }
 
+// Collection membership follows the stored ConstraintValue identity, including
+// the existing ordered Set/Map comparator. A missing or invalid receiver is
+// not an empty collection, and cannot satisfy a negated membership predicate.
+static std::optional<bool> collection_membership(ConstraintValue const& collection,
+                                                 ConstraintValue const& element) {
+    if (auto const* list = std::get_if<std::shared_ptr<TypedList>>(&collection)) {
+        if (!*list) return std::nullopt;
+        return std::any_of((*list)->values.begin(), (*list)->values.end(),
+            [&](ConstraintValue const& value) { return ConstraintValueEquals{}(value, element); });
+    }
+    if (auto const* set = std::get_if<std::shared_ptr<ValueSet>>(&collection)) {
+        if (!*set) return std::nullopt;
+        return (*set)->values.contains(element);
+    }
+    if (auto const* list = std::get_if<FactList>(&collection)) {
+        auto const* id = std::get_if<int64_t>(&element);
+        if (!id || *id <= 0) return std::nullopt;
+        return std::any_of(list->facts.begin(), list->facts.end(),
+            [&](Fact const* fact) { return fact && fact->id == *id; });
+    }
+    return std::nullopt;
+}
+
 bool evaluate_compare(CompareOp op, ConstraintValue const& lhs, ConstraintValue const& rhs) {
+    if (op == CompareOp::ContainsKey || op == CompareOp::NotContainsKey) {
+        auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&lhs);
+        if (!map || !*map) return false;
+        bool const found = (*map)->entries.contains(rhs);
+        return op == CompareOp::ContainsKey ? found : !found;
+    }
+    if (op == CompareOp::MemberOf || op == CompareOp::NotMemberOf) {
+        auto found = collection_membership(rhs, lhs);
+        return found && (op == CompareOp::MemberOf ? *found : !*found);
+    }
+    if (op == CompareOp::Contains || op == CompareOp::NotContains) {
+        if (auto found = collection_membership(lhs, rhs))
+            return op == CompareOp::Contains ? *found : !*found;
+    }
     if (op == CompareOp::HasFlag) {
         auto const lhs_bits = bit_mask_value(lhs);
         auto const mask = bit_mask_value(rhs);
