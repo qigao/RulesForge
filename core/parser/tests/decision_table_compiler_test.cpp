@@ -1,6 +1,7 @@
 #include "decision_table_compiler.hpp"
 #include "decision_table_parser.hpp"
 #include "tinytest.hpp"
+#include "expression_descriptor.hpp"
 
 suite("DecisionTableCompiler") {
     it("compiles supported decision table directly into rulesforge/parser state") {
@@ -454,7 +455,7 @@ suite("DecisionTableCompiler") {
         check(c.right_bound_field->second == "this");
     }
 
-    it("directly parses rhs arithmetic expression into right_arith_expr") {
+    it("directly parses comparison arithmetic into the scalar program") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
             ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
@@ -472,8 +473,12 @@ suite("DecisionTableCompiler") {
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
         auto const& c = state.parsed_rules[0].condition_groups[0][0].constraint_root->constraint;
-        check(c.right_arith_expr.has_value());
-        check(*c.right_arith_expr == "$base * 1.2");
+        check(c.right_arith_program != nullptr);
+        if (!c.right_arith_program) return;
+        auto ast = c.right_arith_program->inspect_ast();
+        check(ast.nodes[ast.root].op == rulesforge::ExpressionDescriptor::ScalarOp::Mul);
+        check(c.right_arith_program->variables().size() == 1u);
+        check(c.right_arith_program->variables()[0] == "$base");
     }
 
     it("directly parses not pattern qualifier") {
