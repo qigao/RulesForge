@@ -691,12 +691,17 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
 {
   if (rule.compiled_actions.empty()) return;
 
+  rule.rhs_binding_names.clear();
+  rule.rhs_binding_names.reserve(bindings.size());
+  for (auto const& [name, kind] : bindings)
+    rule.rhs_binding_names.push_back(name);
+
   std::unordered_set<std::string> globals;
   for (auto const& global : state_.parsed_globals) {
     if (!global.name.empty()) globals.insert("$" + global.name);
   }
 
-  if (auto error = rulesforge::RhsParser::validate_bindings(rule.compiled_actions, bindings, occupied_bindings, globals)) {
+  if (auto error = rulesforge::RhsParser::bind_actions(rule.compiled_actions, bindings, occupied_bindings, globals)) {
     add_error({rule.pos.source, error->line, error->column},
               "In rule '" + rule.name + "', " + error->message);
     return;
