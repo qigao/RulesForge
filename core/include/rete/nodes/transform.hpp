@@ -9,8 +9,8 @@ public:
   AccumulateNode() : ReteNode(NodeKind::Accumulate) {}
   AccumulateNode(
       IAccumulator const *prototype, ParsedAccumulate &&, std::string res_fact_type,
-      std::map<std::string, int> bindings, std::vector<ParsedConstraint> joins,
-      std::map<std::string, std::string> scalar_fields, std::unique_ptr<ConstraintNode> result_root,
+      rulesforge::LhsBindingLayout bindings, std::vector<ParsedConstraint> joins,
+      std::unique_ptr<ConstraintNode> result_root,
       std::vector<ParsedConstraint> result_constraints,
       std::vector<std::optional<rulesforge::RuntimePredicateRef>> result_predicates,
       std::unique_ptr<ConstraintNode> source_root = nullptr,
@@ -23,11 +23,7 @@ public:
                                      PropagationType) override;
   bool flush_pending(StatefulSession &) override;
   void print_node(std::ostream &os) const override;
-  void set_fact_types(std::string const &source_type,
-                      std::map<std::string, std::string> const &binding_types) {
-    source_fact_type_ = source_type;
-    binding_to_fact_type_ = binding_types;
-  }
+  void set_fact_type(std::string const& source_type) { source_fact_type_ = source_type; }
   friend class KnowledgeBase;
   friend class rulesforge::ReteMirPlan;
 
@@ -42,10 +38,8 @@ private:
   std::optional<rulesforge::LhsArgumentPlan> value_argument_;
   std::string result_fact_type;
   std::string source_fact_type_;
-  std::map<std::string, int> binding_to_token_idx;
-  std::map<std::string, std::string> binding_to_fact_type_;
+  rulesforge::LhsBindingLayout binding_layout_;
   std::vector<ParsedConstraint> join_constraints;
-  std::map<std::string, std::string> scalar_binding_fields;
   std::unique_ptr<ConstraintNode> result_root;
   std::vector<ParsedConstraint> result_constraints;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> result_predicates;
@@ -59,8 +53,7 @@ class UnnestNode : public ReteNode {
 public:
   static constexpr NodeKind Kind = NodeKind::Unnest;
   UnnestNode() : ReteNode(NodeKind::Unnest) {}
-  UnnestNode(rulesforge::LhsFieldAccess source_access, std::string target_fact_type, std::map<std::string, int> const &,
-             std::map<std::string, std::string> scalar_fields,
+  UnnestNode(rulesforge::LhsFieldAccess source_access, std::string target_fact_type, rulesforge::LhsBindingLayout bindings,
              std::vector<ParsedConstraint> constraints,
              std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates);
   void left_activate(StatefulSession &, Token const &) override;
@@ -68,18 +61,13 @@ public:
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
   void print_node(std::ostream &os) const override;
-  void set_fact_types(std::map<std::string, std::string> const &binding_types) {
-    binding_to_fact_type_ = binding_types;
-  }
   friend class rulesforge::ReteMirPlan;
 
 private:
   // Immutable config
   rulesforge::LhsFieldAccess source_access_;
   std::string target_fact_type_;
-  std::map<std::string, int> binding_to_token_idx;
-  std::map<std::string, std::string> binding_to_fact_type_;
-  std::map<std::string, std::string> scalar_binding_fields_;
+  rulesforge::LhsBindingLayout binding_layout_;
   std::vector<ParsedConstraint> constraints_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
   rulesforge::RetePredicateProgram unnest_program_;
@@ -88,8 +76,7 @@ private:
 class EvalNode : public ReteNode {
 public:
   static constexpr NodeKind Kind = NodeKind::Eval;
-  EvalNode(rulesforge::ParsedEval eval, std::map<std::string, int> bindings,
-           std::map<std::string, std::string> scalar_binding_fields);
+  EvalNode(rulesforge::ParsedEval eval, rulesforge::LhsBindingLayout const& bindings);
   void left_activate(StatefulSession &session, Token const &token) override;
 
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
