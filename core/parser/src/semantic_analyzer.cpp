@@ -64,8 +64,6 @@ ScalarKind scalar_kind(ConstraintValue const& value) {
       : ScalarKind::Other;
 }
 
-// Post-order nodes already encode child indices and variable ordinals.
-// A unary function uses the same index for both children.
 bool numeric_kind(ScalarKind kind) {
   return kind == ScalarKind::Numeric || kind == ScalarKind::SignedInteger ||
          kind == ScalarKind::UnsignedInteger || kind == ScalarKind::Floating ||
@@ -99,9 +97,12 @@ bool nonnumeric(ScalarKind kind) {
 // Preserve the existing numeric and formatted-text comparison domains.
 // Nominal enum identity and compound value shape are separate semantic gates.
 bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
-  if (lhs == ScalarKind::Unknown || rhs == ScalarKind::Unknown) return true;
-  bool comparable = (numeric_kind(lhs) && numeric_kind(rhs)) ||
+  bool dynamic = lhs == ScalarKind::Unknown || rhs == ScalarKind::Unknown;
+  bool comparable = dynamic || (numeric_kind(lhs) && numeric_kind(rhs)) ||
                     (textual_kind(lhs) && textual_kind(rhs));
+  auto maybe_text = [](ScalarKind kind) {
+    return kind == ScalarKind::Unknown || textual_kind(kind);
+  };
   switch (op) {
     case CompareOp::EQ: case CompareOp::NE:
       return comparable || lhs == rhs || lhs == ScalarKind::Nil ||
@@ -111,12 +112,14 @@ bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
       return comparable;
     case CompareOp::Matches: case CompareOp::NotMatches:
     case CompareOp::StartsWith: case CompareOp::EndsWith:
-      return textual_kind(lhs) && textual_kind(rhs);
+      return maybe_text(lhs) && maybe_text(rhs);
     case CompareOp::Contains: case CompareOp::NotContains:
       // Collection element contracts and execution are handled separately.
-      return collection_kind(lhs) || (textual_kind(lhs) && textual_kind(rhs));
+      return lhs == ScalarKind::Unknown || collection_kind(lhs) ||
+             (textual_kind(lhs) && maybe_text(rhs));
     case CompareOp::LengthIs:
-      return lhs == ScalarKind::String && potentially_integer(rhs);
+      return (lhs == ScalarKind::Unknown || lhs == ScalarKind::String) &&
+             potentially_integer(rhs);
     case CompareOp::HasFlag:
       return potentially_integer(lhs) && potentially_integer(rhs);
     default:
@@ -133,6 +136,8 @@ bool validate_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs,
   return false;
 }
 
+// Post-order nodes already encode child indices and variable ordinals.
+// A unary function uses the same index for both children.
 ScalarKind validate_scalar_expression(ExpressionDescriptor::ScalarAstView const& ast,
                                      std::vector<ScalarKind> const& variables,
                                      SemanticAnalyzer& analyzer, SourcePosition const& pos,
