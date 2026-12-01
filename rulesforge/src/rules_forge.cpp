@@ -182,15 +182,8 @@ static std::string child_declared_type(DataBindSchemaField const &field,
 }
 
 static bool enum_item_matches(EnumNumericValue const &value, char const *text) {
-  if (!text)
-    return false;
-  char *end = nullptr;
-  if (auto const *signed_value = std::get_if<int64_t>(&value)) {
-    long long const parsed = std::strtoll(text, &end, 0);
-    return end != text && *end == '\0' && parsed == *signed_value;
-  }
-  unsigned long long const parsed = std::strtoull(text, &end, 0);
-  return end != text && *end == '\0' && parsed == std::get<uint64_t>(value);
+  auto parsed = parse_enum_numeric(text, std::holds_alternative<uint64_t>(value));
+  return parsed && *parsed == value;
 }
 
 static ConstraintValue data_bind_enum_to_constraint(DataBind *codec, std::string const &enum_type,
