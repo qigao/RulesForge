@@ -365,6 +365,11 @@ struct NetworkMemory {
     std::unordered_map<ConstraintValue, std::vector<Fact *>, ConstraintValueHasher,
                        ConstraintValueEquals>
         right;
+    // Keys are the values admitted to the indexes, not live Fact fields.
+    // MODIFY changes the fact before propagation, and RETRACT can arrive
+    // through a changed upstream WME. Both sides must remove the old key.
+    std::unordered_map<TokenWME const *, ConstraintValue> left_keys;
+    std::unordered_map<int64_t, ConstraintValue> right_keys;
     std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> left_to_children;
     // Deferred evaluation pending queue
     std::vector<Fact *> pending_facts;
