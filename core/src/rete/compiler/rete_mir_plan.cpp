@@ -1721,30 +1721,38 @@ private:
         emit(MIR_BF, label(fail_label), reg(r0_));
     }
 
-    bool emit_resolve_bound(std::string const& binding_name,
-                            FactTypeLayout const* layout,
+    void emit_resolve_bound(int depth, FactTypeLayout const* layout,
                             MIR_label_t fail_label) {
-        if (!bindings_) {
-            jump(fail_label);
-            return false;
-        }
-        auto it = bindings_->find(binding_name);
-        if (it == bindings_->end()) {
-            jump(fail_label);
-            return false;
-        }
         emit(MIR_MOV, reg(r0_), frame_p(offsetof(ReteMirFrame, token)));
-        call(helpers_.bound_fact, bound_fact_, reg(r0_), reg(fact_), imm(static_cast<int64_t>(it->second)));
+        call(helpers_.bound_fact, bound_fact_, reg(r0_), reg(fact_), imm(static_cast<int64_t>(depth)));
         emit(MIR_BF, label(fail_label), reg(bound_fact_));
         if (layout != nullptr) {
             emit(MIR_MOV, reg(r0_), frame_p(offsetof(ReteMirFrame, token)));
             emit(MIR_MOV, reg(r1_), frame_p(offsetof(ReteMirFrame, slot_store)));
             call(helpers_.bound_slots, bound_slots_, reg(r0_), reg(fact_), reg(r1_),
-                 imm(static_cast<int64_t>(it->second)));
+                 imm(static_cast<int64_t>(depth)));
         } else {
             emit(MIR_MOV, reg(bound_slots_), imm(0));
         }
-        return true;
+    }
+
+    // The direct/temporal operand has already been normalized by semantic
+    // binding. Do not expand an inline alias a second time.
+    void emit_direct_field(std::string const& binding, std::string const& field,
+                           int64_t slot_idx, MIR_label_t fail_label) {
+        auto access = rete_detail::lower_lhs_field(binding, field, bindings_);
+        // A nonempty cached path selects the complex-path helper. Simple
+        // fields retain native flat-slot access and the interned key helper.
+        if (!is_complex_field_path(access.field)) access.path.clear();
+        if (access.token_depth) {
+            auto const* layout = layout_for_binding(binding);
+            emit_resolve_bound(*access.token_depth, layout, fail_label);
+            emit_load_field_into_frame(bound_fact_, bound_slots_, layout,
+                access.field, access.path, slot_idx, fail_label);
+        } else {
+            emit_load_field_into_frame(fact_, fact_slots_, right_layout_,
+                access.field, access.path, slot_idx, fail_label);
+        }
     }
 
     void emit_temporal(ParsedTemporalConstraint const& tc,
@@ -1754,13 +1762,9 @@ private:
             jump(fail_label);
             return;
         }
-        emit_load_field_into_frame(fact_, fact_slots_, right_layout_, tc.lhs_field, {}, 0, fail_label);
-        auto const* rhs_layout = layout_for_binding(tc.rhs_binding_and_field.first);
-        if (!emit_resolve_bound(tc.rhs_binding_and_field.first, rhs_layout, fail_label)) {
-            return;
-        }
-        emit_load_field_into_frame(
-            bound_fact_, bound_slots_, rhs_layout, tc.rhs_binding_and_field.second, {}, 1, fail_label);
+        emit_direct_field({}, tc.lhs_field, 0, fail_label);
+        emit_direct_field(tc.rhs_binding_and_field.first,
+                          tc.rhs_binding_and_field.second, 1, fail_label);
 
         emit(MIR_MOV, reg(r0_), lhs_kind());
         emit(MIR_BNE, label(fail_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Int64)));
@@ -2003,12 +2007,7 @@ private:
         }
 
         if (c.left_binding) {
-            auto const* lhs_layout = layout_for_binding(*c.left_binding);
-            if (!emit_resolve_bound(*c.left_binding, lhs_layout, fail_label)) {
-                return;
-            }
-            emit_load_field_into_frame(
-                bound_fact_, bound_slots_, lhs_layout, c.left_field, c.cached_left_field_path, 0, fail_label);
+            emit_direct_field(*c.left_binding, c.left_field, 0, fail_label);
         } else {
             emit_load_field_into_frame(
                 fact_, fact_slots_, right_layout_, c.left_field, c.cached_left_field_path, 0, fail_label);
@@ -2020,13 +2019,8 @@ private:
         }
 
         if (c.right_bound_field) {
-            auto const* rhs_layout = layout_for_binding(c.right_bound_field->first);
-            if (!emit_resolve_bound(c.right_bound_field->first, rhs_layout, fail_label)) {
-                return;
-            }
-            emit_load_field_into_frame(
-                bound_fact_, bound_slots_, rhs_layout, c.right_bound_field->second,
-                c.cached_right_field_path, 1, fail_label);
+            emit_direct_field(c.right_bound_field->first,
+                              c.right_bound_field->second, 1, fail_label);
             emit_compare_slots(c.op, pass_label, fail_label);
             return;
         }
@@ -2161,8 +2155,7 @@ private:
     }
 
     struct ResolvedInlineVar {
-        bool is_bound = false;
-        std::string binding;
+        std::optional<int> token_depth;
         FactTypeLayout const* layout = nullptr;
         int32_t slot_id = -1;
     };
@@ -2173,7 +2166,7 @@ private:
         if (!layout || !is_simple_layout_field(access.field)) return false;
         int32_t const slot = layout->find_slot(access.field);
         if (slot < 0) return false;
-        out = ResolvedInlineVar{access.token_depth.has_value(), var.binding, layout, slot};
+        out = ResolvedInlineVar{access.token_depth, layout, slot};
         return true;
     }
 
@@ -2257,10 +2250,8 @@ private:
                     throw std::logic_error("Resolved inline var disappeared during codegen");
                 }
                 MIR_reg_t base_slots = fact_slots_;
-                if (rv.is_bound) {
-                    if (!emit_resolve_bound(rv.binding, rv.layout, missing_label)) {
-                        return;
-                    }
+                if (rv.token_depth) {
+                    emit_resolve_bound(*rv.token_depth, rv.layout, missing_label);
                     base_slots = bound_slots_;
                 }
                 emit(MIR_BF, label(missing_label), reg(base_slots));
@@ -2389,10 +2380,10 @@ void collect_constraint_fields(
     for (auto const& c : constraints) {
         if (c.temporal_constraint) {
             add(right_fact_type, c.temporal_constraint->lhs_field);
-            if (auto it = binding_types.find(c.temporal_constraint->rhs_binding_and_field.first);
-                it != binding_types.end()) {
-                add(it->second, c.temporal_constraint->rhs_binding_and_field.second);
-            }
+            auto const& [binding, field] = c.temporal_constraint->rhs_binding_and_field;
+            if (binding.empty()) add(right_fact_type, field);
+            else if (auto it = binding_types.find(binding); it != binding_types.end())
+                add(it->second, field);
             continue;
         }
         if (c.left_binding) {
@@ -2403,9 +2394,10 @@ void collect_constraint_fields(
             add(right_fact_type, c.left_field);
         }
         if (c.right_bound_field) {
-            if (auto it = binding_types.find(c.right_bound_field->first); it != binding_types.end()) {
-                add(it->second, c.right_bound_field->second);
-            }
+            auto const& [binding, field] = *c.right_bound_field;
+            if (binding.empty()) add(right_fact_type, field);
+            else if (auto it = binding_types.find(binding); it != binding_types.end())
+                add(it->second, field);
         }
         if (c.right_arith_program) {
             auto ast = c.right_arith_program->inspect_ast();
