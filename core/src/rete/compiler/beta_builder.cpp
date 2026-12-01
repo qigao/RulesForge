@@ -1,6 +1,5 @@
 #include "diagnostics/logging_control.hpp"
 
-#include "execution/external_eval.hpp"
 #include "runtime/knowledge_base.hpp"
 #include "rete/compiler/beta_builder.hpp"
 #include "rete/compiler/compiled_network.hpp"
@@ -463,59 +462,13 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_eval_node(ParsedPattern& p)
 
     detail::BetaCacheKey key;
     key.kind = NodeKind::Eval;
-    key.eval_expr = p.eval_expression.value_or("");
+    key.eval_expr = p.eval->source;
     key.bindings = binding_to_idx_;
     key.eval_scalar_fields = inline_binding_to_field_;
 
-    std::optional<rulesforge::RuntimePredicateRef> eval_runtime_predicate;
-    std::vector<std::string> eval_runtime_variables;
-    std::vector<EvalNode::EvalRuntimeArgument> runtime_arguments;
-    if (p.eval_expression) {
-        if (auto external_call = parse_external_eval_call(*p.eval_expression)) {
-            bool supported_arguments = true;
-            runtime_arguments.clear();
-            runtime_arguments.reserve(external_call->arguments.size());
-            for (auto const& argument : external_call->arguments) {
-                EvalNode::EvalRuntimeArgument runtime_argument;
-                runtime_argument.text = argument.text;
-                runtime_argument.literal = argument.literal;
-                switch (argument.kind) {
-                    case ExternalEvalArgumentKind::Variable:
-                        runtime_argument.kind = EvalNode::EvalRuntimeArgument::Kind::Variable;
-                        break;
-                    case ExternalEvalArgumentKind::Literal:
-                        runtime_argument.kind = EvalNode::EvalRuntimeArgument::Kind::Literal;
-                        break;
-                    case ExternalEvalArgumentKind::NumericExpression:
-                        runtime_argument.kind = EvalNode::EvalRuntimeArgument::Kind::NumericExpression;
-                        break;
-                }
-                runtime_arguments.push_back(std::move(runtime_argument));
-            }
-            if (supported_arguments) {
-                eval_runtime_predicate = rulesforge::RuntimePredicateRef{
-                    rulesforge::RuntimePredicateBackend::Native,
-                    rulesforge::RuntimePredicateKind::External,
-                    0,
-                    CompareOp::None,
-                    TemporalOp::None,
-                    0,
-                    external_call->predicate_name};
-            } else {
-                runtime_arguments.clear();
-            }
-        }
-    }
-
-    auto node = network_.find_or_create_beta_node<EvalNode>(parents, std::move(key),
-        std::move(p.eval_expression.value_or("")),
-        binding_to_idx_,
-        inline_binding_to_field_,
-        eval_runtime_predicate,
-        std::move(eval_runtime_variables),
-        std::move(runtime_arguments));
-
-    logd("  -> Created/Shared EvalNode (ID: {}), code: '{}'", node->id, p.eval_expression.value_or(""));
+    auto node = network_.find_or_create_beta_node<EvalNode>(
+        parents, std::move(key), *p.eval, binding_to_idx_, inline_binding_to_field_);
+    logd("  -> Created/Shared EvalNode (ID: {}), code: '{}'", node->id, p.eval->source);
     return node;
 }
 
