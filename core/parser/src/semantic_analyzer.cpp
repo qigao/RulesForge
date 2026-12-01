@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <unordered_set>
@@ -33,11 +32,6 @@ ParsedQuery const* find_query_by_name(std::vector<ParsedQuery> const& queries,
       queries.end(),
       [&](ParsedQuery const& query) { return query.name == name; });
   return it == queries.end() ? nullptr : &*it;
-}
-
-bool is_accumulate_expression_text(std::string const& text)
-{
-  return text.find_first_of("+-*/(") != std::string::npos;
 }
 
 std::string short_type_name(std::string const& type_name)
@@ -502,112 +496,56 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
           combined_source_scope.insert(source_new_symbols.begin(),
                                        source_new_symbols.end());
 
-          if (arg.field.empty()) {
-            return;
+          if (!arg.argument) return;
+
+          // Bind the argument's real AST references to the candidate or an
+          // enclosing token. Source-local names never escape the aggregate.
+          auto resolve_reference = [&](std::string const& binding,
+                                       std::string const& field)
+              -> std::optional<ScalarReference> {
+            std::string resolved_field = field;
+            std::string type = arg.source_pattern->fact_type;
+            bool source_local = binding.empty();
+            if (!binding.empty()) {
+              auto symbol = combined_source_scope.find(binding);
+              if (symbol == combined_source_scope.end()) {
+                add_error(pattern_pos, "In rule '" + rule.name +
+                    "', accumulate uses undeclared binding '" + binding + "'.");
+                return std::nullopt;
+              }
+              auto const& info = symbol->second;
+              source_local = info.pattern == arg.source_pattern.get();
+              type = info.pattern->fact_type;
+              if (info.source_field_of_binding && field == "this")
+                resolved_field = info.source_field_of_binding->second;
+              if (source_local) {
+                arg.source_bindings[binding] = info.source_field_of_binding
+                    ? info.source_field_of_binding->second : "this";
+              } else if (info.source_field_of_binding && field == "this") {
+                arg.inline_binding_to_field[binding] = resolved_field;
+              }
+            }
+            if (resolved_field != "this") {
+              auto schema = get_type_schemas().find(type);
+              auto path = parse_field_path(resolved_field);
+              if (schema == get_type_schemas().end() || path.empty() ||
+                  !schema->second.contains(path.front().name)) {
+                add_error(pattern_pos, "In rule '" + rule.name +
+                    "', accumulate field '" + resolved_field + "' not found on type '" + type + "'.");
+                return std::nullopt;
+              }
+            }
+            return ScalarReference{source_local ? std::string{} : binding, std::move(resolved_field)};
+          };
+
+          if (auto* reference = std::get_if<ScalarReference>(&*arg.argument)) {
+            if (auto resolved = resolve_reference(reference->binding, reference->field))
+              *reference = std::move(*resolved);
+          } else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&*arg.argument)) {
+            auto ast = (*program)->inspect_ast();
+            for (auto const& variable : *ast.variables)
+              resolve_reference(variable.binding, variable.field);
           }
-
-          std::string field_to_accumulate;
-          std::string type_to_check_against = arg.source_pattern->fact_type;
-          bool is_accumulate_expr = is_accumulate_expression_text(arg.field);
-
-          if (is_accumulate_expr) {
-            // runtime evaluator owns expression support. Semantic analysis only checks
-            // that referenced bindings exist and preserves unsupported shapes for
-            // build-time lowering diagnostics.
-            arg.uses_runtime_value_expression = true;
-            std::regex binding_regex(R"(\$[a-zA-Z_][a-zA-Z0-9_]*)");
-            std::sregex_iterator iter(arg.field.begin(), arg.field.end(), binding_regex);
-            std::sregex_iterator end;
-
-            bool all_bindings_valid = true;
-            while (iter != end) {
-              std::string binding_name = iter->str();
-              auto it = combined_source_scope.find(binding_name);
-              if (it == combined_source_scope.end()) {
-                add_error(pattern_pos,
-                          "In rule '" + rule.name
-                              + "', accumulate expression uses undeclared binding '"
-                              + binding_name + "'.");
-                all_bindings_valid = false;
-              } else {
-                auto const& symbol_info = it->second;
-                if (symbol_info.source_field_of_binding) {
-                  arg.inline_binding_to_field[binding_name] = symbol_info.source_field_of_binding->second;
-                }
-              }
-              ++iter;
-            }
-            if (!all_bindings_valid) {
-              return;
-            }
-
-            logd("    -> Preserved accumulate expression for runtime evaluation: {}", arg.field);
-
-            field_to_accumulate = arg.field;
-            type_to_check_against = arg.source_pattern->fact_type;
-
-          } else {
-            size_t dot_pos = arg.field.find('.');
-
-            if (dot_pos != std::string::npos && arg.field[0] == '$') {
-              std::string binding_name = arg.field.substr(0, dot_pos);
-              field_to_accumulate = arg.field.substr(dot_pos + 1);
-              auto it = combined_source_scope.find(binding_name);
-              if (it == combined_source_scope.end()) {
-                add_error(pattern_pos,
-                          "In rule '" + rule.name
-                              + "', accumulate uses undeclared binding '"
-                              + binding_name + "'.");
-                return;
-              }
-              type_to_check_against = it->second.pattern->fact_type;
-
-            } else if (arg.field[0] == '$') {
-              auto it = combined_source_scope.find(arg.field);
-              if (it == combined_source_scope.end()) {
-                add_error(pattern_pos,
-                          "In rule '" + rule.name
-                              + "', accumulate function uses undeclared binding '"
-                              + arg.field + "'.");
-                return;
-              }
-
-              auto const& symbol_info = it->second;
-              if (symbol_info.source_field_of_binding) {
-                field_to_accumulate = symbol_info.source_field_of_binding->second;
-              } else {
-                field_to_accumulate = "this";
-              }
-              type_to_check_against = arg.source_pattern->fact_type;
-
-            } else {
-              // Check if it's a numeric literal like "1" in count(1)
-              // In this case, treat it as counting all matches (field = "this")
-              bool is_numeric = !arg.field.empty() &&
-                  std::all_of(arg.field.begin(), arg.field.end(), ::isdigit);
-              if (is_numeric) {
-                field_to_accumulate = "this";
-              } else {
-                field_to_accumulate = arg.field;
-              }
-              type_to_check_against = arg.source_pattern->fact_type;
-            }
-          }
-
-          if (field_to_accumulate != "this" && !is_accumulate_expr) {
-            auto schema_it = get_type_schemas().find(type_to_check_against);
-            if (schema_it == get_type_schemas().end()
-                || !schema_it->second.count(field_to_accumulate))
-            {
-              add_error(pattern_pos,
-                        "In rule '" + rule.name + "', accumulate field '"
-                            + field_to_accumulate + "' not found on type '"
-                            + type_to_check_against + "'.");
-            }
-          }
-          logd("    -> Accumulate field resolved to '{}'",
-                    field_to_accumulate);
-          arg.accumulate_field_name = field_to_accumulate;
         }
 
         if constexpr (std::is_same_v<T, ParsedQueryCall>) {
@@ -670,7 +608,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
       check_expression(**program);
     } else {
       for (auto const& argument : std::get<NativeEvalCall>(body).arguments) {
-        if (auto const* reference = std::get_if<EvalReference>(&argument))
+        if (auto const* reference = std::get_if<ScalarReference>(&argument))
           check_binding(reference->binding);
         else if (auto const* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument))
           check_expression(**expression);
