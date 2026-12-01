@@ -163,43 +163,6 @@ static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& t
     return val * mult;
 }
 
-// Helper: normalize indentation of RHS code
-static void normalize_indent(std::string& code) {
-    std::istringstream stream(code);
-    std::string line;
-    std::vector<std::string> lines;
-    while (std::getline(stream, line)) lines.push_back(line);
-    if (lines.empty()) { code.clear(); return; }
-    auto first = std::find_if(lines.begin(), lines.end(),
-        [](auto const& s) { return s.find_first_not_of(" \t\r\n") != std::string::npos; });
-    if (first == lines.end()) { code.clear(); return; }
-    auto last = std::find_if(lines.rbegin(), lines.rend(),
-        [](auto const& s) { return s.find_first_not_of(" \t\r\n") != std::string::npos; });
-    std::vector<std::string> trimmed(first, last.base());
-    size_t min_indent = std::string::npos;
-    for (auto const& l : trimmed) {
-        size_t fc = l.find_first_not_of(" \t");
-        if (fc != std::string::npos && (min_indent == std::string::npos || fc < min_indent))
-            min_indent = fc;
-    }
-    if (min_indent == 0 || min_indent == std::string::npos) {
-        std::ostringstream oss;
-        for (size_t i = 0; i < trimmed.size(); ++i) {
-            oss << trimmed[i]; if (i < trimmed.size() - 1) oss << "\n";
-        }
-        code = oss.str(); return;
-    }
-    std::ostringstream oss;
-    for (size_t i = 0; i < trimmed.size(); ++i) {
-        auto const& l = trimmed[i];
-        if (l.find_first_not_of(" \t") != std::string::npos && l.length() >= min_indent)
-            oss << l.substr(min_indent);
-        else oss << l;
-        if (i < trimmed.size() - 1) oss << "\n";
-    }
-    code = oss.str();
-}
-
 // Helper: set RHS value on a ParsedConstraint from a ConstraintValue
 static void set_rhs_value(ParsedConstraint& c, ConstraintValue const& v) {
     if (std::holds_alternative<std::string>(v)) {
@@ -265,7 +228,6 @@ static ConstraintNode* arithmetic_constraint(RflParserContext* ctx, std::string*
 %type value_list         { std::vector<ConstraintValue>* }
 %type opt_binding        { std::string* }
 %type accumulate_src_pat { ParsedPattern* }
-%type rhs_elements       { std::string* }
 %type generic_type       { GenericType* }
 
 // Destructors for heap-allocated non-terminals
@@ -282,7 +244,6 @@ static ConstraintNode* arithmetic_constraint(RflParserContext* ctx, std::string*
 %destructor value_list         { delete $$; }
 %destructor opt_binding        { delete $$; }
 %destructor accumulate_src_pat { delete $$; }
-%destructor rhs_elements       { delete $$; }
 %destructor generic_type       { delete $$; }
 
 // Error handling
@@ -447,7 +408,10 @@ enum_body ::= enum_body IDENTIFIER(V) COMMA. {
     ctx->current_enum.values.push_back(V.as_string());
 }
 
-rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN rhs_block END. {
+rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN(T) END(E). {
+    // Original contiguous source, not reconstructed token text or normalized indentation.
+    ctx->current_rule.rhs_code.assign(T.text + T.text_len, E.text);
+    ctx->current_rule.rhs_start_line = T.line;
     ctx->current_rule.name = strip_quotes(N.as_sv());
     ctx->current_rule.pos = {ctx->source_name, N.line, N.column};
     ctx->current_rule.annotations = std::move(ctx->pending_annotations);
@@ -563,107 +527,6 @@ and_block(A) ::= LPAREN and_block(B) RPAREN. {
     A = B;
 }
 
-// --- RHS block ---
-// RHS code chunk parsing - compiled as native RHS in semantic analysis
-rhs_block ::= rhs_elements(E). {
-    if (E) {
-        ctx->current_rule.rhs_code = *E;
-        normalize_indent(ctx->current_rule.rhs_code);
-        delete E;
-    }
-}
-
-rhs_elements(A) ::= . {
-    A = new std::string();
-}
-rhs_elements(A) ::= rhs_elements(B) CODE_CHUNK(C). {
-    A = B;
-    A->append(C.as_sv());
-    A->append("\n");
-}
-rhs_elements(A) ::= rhs_elements(B) modify_stmt(M). {
-    A = B;
-    A->append(*M);
-    A->append("\n");
-    delete M;
-}
-
-// --- Modify statement ---
-%type modify_stmt { std::string* }
-%destructor modify_stmt { delete $$; }
-
-modify_stmt(A) ::= MODIFY LPAREN VARIABLE(T) RPAREN LBRACE modify_setters(S) RBRACE. {
-    A = new std::string("rfl.update(" + T.as_string() + ", {" + *S + "})");
-    delete S;
-}
-
-%type modify_setters { std::string* }
-%destructor modify_setters { delete $$; }
-
-modify_setters(A) ::= . {
-    A = new std::string();
-}
-modify_setters(A) ::= modify_setters(B) modify_setter(S). {
-    A = B;
-    if (!A->empty() && !S->empty()) A->append(", ");
-    A->append(*S);
-    delete S;
-}
-
-%type modify_setter { std::string* }
-%destructor modify_setter { delete $$; }
-
-modify_setter(A) ::= IDENTIFIER(N) LPAREN setter_args(V) RPAREN opt_semi. {
-    std::string setter_name(N.as_sv());
-    std::string field_name = setter_name;
-    if (setter_name.rfind("set", 0) == 0 && setter_name.length() > 3
-        && std::isupper(setter_name[3])) {
-        field_name = setter_name.substr(3);
-        field_name[0] = static_cast<char>(std::tolower(field_name[0]));
-    }
-    A = new std::string(field_name + ": " + *V);
-    delete V;
-}
-
-%type setter_args { std::string* }
-%destructor setter_args { delete $$; }
-
-setter_args(A) ::= . { A = new std::string(); }
-setter_args(A) ::= setter_args_inner(B). { A = B; }
-
-%type setter_args_inner { std::string* }
-%destructor setter_args_inner { delete $$; }
-
-// Capture balanced content inside setter parens
-// setter_atom handles dotted paths; arithmetic operates on atoms
-%type setter_atom { std::string* }
-%destructor setter_atom { delete $$; }
-
-setter_atom(A) ::= IDENTIFIER(T). { A = new std::string(T.as_string()); }
-setter_atom(A) ::= VARIABLE(T). { A = new std::string(T.as_string()); }
-setter_atom(A) ::= INTEGER(T). { A = new std::string(T.as_string()); }
-setter_atom(A) ::= DOUBLE(T). { A = new std::string(T.as_string()); }
-setter_atom(A) ::= STRING(T). { A = new std::string(T.as_string()); }
-setter_atom(A) ::= TRUE. { A = new std::string("true"); }
-setter_atom(A) ::= FALSE. { A = new std::string("false"); }
-setter_atom(A) ::= NIL. { A = new std::string("nil"); }
-setter_atom(A) ::= setter_atom(B) DOT IDENTIFIER(N). {
-    A = B; A->append("."); A->append(N.as_sv());
-}
-
-setter_args_inner(A) ::= setter_atom(T). { A = T; }
-setter_args_inner(A) ::= setter_args_inner(B) PLUS setter_atom(C). {
-    A = B; A->append(" + "); A->append(*C); delete C;
-}
-setter_args_inner(A) ::= setter_args_inner(B) MINUS setter_atom(C). {
-    A = B; A->append(" - "); A->append(*C); delete C;
-}
-setter_args_inner(A) ::= setter_args_inner(B) STAR setter_atom(C). {
-    A = B; A->append(" * "); A->append(*C); delete C;
-}
-setter_args_inner(A) ::= setter_args_inner(B) SLASH setter_atom(C). {
-    A = B; A->append(" / "); A->append(*C); delete C;
-}
 // --- Pattern with optional binding ---
 pattern(A) ::= opt_binding(B) pattern_body(P). {
     A = P;
