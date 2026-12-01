@@ -158,7 +158,7 @@ RflToken RflLexer::scan_normal() {
         [0-9]+ "h"  { return make_token(TokenType::TK_DURATION, tok_); }
 
         // --- Numeric literals ---
-        "-"? [0-9]+ "." [0-9]* { return make_token(TokenType::TK_DOUBLE, tok_); }
+        "-"? (([0-9]+ "." [0-9]* | "." [0-9]+) ([eE] [+-]? [0-9]+)? | [0-9]+ [eE] [+-]? [0-9]+) { return make_token(TokenType::TK_DOUBLE, tok_); }
         "-"? [0-9]+            { return make_token(TokenType::TK_INTEGER, tok_); }
 
         // --- String literals ---
