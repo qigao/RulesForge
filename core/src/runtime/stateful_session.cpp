@@ -107,13 +107,14 @@ void StatefulSession::allocate_network_memory(MemSlotCounts const& counts) {
 }
 
 void StatefulSession::prime_network_state() {
+    static const rulesforge::RhsBindingLayout empty_bindings;
     // Handle rules with no conditions - immediate activation
     for (auto const& rule : kb_->get_rules()) {
         if (!rule.enabled) continue;
         if (rule.condition_groups.empty() || (rule.condition_groups.size() == 1 && rule.condition_groups[0].empty())) {
             Token dummy_token{get_dummy_wme(), PropagationType::ASSERT};
             size_t hash = allocate_activation_id();
-            add_activation(Activation{&rule, dummy_token, hash, nullptr});
+            add_activation(Activation{&rule, dummy_token, hash, &empty_bindings});
         }
     }
 
