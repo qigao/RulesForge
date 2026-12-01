@@ -10,17 +10,17 @@ namespace rulesforge {
 
 class ExpressionDescriptor;
 
-struct EvalReference {
-    std::string binding;
+struct ScalarReference {
+    std::string binding; // Empty for an unqualified candidate field.
     std::string field;
 };
 
-using EvalArgument = std::variant<ConstraintValue, EvalReference,
+using ScalarArgument = std::variant<ConstraintValue, ScalarReference,
                                   std::shared_ptr<ExpressionDescriptor>>;
 
 struct NativeEvalCall {
     std::string predicate_name;
-    std::vector<EvalArgument> arguments;
+    std::vector<ScalarArgument> arguments;
 };
 
 struct ParsedEval {
