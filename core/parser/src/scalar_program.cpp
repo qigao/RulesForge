@@ -209,6 +209,7 @@ class Parser {
         if (ordinal == syntax_.names.size()) {
             if (ordinal == Descriptor::max_variables)
                 throw std::length_error("Scalar expression variable limit exceeded");
+            access.ordinal = ordinal;
             syntax_.names.push_back(access.name);
             syntax_.variables.push_back(std::move(access));
         }
