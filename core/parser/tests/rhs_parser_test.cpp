@@ -11,6 +11,38 @@ static std::map<std::string, int> make_bindings() {
 }
 
 suite("RhsParser") {
+    it("admits literal-first arithmetic and classifies values by the shared AST root") {
+        std::string error;
+        auto actions = rulesforge::test::parse_rhs(
+            "insert Result { a = 1+2*3, b = 1 - 2, c = -2, d = 1.25e2, e = \"$name\" }",
+            make_bindings(), &error);
+        check_true(error.empty());
+        check_equal(actions.size(), 1u);
+        if (actions.size() != 1u) return;
+        auto const& assignments = actions[0].assignments;
+        check_equal(assignments.size(), 5u);
+        if (assignments.size() != 5u) return;
+        check(assignments[0].numeric_expr != nullptr);
+        check(assignments[1].numeric_expr != nullptr);
+        if (!assignments[0].numeric_expr || !assignments[1].numeric_expr) return;
+        auto a = assignments[0].numeric_expr->evaluate(nullptr, nullptr);
+        auto b = assignments[1].numeric_expr->evaluate(nullptr, nullptr);
+        check_equal(std::get<int64_t>(*a), int64_t{7});
+        check_equal(std::get<int64_t>(*b), int64_t{-1});
+        check_equal(std::get<int64_t>(assignments[2].precomputed_literal), int64_t{-2});
+        check_equal(std::get<double>(assignments[3].precomputed_literal), 125.0);
+        check_equal(assignments[4].string_literal, std::string("$name"));
+    }
+    it("rejects unsupported operators and incomplete expression prefixes") {
+        for (auto expression : {"1 % 2", "1 ^ 2", "1 ? 2 : 3", "1 2", "1 +"}) {
+            std::string error;
+            auto actions = rulesforge::test::parse_rhs(
+                std::string("insert Result { value = ") + expression + " }", make_bindings(), &error);
+            check(actions.empty());
+            check(!error.empty());
+        }
+    }
+
     it("preserves decoded string bytes when compiling an expression condition") {
         std::string error;
         auto actions = rulesforge::test::parse_rhs(
@@ -72,7 +104,7 @@ suite("RhsParser") {
                 auto actions = rulesforge::test::parse_rhs(
                     std::string("update $user { value = ") + literal + " }", make_bindings(), &error);
                 check_true(actions.empty());
-                check_true(error.find("outside int64 range") != std::string::npos);
+                check_true(error.find("exceeds int64 range") != std::string::npos);
             }
         }
         it("rejects floating overflow without using a second evaluator") {
@@ -81,7 +113,7 @@ suite("RhsParser") {
             auto actions = rulesforge::test::parse_rhs(
                 "update $user { value = " + literal + ".0 }", make_bindings(), &error);
             check_true(actions.empty());
-            check_true(error.find("outside double range") != std::string::npos);
+            check_true(error.find("exceeds double range") != std::string::npos);
         }
     }
 
@@ -323,7 +355,7 @@ suite("RhsParser") {
                 auto actions = rulesforge::test::parse_rhs(source, make_bindings(), &error);
                 check_empty(actions);
                 check_false(error.empty());
-                check_contains(error.c_str(), "External function calls are not supported in RHS assignments");
+                check_contains(error.c_str(), "Unknown parse_scalar_function");
             }
         }
 

@@ -28,6 +28,39 @@ static Fact* find_fact_by_type(StatefulSession& session, std::string const& type
 }
 
 suite("RHS Control Flow") {
+    it("executes the common expression AST with literal-first precedence, unary not and short circuit") {
+        auto session = build_session(R"(
+            declare Seed base: int active: bool end
+            declare Result tight: int loose: int adjacent: int spaced: int end
+            rule "SharedExpression"
+            when
+                $s: Seed()
+            then
+                if !$s.active && (true || (1 / 0 > 0)) {
+                    insert Result {
+                        tight = 1+2*3,
+                        loose = 1 + 2 * 3,
+                        adjacent = $s.base-1,
+                        spaced = $s.base - 1
+                    }
+                }
+            end
+        )");
+        auto seed = std::make_shared<Fact>();
+        seed->type = "Seed";
+        seed->fields["base"] = int64_t{42};
+        seed->fields["active"] = false;
+        session->add_fact(seed.get());
+        session->fire_all_rules();
+        auto* result = find_fact_by_type(*session, "Result");
+        check(result != nullptr);
+        if (!result) return;
+        check_equal(std::get<int64_t>(result->fields["tight"]), int64_t{7});
+        check_equal(std::get<int64_t>(result->fields["loose"]), int64_t{7});
+        check_equal(std::get<int64_t>(result->fields["adjacent"]), int64_t{41});
+        check_equal(std::get<int64_t>(result->fields["spaced"]), int64_t{41});
+    }
+
 
     group("else if") {
         it("selects correct branch") {

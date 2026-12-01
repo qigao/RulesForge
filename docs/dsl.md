@@ -424,7 +424,10 @@ RHS is parsed directly from the original RFL token stream into the action tree.
 The semantic analyzer resolves binding scope and admitted Toad exports from that
 tree; the action source is not stored or re-tokenized. Every OR branch must
 provide any RHS-visible fact binding, and CALL results cannot shadow names in
-any branch. The MIR scalar expression subcompiler is still separate until DSL.3.
+any branch. RHS assignments and conditions now use the scalar parser directly on the original
+RFL tokens, with one owned expression IR for MIR lowering. LHS, eval and
+aggregate expression source migration remains in DSL.3. Signed relational
+literal tokens remain until the relational grammar is migrated.
 
 ### 5.1 Action Types
 

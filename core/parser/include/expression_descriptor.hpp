@@ -2,6 +2,8 @@
 #define EXPRESSION_DESCRIPTOR_HPP
 
 #include <memory>
+#include <span>
+#include "rfl_token.hpp"
 #include <string>
 #include <vector>
 #include "model/fact.hpp"
@@ -21,6 +23,20 @@ public:
     enum class ScalarOp : uint8_t {
         Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function
     };
+    // Owned, post-order expression tree. The scalar parser is its sole producer;
+    // both the RHS frontend and text-expression callers lower the same tree.
+    struct ScalarNode {
+        ScalarOp operation;
+        size_t left = 0, right = 0, argument = 0, depth = 1;
+        ConstraintValue literal = NilValue{};
+    };
+    struct ScalarSyntax {
+        std::vector<ScalarNode> nodes;
+        std::vector<Variable> variables;
+        std::vector<std::string> names;
+        size_t root = 0;
+        std::string source; // Diagnostic display only, never reparsed by MIR.
+    };
     struct ScalarNodeView {
         ScalarOp op = ScalarOp::Literal;
         size_t left = 0;
@@ -39,6 +55,12 @@ public:
     static std::shared_ptr<ExpressionDescriptor> compile(
         std::string const& expr,
         std::string* error_out = nullptr);
+
+    // Parse one expression prefix from the original RFL tokens. consumed is the
+    // raw token index of the first unconsumed token, including on syntax failure.
+    // The caller owns the surrounding grammar and requires its delimiter.
+    static ScalarSyntax parse_tokens(std::span<RflToken const> tokens, size_t& consumed);
+    static std::shared_ptr<ExpressionDescriptor> compile_syntax(ScalarSyntax syntax);
 
     std::vector<std::string> const& variables() const;
     std::string const& expression_string() const;

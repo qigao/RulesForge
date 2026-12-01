@@ -1,16 +1,12 @@
 #include "rhs_parser.hpp"
 #include "diagnostics/logging_control.hpp"
 #include "expression_descriptor.hpp"
-#include "execution/scalar_function.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
-#include <cmath>
-#include <regex>
 #include <unordered_set>
 #include <string_view>
-#include "rhs_builtins.hpp"
+#include "scalar_lexer.hpp"
 
 namespace rulesforge {
 
@@ -115,7 +111,7 @@ CompiledAction RhsParser::Parser::parse_call() {
   action.source_column = current_.column;
   action.type = RhsActionType::CALL;
   advance();
-  action.script_binding = consume(Token::TOK_STRING, "Expected quoted script binding after call").text;
+  action.script_binding = consume_string("Expected quoted script binding after call");
   if (action.script_binding.empty()) error("Script binding cannot be empty");
   consume(Token::TOK_LPAREN, "Expected '(' after script binding");
   if (!check(Token::TOK_RPAREN)) {
@@ -214,8 +210,7 @@ CompiledAction RhsParser::Parser::parse_set_focus() {
 
   advance(); // consume 'setFocus'
   consume(Token::TOK_LPAREN, "Expected '(' after 'setFocus'");
-  Token group = consume(Token::TOK_STRING, "Expected string argument for setFocus");
-  action.focus_group = group.text;
+  action.focus_group = consume_string("Expected string argument for setFocus");
   consume(Token::TOK_RPAREN, "Expected ')' after group name");
 
   return action;
@@ -229,14 +224,8 @@ CompiledAction RhsParser::Parser::parse_if() {
 
   advance(); // consume 'if'
 
-  // Parse condition expression
-  std::string condition_expr = parse_expression();
-  std::string compile_error;
-  action.condition = ExpressionDescriptor::compile(condition_expr, &compile_error);
-  if (!action.condition) {
-    error("Failed to compile IF condition: " + compile_error);
-    return action;
-  }
+  action.condition = compile_expression();
+  if (!action.condition) return action;
 
   consume(Token::TOK_LBRACE, "Expected '{' after if condition");
 
@@ -313,14 +302,8 @@ CompiledAction RhsParser::Parser::parse_while() {
 
   advance(); // consume 'while'
 
-  // Parse condition expression
-  std::string condition_expr = parse_expression();
-  std::string compile_error;
-  action.condition = ExpressionDescriptor::compile(condition_expr, &compile_error);
-  if (!action.condition) {
-    error("Failed to compile WHILE condition: " + compile_error);
-    return action;
-  }
+  action.condition = compile_expression();
+  if (!action.condition) return action;
 
   consume(Token::TOK_LBRACE, "Expected '{' after while condition");
 
@@ -339,14 +322,8 @@ CompiledAction RhsParser::Parser::parse_switch() {
 
   advance(); // consume 'switch'
 
-  // Parse switch expression
-  std::string switch_expr = parse_expression();
-  std::string compile_error;
-  action.switch_expr = ExpressionDescriptor::compile(switch_expr, &compile_error);
-  if (!action.switch_expr) {
-    error("Failed to compile SWITCH expression: " + compile_error);
-    return action;
-  }
+  action.switch_expr = compile_expression();
+  if (!action.switch_expr) return action;
 
   consume(Token::TOK_LBRACE, "Expected '{' after switch expression");
 
@@ -357,13 +334,8 @@ CompiledAction RhsParser::Parser::parse_switch() {
       SwitchCase sc;
       sc.is_default = false;
 
-      // Parse case value
-      std::string case_expr = parse_expression();
-      sc.value = ExpressionDescriptor::compile(case_expr, &compile_error);
-      if (!sc.value) {
-        error("Failed to compile CASE value: " + compile_error);
-        return action;
-      }
+      sc.value = compile_expression();
+      if (!sc.value) return action;
 
       consume(Token::TOK_LBRACE, "Expected '{' after case value");
 
@@ -437,79 +409,46 @@ std::vector<FieldAssignment> RhsParser::Parser::parse_field_assignments() {
 FieldAssignment RhsParser::Parser::parse_value() {
   FieldAssignment assign;
 
-  if (check(Token::TOK_IDENTIFIER) && stream_.peek().type == Token::TOK_LPAREN
-      && !is_rhs_builtin(current_.text)) {
-    error("External function calls are not supported in RHS assignments: " + std::string(current_.text));
-    return assign;
+  // Preserve the currently supported unqualified enum spelling until typed
+  // enum resolution replaces it (DSL.4). This is a declaration-level value,
+  // not a second expression grammar or a fallback after parse failure.
+  if (check(Token::TOK_IDENTIFIER) &&
+      std::all_of(current_.text.begin(), current_.text.end(), [](unsigned char ch) {
+        return std::isupper(ch) || std::isdigit(ch) || ch == '_';
+      })) {
+    auto next = stream_.peek().type;
+    if (next == Token::TOK_COMMA || next == Token::TOK_RBRACE || next == Token::TOK_RPAREN) {
+      assign.type = RhsValueType::STRING;
+      assign.string_literal = advance().text;
+      assign.has_precomputed_literal = true;
+      assign.precomputed_literal = assign.string_literal;
+      return assign;
+    }
   }
 
-  // Determine value type based on next token
-  if (check(Token::TOK_STRING)) {
-    assign.type = RhsValueType::STRING;
-    assign.string_literal = advance().text;
+  auto syntax = parse_expression();
+  if (!syntax) return assign;
+  auto& root = syntax->nodes[syntax->root];
+  using Op = ExpressionDescriptor::ScalarOp;
+  if (root.operation == Op::Literal) {
     assign.has_precomputed_literal = true;
-    assign.precomputed_literal = assign.string_literal;
-  } else if (check(Token::TOK_TRUE)) {
-    assign.type = RhsValueType::BOOLEAN;
-    assign.string_literal = "true";
-    assign.has_precomputed_literal = true;
-    assign.precomputed_literal = true;
-    advance();
-  } else if (check(Token::TOK_FALSE)) {
-    assign.type = RhsValueType::BOOLEAN;
-    assign.string_literal = "false";
-    assign.has_precomputed_literal = true;
-    assign.precomputed_literal = false;
-    advance();
-  } else if (check(Token::TOK_IDENTIFIER) && stream_.peek().type != Token::TOK_DOT &&
-             std::all_of(current_.text.begin(), current_.text.end(), [](unsigned char ch) {
-               return std::isupper(ch) || std::isdigit(ch) || ch == '_';
-             })) {
-    assign.type = RhsValueType::STRING;
-    assign.string_literal = advance().text;
-    assign.has_precomputed_literal = true;
-    assign.precomputed_literal = assign.string_literal;
-  } else if (check(Token::TOK_INTEGER)) {
-    assign.type = RhsValueType::NUMERIC;
-    Token num = advance();
-    int64_t value = 0;
-    auto [end, status] = std::from_chars(num.text.data(), num.text.data() + num.text.size(), value);
-    if (status != std::errc{} || end != num.text.data() + num.text.size()) {
-      error("Integer literal is invalid or outside int64 range: " + std::string(num.text));
-      return assign;
-    }
-    assign.has_precomputed_literal = true;
-    assign.precomputed_literal = value;
-  } else if (check(Token::TOK_DOUBLE)) {
-    assign.type = RhsValueType::NUMERIC;
-    Token num = advance();
-    double value = 0;
-    auto [end, status] = parse_scalar_double(num.text, value);
-    if (status != std::errc{} || end != num.text.data() + num.text.size() || !std::isfinite(value)) {
-      error("Floating literal is invalid or outside double range: " + std::string(num.text));
-      return assign;
-    }
-    assign.has_precomputed_literal = true;
-    assign.precomputed_literal = value;
-  } else {
-    // Parse as expression
-    std::string expr = parse_expression();
-
-    // Check if it's a simple variable reference
-    if (!expr.empty() && expr[0] == '$' && expr.find_first_of("+-*/><!=") == std::string::npos) {
-      assign.type = RhsValueType::VAR_REF;
-      assign.var_ref = expr;
+    assign.precomputed_literal = std::move(root.literal);
+    if (auto text = std::get_if<std::string>(&assign.precomputed_literal)) {
+      assign.type = RhsValueType::STRING;
+      assign.string_literal = *text;
+    } else if (auto value = std::get_if<bool>(&assign.precomputed_literal)) {
+      assign.type = RhsValueType::BOOLEAN;
+      assign.string_literal = *value ? "true" : "false";
     } else {
-      // Compile as numeric expression
       assign.type = RhsValueType::NUMERIC;
-      std::string compile_error;
-      assign.numeric_expr = ExpressionDescriptor::compile(expr, &compile_error);
-      if (!assign.numeric_expr) {
-        error("Failed to compile expression '" + expr + "': " + compile_error);
-      }
     }
+  } else if (root.operation == Op::Variable) {
+    assign.type = RhsValueType::VAR_REF;
+    assign.var_ref = syntax->variables[root.argument].name;
+  } else {
+    assign.type = RhsValueType::NUMERIC;
+    assign.numeric_expr = ExpressionDescriptor::compile_syntax(std::move(*syntax));
   }
-
   return assign;
 }
 
@@ -533,161 +472,40 @@ FieldAssignment RhsParser::Parser::parse_field_assignment() {
   return assign;
 }
 
-std::string RhsParser::Parser::parse_expression() {
-  std::string expr = parse_ternary();
-  return expr;
+std::optional<ExpressionDescriptor::ScalarSyntax> RhsParser::Parser::parse_expression() {
+  if (had_error_) return std::nullopt;
+  size_t const start = current_.index;
+  size_t consumed = 0;
+  try {
+    auto syntax = ExpressionDescriptor::parse_tokens(stream_.remaining(start), consumed);
+    current_ = stream_.seek(start + consumed);
+    return syntax;
+  } catch (std::logic_error const& failure) {
+    current_ = stream_.seek(start + consumed);
+    error(failure.what());
+    return std::nullopt;
+  }
 }
 
-std::string RhsParser::Parser::parse_ternary() {
-  std::string expr = parse_or();
+std::shared_ptr<ExpressionDescriptor> RhsParser::Parser::compile_expression() {
+  auto syntax = parse_expression();
+  if (!syntax) return nullptr;
+  return ExpressionDescriptor::compile_syntax(std::move(*syntax));
+}
 
-  // Handle ternary: condition ? true_expr : false_expr
-  if (check(Token::TOK_QUESTION)) {
+std::string RhsParser::Parser::consume_string(std::string const& message) {
+  if (!check(Token::TOK_STRING)) {
+    error(message);
+    return {};
+  }
+  try {
+    auto value = scalar::decode_string(current_.text);
     advance();
-    std::string true_expr = parse_ternary();
-    consume(Token::TOK_COLON, "Expected ':' in ternary expression");
-    std::string false_expr = parse_ternary();
-    expr = "(" + expr + ") ? (" + true_expr + ") : (" + false_expr + ")";
+    return value;
+  } catch (std::logic_error const& failure) {
+    error(failure.what());
+    return {};
   }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_or() {
-  std::string expr = parse_and();
-
-  while (check(Token::TOK_OR)) {
-    Token op = advance();
-    expr.append(" ").append(op.text).append(" ");
-    expr += parse_and();
-  }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_and() {
-  std::string expr = parse_comparison();
-
-  while (check(Token::TOK_AND)) {
-    Token op = advance();
-    expr.append(" ").append(op.text).append(" ");
-    expr += parse_comparison();
-  }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_comparison() {
-  std::string expr = parse_additive();
-
-  while (check(Token::TOK_GT) || check(Token::TOK_LT) || check(Token::TOK_GE) ||
-         check(Token::TOK_LE) || check(Token::TOK_EQ) || check(Token::TOK_NE)) {
-    Token op = advance();
-    expr.append(" ").append(op.text).append(" ");
-    expr += parse_additive();
-  }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_additive() {
-  std::string expr = parse_multiplicative();
-
-  while (check(Token::TOK_PLUS) || check(Token::TOK_MINUS)) {
-    Token op = advance();
-    expr.append(" ").append(op.text).append(" ");
-    expr += parse_multiplicative();
-  }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_multiplicative() {
-  std::string expr = parse_power();
-
-  while (check(Token::TOK_STAR) || check(Token::TOK_SLASH) || check(Token::TOK_MOD)) {
-    Token op = advance();
-    expr.append(" ").append(op.text).append(" ");
-    expr += parse_power();
-  }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_power() {
-  std::string expr = parse_term();
-
-  while (check(Token::TOK_CARET)) {
-    Token op = advance();
-    expr.append(" ").append(op.text).append(" ");
-    expr += parse_term(); // Right associative
-  }
-
-  return expr;
-}
-
-std::string RhsParser::Parser::parse_term() {
-  std::string term;
-
-  if (check(Token::TOK_LPAREN)) {
-    advance();
-    term = "(" + parse_expression() + ")";
-    consume(Token::TOK_RPAREN, "Expected ')' after expression");
-  } else if (check(Token::TOK_VARIABLE)) {
-    term = advance().text;
-    while (check(Token::TOK_DOT)) {
-      advance();
-      Token field = consume(Token::TOK_IDENTIFIER, "Expected field name after '.'");
-      term.append(".").append(field.text);
-    }
-  } else if (check(Token::TOK_INTEGER) || check(Token::TOK_DOUBLE)) {
-    term = advance().text;
-  } else if (check(Token::TOK_IDENTIFIER)) {
-    std::string name(advance().text);
-    if (check(Token::TOK_LPAREN)) {
-      std::vector<std::string> args;
-      advance();
-      if (!check(Token::TOK_RPAREN)) {
-        args.push_back(parse_expression());
-        while (match(Token::TOK_COMMA)) {
-          args.push_back(parse_expression());
-        }
-      }
-      consume(Token::TOK_RPAREN, "Expected ')' after function arguments");
-
-      term = name + "(";
-      for (size_t i = 0; i < args.size(); ++i) {
-        if (i != 0) term += ", ";
-        term += args[i];
-      }
-      term += ")";
-    } else {
-      term = name;
-      while (check(Token::TOK_DOT)) {
-        advance();
-        Token field = consume(Token::TOK_IDENTIFIER, "Expected field name after '.'");
-        term.append(".").append(field.text);
-      }
-    }
-  } else if (check(Token::TOK_STRING)) {
-    term = '"';
-    for (char value : advance().text) {
-      switch (value) {
-        case '"': term += "\\\""; break;
-        case '\\': term += "\\\\"; break;
-        case '\n': term += "\\n"; break;
-        case '\r': term += "\\r"; break;
-        case '\t': term += "\\t"; break;
-        default: term += value; break;
-      }
-    }
-    term += '"';
-  } else {
-    error("Expected expression term");
-    return "";
-  }
-
-  return term;
 }
 
 // ============================================================================
