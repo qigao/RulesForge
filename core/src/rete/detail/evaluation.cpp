@@ -227,7 +227,7 @@ std::optional<ConstraintValue> evaluate_runtime_expression(
 bool alpha_constraint_affected(ParsedConstraint const& c,
                                rulesforge::ModifiedFieldsHint const* changed_fields) {
     if (!changed_fields) return true;
-    if (c.right_arith_expr) return true;  // conservative: expression dependencies are not tracked
+    if (c.right_arith_program) return true;  // conservative: expression dependencies are not tracked
     if (c.left_field == "this" || c.left_field.empty()) return true;
 
     if (!c.cached_left_field_path.empty() && !c.cached_left_field_path[0].name.empty()) {
