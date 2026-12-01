@@ -114,9 +114,12 @@ bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
     case CompareOp::StartsWith: case CompareOp::EndsWith:
       return maybe_text(lhs) && maybe_text(rhs);
     case CompareOp::Contains: case CompareOp::NotContains:
-      // Collection element contracts and execution are handled separately.
-      return lhs == ScalarKind::Unknown || collection_kind(lhs) ||
-             (textual_kind(lhs) && maybe_text(rhs));
+      return lhs == ScalarKind::Unknown || lhs == ScalarKind::List ||
+             lhs == ScalarKind::Set || (textual_kind(lhs) && maybe_text(rhs));
+    case CompareOp::MemberOf: case CompareOp::NotMemberOf:
+      return rhs == ScalarKind::Unknown || rhs == ScalarKind::List || rhs == ScalarKind::Set;
+    case CompareOp::ContainsKey: case CompareOp::NotContainsKey:
+      return lhs == ScalarKind::Unknown || lhs == ScalarKind::Map;
     case CompareOp::LengthIs:
       return (lhs == ScalarKind::Unknown || lhs == ScalarKind::String) &&
              potentially_integer(rhs);
@@ -203,6 +206,55 @@ bool same_parameter(TypeParameter const& a, TypeParameter const& b) {
   return a.base_type == b.base_type && a.custom_type == b.custom_type &&
     static_cast<bool>(a.nested) == static_cast<bool>(b.nested) &&
     (!a.nested || same_parameter(*a.nested, *b.nested));
+}
+
+// Collection lookup uses the storage comparator, not relational numeric or
+// formatted-text coercions. A typed key/element must match the stored family.
+// Number and genuinely dynamic values are resolved at execution.
+bool compatible_collection_value(TypeParameter const& expected, ScalarKind actual,
+                                 std::optional<ParsedField> const& shape) {
+  if (actual == ScalarKind::Unknown || actual == ScalarKind::Nil ||
+      expected.base_type == FT_Unknown || expected.base_type == FT_Object)
+    return true;
+  auto kind = scalar_kind(ParsedField{{}, expected.base_type, {}});
+  if (kind == ScalarKind::Numeric)
+    return actual == ScalarKind::Numeric || actual == ScalarKind::SignedInteger ||
+           actual == ScalarKind::Floating;
+  if (actual == ScalarKind::Numeric)
+    return kind == ScalarKind::SignedInteger || kind == ScalarKind::Floating;
+  if (kind != actual) return false;
+  if (shape && (kind == ScalarKind::Other || kind == ScalarKind::FormattedText) &&
+      expected.base_type != shape->type)
+    return false;
+  if (expected.nested && shape && !shape->type_params.empty())
+    return shape->type_params.size() == 1 &&
+           same_parameter(*expected.nested, shape->type_params.front());
+  return true;
+}
+
+bool validate_collection_predicate(CompareOp op,
+                                   std::optional<ParsedField> const& lhs_shape, ScalarKind lhs,
+                                   std::optional<ParsedField> const& rhs_shape, ScalarKind rhs,
+                                   SemanticAnalyzer& analyzer, SourcePosition const& pos,
+                                   ParsedRule const& rule) {
+  if (!validate_comparison(op, lhs, rhs, analyzer, pos, rule)) return false;
+  bool const reversed = op == CompareOp::MemberOf || op == CompareOp::NotMemberOf;
+  bool const key = op == CompareOp::ContainsKey || op == CompareOp::NotContainsKey;
+  bool const contains = op == CompareOp::Contains || op == CompareOp::NotContains;
+  if (!reversed && !key && !contains) return true;
+  auto const& container = reversed ? rhs_shape : lhs_shape;
+  auto const& value_shape = reversed ? lhs_shape : rhs_shape;
+  auto const value = reversed ? lhs : rhs;
+  if (!container || container->type_params.empty()) return true;
+  if ((key && container->type != FT_Map) ||
+      (!key && container->type != FT_List && container->type != FT_Set))
+    return true; // Text or explicitly dynamic receiver.
+  if (compatible_collection_value(container->type_params.front(), value, value_shape))
+    return true;
+  analyzer.add_error(pos, "In rule '" + rule.name + "', comparison '" +
+      std::string(compare_op_str(op)) + "' has incompatible collection " +
+      (key ? "key" : "element") + " type.");
+  return false;
 }
 
 bool compatible_binding(BindingShape const& a, BindingShape const& b) {
@@ -299,13 +351,14 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       }
     }
     ScalarKind lhs_kind = ScalarKind::Unknown;
+    std::optional<ParsedField> lhs_shape;
     if (!fact_type.empty() && !constraint.left_field.empty()) {
-      auto shape = analyzer.resolve_field_path(fact_type, constraint.left_field, rule);
-      if (!shape) {
+      lhs_shape = analyzer.resolve_field_path(fact_type, constraint.left_field, rule);
+      if (!lhs_shape) {
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             constraint.left_field + "' not found on fact type '" + fact_type + "'.");
       } else {
-        lhs_kind = scalar_kind(*shape);
+        lhs_kind = scalar_kind(*lhs_shape);
       }
     }
     auto symbol_for = [&](std::string const& name) -> SymbolInfo const* {
@@ -316,7 +369,8 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       return nullptr;
     };
     auto validate_bound_path = [&](SymbolInfo const& info, std::string const& field,
-                                   ScalarKind* kind = nullptr) {
+                                   ScalarKind* kind = nullptr,
+                                   std::optional<ParsedField>* resolved_shape = nullptr) {
       auto path = field;
       if (info.source_field_of_binding) {
         path = *info.source_field_of_binding;
@@ -326,8 +380,9 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       if (!shape) {
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             path + "' not found on fact type '" + info.pattern->fact_type + "'.");
-      } else if (kind) {
-        *kind = scalar_kind(*shape);
+      } else {
+        if (kind) *kind = scalar_kind(*shape);
+        if (resolved_shape) *resolved_shape = std::move(shape);
       }
       return path;
     };
@@ -338,9 +393,10 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     // Every operand refers to a declaration or the current candidate.
     // The full owner-relative path is resolved exactly once here.
     auto bind_reference = [&](std::string const& binding, std::string const& field,
-                              ScalarKind* kind = nullptr) -> std::optional<ScalarReference> {
+                              ScalarKind* kind = nullptr,
+                              std::optional<ParsedField>* shape = nullptr) -> std::optional<ScalarReference> {
       if (auto const* info = symbol_for(binding)) {
-        return ScalarReference{binding, validate_bound_path(*info, field, kind),
+        return ScalarReference{binding, validate_bound_path(*info, field, kind, shape),
             info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}};
       }
       report_unbound(binding);
@@ -349,14 +405,17 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     if (constraint.right_bound_field) {
       auto& ref = *constraint.right_bound_field;
       ScalarKind rhs_kind = ScalarKind::Unknown;
-      if (auto resolved = bind_reference(ref.binding, ref.field, &rhs_kind)) {
+      std::optional<ParsedField> rhs_shape;
+      if (auto resolved = bind_reference(ref.binding, ref.field, &rhs_kind, &rhs_shape)) {
         ref = std::move(*resolved);
-        validate_comparison(constraint.op, lhs_kind, rhs_kind, analyzer, pos, rule);
+        validate_collection_predicate(constraint.op, lhs_shape, lhs_kind,
+                                      rhs_shape, rhs_kind, analyzer, pos, rule);
       }
     }
     if (constraint.right_literal) {
       auto const& literal = *constraint.right_literal;
-      if (validate_comparison(constraint.op, lhs_kind, scalar_kind(literal), analyzer, pos, rule)) {
+      if (validate_collection_predicate(constraint.op, lhs_shape, lhs_kind,
+                                        std::nullopt, scalar_kind(literal), analyzer, pos, rule)) {
         if (constraint.op == CompareOp::HasFlag) {
           auto const* signed_mask = std::get_if<int64_t>(&literal);
           auto const* unsigned_mask = std::get_if<uint64_t>(&literal);
@@ -419,7 +478,8 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         }
       }
       auto rhs_kind = validate_scalar_expression(ast, kinds, analyzer, pos, rule);
-      validate_comparison(constraint.op, lhs_kind, rhs_kind, analyzer, pos, rule);
+      validate_collection_predicate(constraint.op, lhs_shape, lhs_kind,
+                                    std::nullopt, rhs_kind, analyzer, pos, rule);
     }
   } else {
     for (auto const& child : node->children) {
