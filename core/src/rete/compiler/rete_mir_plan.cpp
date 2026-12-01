@@ -92,16 +92,14 @@ inline ConstraintValue const& fact_slot_to_value(FactSlot const& slot, Constrain
 
 // --- noexcept C helpers callable directly from MIR native code ---
 
-void const* rf_rete_bound_fact(void const* token_ptr, void const* fact_ptr, int64_t depth) noexcept {
-    return rete_detail::resolve_lhs_fact(static_cast<Fact const*>(fact_ptr),
-        static_cast<Token const*>(token_ptr), static_cast<int>(depth));
+void const* rf_rete_bound_fact(void const* token_ptr, int64_t depth) noexcept {
+    return rete_detail::resolve_lhs_fact(static_cast<Token const*>(token_ptr), static_cast<int>(depth));
 }
 
 void const* rf_rete_bound_slots(void const* token_ptr,
-                                void const* fact_ptr,
                                 void const* store_ptr,
                                 int64_t depth) noexcept {
-    auto const* bound = static_cast<Fact const*>(rf_rete_bound_fact(token_ptr, fact_ptr, depth));
+    auto const* bound = static_cast<Fact const*>(rf_rete_bound_fact(token_ptr, depth));
     if (!bound || !store_ptr) {
         return nullptr;
     }
@@ -376,11 +374,11 @@ struct ReteHelpers {
         bound_fact = register_helper(
             ctx, "rf_rete_bound_fact",
             reinterpret_cast<void*>(rf_rete_bound_fact),
-            MIR_T_P, {MIR_T_P, MIR_T_P, MIR_T_I64});
+            MIR_T_P, {MIR_T_P, MIR_T_I64});
         bound_slots = register_helper(
             ctx, "rf_rete_bound_slots",
             reinterpret_cast<void*>(rf_rete_bound_slots),
-            MIR_T_P, {MIR_T_P, MIR_T_P, MIR_T_P, MIR_T_I64});
+            MIR_T_P, {MIR_T_P, MIR_T_P, MIR_T_I64});
         load_fact_id = register_helper(
             ctx, "rf_rete_load_fact_id",
             reinterpret_cast<void*>(rf_rete_load_fact_id),
@@ -1724,12 +1722,12 @@ private:
     void emit_resolve_bound(int depth, FactTypeLayout const* layout,
                             MIR_label_t fail_label) {
         emit(MIR_MOV, reg(r0_), frame_p(offsetof(ReteMirFrame, token)));
-        call(helpers_.bound_fact, bound_fact_, reg(r0_), reg(fact_), imm(static_cast<int64_t>(depth)));
+        call(helpers_.bound_fact, bound_fact_, reg(r0_), imm(static_cast<int64_t>(depth)));
         emit(MIR_BF, label(fail_label), reg(bound_fact_));
         if (layout != nullptr) {
             emit(MIR_MOV, reg(r0_), frame_p(offsetof(ReteMirFrame, token)));
             emit(MIR_MOV, reg(r1_), frame_p(offsetof(ReteMirFrame, slot_store)));
-            call(helpers_.bound_slots, bound_slots_, reg(r0_), reg(fact_), reg(r1_),
+            call(helpers_.bound_slots, bound_slots_, reg(r0_), reg(r1_),
                  imm(static_cast<int64_t>(depth)));
         } else {
             emit(MIR_MOV, reg(bound_slots_), imm(0));
