@@ -128,6 +128,13 @@ suite("Semantic Analysis") {
         )");
         check(result.success);
         check(result.errors.empty());
+        if (!result.success) return;
+        auto const& program = result.state.parsed_rules[0].compiled_actions[0].assignments[0].numeric_expr;
+        check(program != nullptr);
+        if (!program) return;
+        auto ast = program->inspect_ast();
+        check(ast.nodes[ast.root].op == rulesforge::ExpressionDescriptor::ScalarOp::Compare);
+        check(ast.nodes[ast.root].argument == static_cast<size_t>(CompareOp::GE));
     }
 
     it("rejects statically incompatible RHS fields and primitive assignment types") {
