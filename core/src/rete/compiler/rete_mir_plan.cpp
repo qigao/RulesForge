@@ -867,7 +867,7 @@ private:
 
         for (AlphaNode const* child : alpha_children) {
             auto const& c1 = child->get_constraint();
-            if (c1.right_arith_expr || !c1.cached_left_field_path.empty()
+            if (c1.right_arith_program || !c1.cached_left_field_path.empty()
                 || !is_simple_layout_field(c1.left_field) || !c1.right_literal
                 || !std::holds_alternative<int64_t>(*c1.right_literal)) {
                 continue;
@@ -894,7 +894,7 @@ private:
                 }
                 if (alpha_count == 1 && only_alpha) {
                     auto const& c2 = only_alpha->get_constraint();
-                    if (c2.op == CompareOp::LT && !c2.right_arith_expr
+                    if (c2.op == CompareOp::LT && !c2.right_arith_program
                         && c2.cached_left_field_path.empty()
                         && c2.left_field == c1.left_field
                         && c2.right_literal && std::holds_alternative<int64_t>(*c2.right_literal)) {
@@ -1003,7 +1003,7 @@ private:
 
         // Check if arithmetic RHS can be inlined directly as native MIR f64 instructions.
         std::optional<ExpressionDescriptor::ScalarAstView> inline_f64_ast;
-        if (c.right_arith_expr && c.right_arith_program && router_.layout != nullptr
+        if (c.right_arith_program && router_.layout != nullptr
             && (c.op == CompareOp::EQ || c.op == CompareOp::NE || c.op == CompareOp::GT
                 || c.op == CompareOp::GE || c.op == CompareOp::LT || c.op == CompareOp::LE)) {
             auto ast = c.right_arith_program->inspect_ast();
@@ -1015,7 +1015,7 @@ private:
 
         // Load into frame->lhs ONLY when not direct-slot OR when HostRequest/regex needs frame->lhs.
         bool const need_lhs_frame = (direct_slot < 0)
-            || (c.right_arith_expr.has_value() && !inline_f64_ast.has_value())
+            || (static_cast<bool>(c.right_arith_program) && !inline_f64_ast.has_value())
             || c.op == CompareOp::Matches
             || c.op == CompareOp::NotMatches;
 
@@ -1100,10 +1100,7 @@ private:
         }
 
         // --- Arithmetic expression RHS ---
-        if (c.right_arith_expr) {
-            if (!c.right_arith_program) {
-                throw std::logic_error("Scalar expression reached RETE without MIR lowering");
-            }
+        if (c.right_arith_program) {
             int64_t const expr_idx = static_cast<int64_t>(router_.arith_exprs.size());
             router_.arith_exprs.push_back(c.right_arith_program);
 
@@ -1551,7 +1548,7 @@ public:
 
 private:
     static bool constraint_needs_host(ParsedConstraint const& c) {
-        return c.right_arith_expr.has_value()
+        return static_cast<bool>(c.right_arith_program)
             || c.op == CompareOp::Matches
             || c.op == CompareOp::NotMatches;
     }
@@ -2046,10 +2043,7 @@ private:
             return;
         }
 
-        if (c.right_arith_expr) {
-            if (!c.right_arith_program) {
-                throw std::logic_error("Scalar expression reached RETE without MIR lowering");
-            }
+        if (c.right_arith_program) {
             int64_t const expr_idx = static_cast<int64_t>(program_.arith_exprs.size());
             program_.arith_exprs.push_back(c.right_arith_program);
 
