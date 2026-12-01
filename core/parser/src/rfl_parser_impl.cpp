@@ -85,10 +85,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_GT:              return TOK_GT;
         case TokenType::TK_LE:              return TOK_LE;
         case TokenType::TK_GE:              return TOK_GE;
-        case TokenType::TK_PLUS:             return TOK_PLUS;
-        case TokenType::TK_MINUS:            return TOK_MINUS;
-        case TokenType::TK_STAR:             return TOK_STAR;
-        case TokenType::TK_SLASH:            return TOK_SLASH;
         case TokenType::TK_AND_AND:          return TOK_AND_AND;
         case TokenType::TK_OR_OR:            return TOK_OR_OR;
         case TokenType::TK_BANG:             return TOK_BANG;
@@ -107,6 +103,10 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_DOLLAR:           return TOK_VARIABLE; // not used directly in grammar
         case TokenType::TK_HASH:             return TOK_IDENTIFIER; // not used directly in grammar
         // Action-only tokens have no Lemon terminal after removing modify.
+        case TokenType::TK_PLUS:
+        case TokenType::TK_MINUS:
+        case TokenType::TK_STAR:
+        case TokenType::TK_SLASH:
         case TokenType::TK_LBRACE:
         case TokenType::TK_RBRACE:
         case TokenType::TK_ASSIGN:
@@ -187,6 +187,30 @@ ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size
     }
     return operand;
 }
+
+ // Read one parenthesized expression body, including a synthetic EOF at
+ // the closing token. Used by eval and aggregate argument parsing alike.
+ std::vector<RflToken> read_expression_body(RflLexer& lexer, RflToken& at) {
+    at = lexer.next_token();
+    if (at.type != TokenType::TK_LPAREN)
+        throw std::invalid_argument("Expected '(' before expression");
+    std::vector<RflToken> body;
+    size_t depth = 1, bytes = 0;
+    while (depth != 0) {
+        at = lexer.next_token();
+        if (at.type == TokenType::TK_EOF || at.type == TokenType::TK_ERROR)
+            throw std::invalid_argument("Invalid or unterminated expression");
+        if (at.type == TokenType::TK_LPAREN) ++depth;
+        else if (at.type == TokenType::TK_RPAREN) --depth;
+        if (depth == 0) break;
+        if (at.text.size() > Descriptor::max_source_bytes - bytes)
+            throw std::length_error("Expression source limit exceeded");
+        bytes += at.text.size();
+        body.push_back(at);
+    }
+    body.push_back({TokenType::TK_EOF, {}, at.line, at.column});
+    return body;
+ }
 } // namespace
 
 parser_state rfl_parse_lemon(std::string_view input,
@@ -201,6 +225,9 @@ parser_state rfl_parse_lemon(std::string_view input,
     // Only rule/query conditions admit comparison operands. In declarations,
     // LT/GT remain generic-type delimiters owned by the Lemon grammar.
     bool in_conditions = false;
+    // The comma at depth one separates the aggregate source pattern from
+    // its function. Inner pattern constraints/window arguments stay Lemon tokens.
+    std::optional<size_t> aggregate_source_depth;
     std::optional<RflToken> pending;
     for (;;) {
         RflToken tok = pending ? *std::exchange(pending, std::nullopt) : lexer.next_token();
@@ -213,6 +240,20 @@ parser_state rfl_parse_lemon(std::string_view input,
             ctx.add_error(tok.line, tok.column,
                 "Unexpected character: '" + std::string(tok.text) + "'");
             continue;
+        }
+
+        bool aggregate_separator = false;
+        if (in_conditions && tok.type == TokenType::TK_ACCUMULATE) {
+            aggregate_source_depth = 0;
+        } else if (aggregate_source_depth) {
+            if (tok.type == TokenType::TK_LPAREN) ++*aggregate_source_depth;
+            else if (tok.type == TokenType::TK_RPAREN) {
+                if (*aggregate_source_depth <= 1) aggregate_source_depth.reset();
+                else --*aggregate_source_depth;
+            } else if (tok.type == TokenType::TK_COMMA && *aggregate_source_depth == 1) {
+                aggregate_separator = true;
+                aggregate_source_depth.reset();
+            }
         }
 
         int lemon_id = token_type_to_lemon_id(tok.type);
@@ -278,45 +319,49 @@ parser_state rfl_parse_lemon(std::string_view input,
             }
         }
 
-        if (tok.type == TokenType::TK_EVAL && !ctx.failed) {
-            // The expression parser consumes the actual tokens, not grammar-generated
-            // expression text. Lemon receives one typed body reference.
-            auto const opening = lexer.next_token();
-            if (opening.type != TokenType::TK_LPAREN) {
-                ctx.add_error(opening.line, opening.column, "Expected '(' after eval");
+        if (aggregate_separator && !ctx.failed) {
+            auto const function = lexer.next_token();
+            if (function.type != TokenType::TK_IDENTIFIER) {
+                ctx.add_error(function.line, function.column, "Expected aggregate function name");
                 break;
             }
             std::vector<RflToken> body;
-            size_t depth = 1;
-            size_t bytes = 0;
-            while (depth != 0) {
-                tok = lexer.next_token();
-                if (tok.type == TokenType::TK_EOF || tok.type == TokenType::TK_ERROR) {
-                    ctx.add_error(tok.line, tok.column, "Invalid or unterminated eval expression");
-                    ctx.failed = true;
-                    break;
-                }
-                if (tok.type == TokenType::TK_LPAREN) ++depth;
-                else if (tok.type == TokenType::TK_RPAREN) --depth;
-                if (depth == 0) break;
-                if (tok.text.size() > rulesforge::ExpressionDescriptor::max_source_bytes - bytes) {
-                    ctx.add_error(tok.line, tok.column, "Eval source limit exceeded");
-                    ctx.failed = true;
-                    break;
-                }
-                bytes += tok.text.size();
-                body.push_back(tok);
-            }
-            if (ctx.failed) break;
-            body.push_back({TokenType::TK_EOF, {}, tok.line, tok.column});
+            RflToken at = function;
             size_t position = 0;
             try {
+                body = read_expression_body(lexer, at);
+                ParsedAccumulate call;
+                call.function = function.text;
+                if (body.front().type != TokenType::TK_EOF) {
+                    auto syntax = Descriptor::parse_tokens(body, position, Descriptor::Scope::CandidateFields);
+                    if (body[position].type != TokenType::TK_EOF)
+                        throw std::invalid_argument("Unexpected token after aggregate argument");
+                    call.argument = Descriptor::lower_argument(std::move(syntax));
+                }
+                size_t const index = ctx.aggregate_calls.size();
+                ctx.aggregate_calls.push_back(std::move(call));
+                RflParse(parser, TOK_AGGREGATE_CALL,
+                    {function.text.data(), function.text.size(), function.line, function.column, index});
+            } catch (std::logic_error const& error) {
+                if (!body.empty()) at = body[position];
+                ctx.add_error(at.line, at.column, error.what());
+                ctx.failed = true;
+                break;
+            }
+        }
+
+        if (tok.type == TokenType::TK_EVAL && !ctx.failed) {
+            std::vector<RflToken> body;
+            RflToken at = tok;
+            size_t position = 0;
+            try {
+                body = read_expression_body(lexer, at);
                 auto parsed = rulesforge::parse_eval(body, position);
                 size_t const index = ctx.eval_bodies.size();
                 ctx.eval_bodies.push_back(std::move(parsed));
                 RflParse(parser, TOK_EVAL_BODY, {ltok.text, ltok.text_len, ltok.line, ltok.column, index});
             } catch (std::logic_error const& error) {
-                auto const& at = body[position];
+                if (!body.empty()) at = body[position];
                 ctx.add_error(at.line, at.column, error.what());
                 ctx.failed = true;
                 break;
