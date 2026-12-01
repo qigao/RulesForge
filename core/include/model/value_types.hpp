@@ -80,6 +80,10 @@ struct MoneyValue {
 
 using EnumNumericValue = std::variant<int64_t, uint64_t>;
 
+// DataBind enum introspection supplies an integer spelling. Preserve the
+// signed/unsigned value and reject overflow or trailing input.
+std::optional<EnumNumericValue> parse_enum_numeric(char const* text, bool unsigned_value);
+
 struct EnumValue {
   std::string type_name;
   EnumNumericValue value;
