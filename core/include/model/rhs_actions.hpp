@@ -77,6 +77,7 @@ struct CompiledAction {
     std::string iter_var;             // FOR loop variable
     std::string iter_source_var;      // FOR source variable ($var)
     std::string iter_source_field;    // FOR field iteration ($var.field)
+    std::vector<PathSegment> iter_source_path;
     std::vector<std::string> iter_source_list;  // FOR value list iteration ($a, $b, $c)
     rulesforge::BindingId iterator_id = rulesforge::invalid_binding_id;
     rulesforge::BindingAddress iter_source_address;
