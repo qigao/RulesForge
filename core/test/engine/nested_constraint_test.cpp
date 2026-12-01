@@ -41,6 +41,76 @@ std::shared_ptr<Fact> snapshot(StatefulSession &session, bool ready = true) {
 } // namespace
 
 suite("Declared nested scalar constraint admission") {
+  it("lowers nested aliases and candidate-local fields across correlated, exists and not predicates") {
+    ParsingResult parsed;
+    auto kb = build_knowledge_base(R"(
+        declare Metrics ready: bool tick: long load: double end
+        declare Request metrics: Metrics end
+        declare Snapshot metrics: Metrics offset: long end
+        query "Joined"
+            $r: Request($m: metrics)
+            $s: Snapshot(metrics.tick == $m.tick + $offset)
+            eval($m.tick + $s.metrics.tick == 247)
+        end
+        query "Witness"
+            Request($m: metrics)
+            exists ($s: Snapshot(metrics.tick == $m.tick + $s.offset))
+        end
+        query "Missing"
+            Request($m: metrics)
+            not ($s: Snapshot(metrics.tick == $m.tick + $s.offset))
+        end
+    )", parsed);
+    if (!parsed.success) throw_parse_failure(parsed);
+    auto session = kb->create_session();
+    auto* request = session->create_fact("Request");
+    request->fields["metrics"] = metrics(true, 123, 40);
+    session->add_fact(request);
+    auto row = std::make_shared<Fact>();
+    row->type = "Snapshot";
+    row->fields["metrics"] = metrics(true, 124, 60);
+    row->fields["offset"] = int64_t{1};
+    session->add_fact(row);
+    check_equal(session->execute_query("Joined").size(), 1u);
+    check_equal(session->execute_query("Witness").size(), 1u);
+    check_equal(session->execute_query("Missing").size(), 0u);
+    session->update_fact(row.get(), [](Fact& fact) { fact.fields["offset"] = int64_t{2}; });
+    check_equal(session->execute_query("Joined").size(), 0u);
+    check_equal(session->execute_query("Witness").size(), 0u);
+    check_equal(session->execute_query("Missing").size(), 1u);
+  }
+
+  it("lowers nested aggregate source aliases separately from enclosing match slots") {
+    ParsingResult parsed;
+    auto kb = build_knowledge_base(R"(
+        declare Metrics ready: bool tick: long load: double end
+        declare Request metrics: Metrics end
+        declare Snapshot metrics: Metrics end
+        declare Output end
+        rule "AliasSum" when
+            $r: Request($m: metrics)
+            Number(result >= 246) from accumulate(
+                Snapshot($n: metrics),
+                sum($m.tick + $n.tick)
+            )
+        then insertLogical Output {} end
+        query "Outputs" $o: Output() end
+    )", parsed);
+    if (!parsed.success) throw_parse_failure(parsed);
+    auto session = kb->create_session();
+    auto* request = session->create_fact("Request");
+    request->fields["metrics"] = metrics(true, 123, 40);
+    session->add_fact(request);
+    auto row = snapshot(*session);
+    session->fire_all_rules();
+    check_equal(session->execute_query("Outputs").size(), 1u);
+    session->update_fact(row.get(), [](Fact& fact) {
+      fact.fields["metrics"] = metrics(true, 122, 60);
+    });
+    session->fire_all_rules();
+    check_equal(session->execute_query("Outputs").size(), 0u);
+  }
+
   it("executes typed nested and indexed paths through LHS and RHS") {
     ParsingResult parsed;
     auto kb = build_knowledge_base(R"(
