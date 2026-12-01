@@ -26,7 +26,7 @@ inline std::vector<CompiledAction> parse_rhs(
     if (error.message.empty()) {
         std::unordered_set<std::string> names;
         for (auto const& entry : bindings) names.insert(entry.first);
-        if (auto binding_error = RhsParser::validate_bindings(actions, names, globals))
+        if (auto binding_error = RhsParser::validate_bindings(actions, names, names, globals))
             error = std::move(*binding_error);
     }
     if (error_out) *error_out = error.message.empty() ? std::string{} : error.to_string();
