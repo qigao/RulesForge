@@ -20,16 +20,8 @@ Descriptor::ScalarSyntax parse_scalar(std::span<RflToken const> tokens, size_t& 
     }
 }
 
-EvalArgument parse_argument(std::span<RflToken const> tokens, size_t& position) {
-    auto syntax = parse_scalar(tokens, position);
-    auto const& root = syntax.nodes[syntax.root];
-    if (root.operation == Descriptor::ScalarOp::Literal)
-        return root.literal;
-    if (root.operation == Descriptor::ScalarOp::Variable) {
-        auto const& variable = syntax.variables[root.argument];
-        return EvalReference{variable.binding, variable.field};
-    }
-    return Descriptor::compile_syntax(std::move(syntax));
+ScalarArgument parse_argument(std::span<RflToken const> tokens, size_t& position) {
+    return Descriptor::lower_argument(parse_scalar(tokens, position));
 }
 
 NativeEvalCall parse_native_call(std::span<RflToken const> tokens, size_t& position) {
