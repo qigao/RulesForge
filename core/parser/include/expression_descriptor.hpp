@@ -23,6 +23,9 @@ public:
         std::vector<PathSegment> unqualified_path;
         BindingAddress rhs_address; // Assigned once by the RHS semantic binder.
         size_t ordinal = 0; // Logical index into this expression's access layout.
+        // The semantic binder identifies candidate fields independently of
+        // the enclosing token scope, including local NOT/EXISTS/accumulate sources.
+        std::optional<std::string> lhs_candidate_field;
     };
     enum class ScalarOp : uint8_t {
         Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function
@@ -75,6 +78,7 @@ public:
     // Before the rule is published, resolve the original variable ordinal to
     // a lexical address. MIR still consumes the same scalar IR and ordinals.
     void bind_rhs_variable(size_t ordinal, BindingAddress address);
+    void bind_lhs_candidate(size_t ordinal, std::string field);
     size_t structural_hash() const;
     bool structurally_equal(ExpressionDescriptor const& other) const;
     static std::shared_ptr<ExpressionDescriptor> compile_required(std::string const& expr);
