@@ -39,26 +39,23 @@ bool evaluate_literal_membership(ParsedConstraint const& constraint, ConstraintV
 std::string trim_ascii_copy(std::string value);
 
 // These lowerers are called only while constructing the immutable network.
-LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field);
-LhsFieldAccess lower_lhs_field(
-    std::string const& binding, std::string const& field,
-    std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr);
-LhsFieldAccess lower_lhs_variable(
-    ExpressionDescriptor::Variable const& variable,
-    std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr);
-LhsExpressionPlan lower_lhs_expression(
-    std::shared_ptr<ExpressionDescriptor> program,
-    std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr);
-LhsArgumentPlan lower_lhs_argument(
-    ScalarArgument const& argument, std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr);
+LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field,
+                                     std::string owner_type = {});
+LhsFieldAccess lower_lhs_field(ScalarReference const& reference,
+                               LhsBindingLayout const& bindings);
+LhsFieldAccess lower_lhs_variable(ExpressionDescriptor::Variable const& variable,
+                                  LhsBindingLayout const& bindings);
+LhsExpressionPlan lower_lhs_expression(std::shared_ptr<ExpressionDescriptor> program,
+                                       LhsBindingLayout const& bindings);
+LhsArgumentPlan lower_lhs_argument(ScalarArgument const& argument,
+                                   LhsBindingLayout const& bindings);
+
+// Collect only referenced operands, in expression/constraint order, for
+// physical RETE cache identity and layout discovery.
+std::vector<LhsFieldAccess> predicate_accesses(
+    std::span<ParsedConstraint const> constraints, LhsBindingLayout const& bindings);
+std::vector<LhsFieldAccess> eval_accesses(ParsedEval const& eval,
+                                         LhsBindingLayout const& bindings);
 
 // Token access is strict: only an explicitly candidate-local access selects
 // the candidate, never a missing or next token depth.
