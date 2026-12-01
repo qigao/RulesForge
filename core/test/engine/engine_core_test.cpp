@@ -545,7 +545,7 @@ suite("RFL Engine") {
             check(std::get<int64_t>(person->fields["processed"]) == 1);
             check(stats.cpp_action_plan_exec_count == 1);
             check(stats.cpp_action_plan_error_count == 0);
-            check(stats.condition_eval_us > 0);
+            check_equal(stats.expression_exec_count, 1u);
         }
 
         it("executes else-if branches through C++ action plan") {
