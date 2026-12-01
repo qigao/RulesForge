@@ -5,7 +5,7 @@
 
 // Helper function to correctly negate a constraint, with special handling for booleans.
 void negate_constraint(ParsedConstraint& c) {
-    logd("Negating constraint: {}.{} {} {}", c.left_binding.value_or("fact"), c.left_field, compare_op_str(c.op),
+    logd("Negating constraint: {}.{} {} {}", "fact", c.left_field, compare_op_str(c.op),
          c.right_literal ? to_string(*c.right_literal) : "RHS_VAR");
 
     if (c.op == CompareOp::None) {
@@ -16,7 +16,7 @@ void negate_constraint(ParsedConstraint& c) {
     } else {
         c.op = negate_compare_op(c.op);
     }
-    logd("  -> New constraint: {}.{} {} {}", c.left_binding.value_or("fact"), c.left_field, compare_op_str(c.op),
+    logd("  -> New constraint: {}.{} {} {}", "fact", c.left_field, compare_op_str(c.op),
          c.right_literal ? to_string(*c.right_literal) : "RHS_VAR");
 }
 
