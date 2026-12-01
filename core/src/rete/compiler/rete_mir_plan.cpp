@@ -1315,12 +1315,9 @@ private:
             case ExpressionDescriptor::ScalarOp::Variable: {
                 if (node.argument >= ast.variables->size()) return false;
                 auto const& var = (*ast.variables)[node.argument];
-                if (var.field != "this" || var.binding.size() <= 1 || var.binding[0] != '$') {
-                    return false;
-                }
-                std::string const field_name = var.binding.substr(1);
-                if (!is_simple_layout_field(field_name)) return false;
-                if (router_.layout->find_slot(field_name) < 0) return false;
+                auto const access = rete_detail::lower_lhs_variable(var, nullptr);
+                if (!is_simple_layout_field(access.field)) return false;
+                if (router_.layout->find_slot(access.field) < 0) return false;
                 guaranteed_double = false;
                 return true;
             }
@@ -1382,7 +1379,8 @@ private:
             }
             case ExpressionDescriptor::ScalarOp::Variable: {
                 auto const& var = (*ast.variables)[node.argument];
-                int32_t const slot_id = router_.layout->find_slot(var.binding.substr(1));
+                auto const access = rete_detail::lower_lhs_variable(var, nullptr);
+                int32_t const slot_id = router_.layout->find_slot(access.field);
                 auto is_f64 = MIR_new_label(ctx_);
                 auto is_i64 = MIR_new_label(ctx_);
                 auto is_u64 = MIR_new_label(ctx_);
@@ -2170,7 +2168,7 @@ private:
     };
 
     bool resolve_inline_var(ExpressionDescriptor::Variable const& var, ResolvedInlineVar& out) const {
-        auto access = rete_detail::lower_lhs_field(var.binding, var.field, bindings_, scalar_fields_);
+        auto access = rete_detail::lower_lhs_variable(var, bindings_, scalar_fields_);
         auto const* layout = access.token_depth ? layout_for_binding(var.binding) : right_layout_;
         if (!layout || !is_simple_layout_field(access.field)) return false;
         int32_t const slot = layout->find_slot(access.field);
@@ -2368,12 +2366,9 @@ void collect_alpha_tree_fields(ReteNode const* node, std::set<std::string>& fiel
             auto ast = c.right_arith_program->inspect_ast();
             if (ast.variables) {
                 for (auto const& var : *ast.variables) {
-                    if (var.field == "this" && var.binding.size() > 1 && var.binding[0] == '$') {
-                        std::string fname = var.binding.substr(1);
-                        if (is_simple_layout_field(fname)) {
-                            fields.insert(std::move(fname));
-                        }
-                    }
+                    auto const access = rete_detail::lower_lhs_variable(var, nullptr);
+                    if (is_simple_layout_field(access.field))
+                        fields.insert(access.field);
                 }
             }
         }
@@ -2416,6 +2411,10 @@ void collect_constraint_fields(
             auto ast = c.right_arith_program->inspect_ast();
             if (ast.variables) {
                 for (auto const& var : *ast.variables) {
+                    if (var.lhs_candidate_field) {
+                        add(right_fact_type, *var.lhs_candidate_field);
+                        continue;
+                    }
                     if (var.binding.size() <= 1 || var.binding[0] != '$') continue;
                     if (var.field == "this") {
                         add(right_fact_type, var.binding.substr(1));
