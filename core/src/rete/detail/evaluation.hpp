@@ -3,6 +3,8 @@
 #include "model/constraint_types.hpp"
 #include "model/token.hpp"
 #include "execution/runtime_predicate.hpp"
+#include "rete/compiler/lhs_access_plan.hpp"
+#include "model/parsed_eval.hpp"
 #include <algorithm>
 #include <iosfwd>
 #include <map>
@@ -36,11 +38,34 @@ bool evaluate_literal_membership(ParsedConstraint const& constraint, ConstraintV
 bool evaluate_temporal(TemporalOp op, int64_t lhs, int64_t rhs, int64_t window_ms);
 std::string trim_ascii_copy(std::string value);
 
-std::optional<ConstraintValue> evaluate_runtime_expression(
-    std::shared_ptr<ExpressionDescriptor> const& program, Fact const& fact,
-    Token const* token, std::map<std::string, int> const* bindings,
+// These lowerers are called only while constructing the immutable network.
+LhsFieldAccess lower_lhs_field(
+    std::string const& binding, std::string const& field,
+    std::map<std::string, int> const* bindings,
     std::map<std::string, std::string> const* scalar_fields = nullptr,
-    std::map<std::string, std::string> const* candidate_bindings = nullptr);
+    std::map<std::string, std::string> const* candidate_bindings = nullptr,
+    bool allow_candidate_field = true);
+LhsExpressionPlan lower_lhs_expression(
+    std::shared_ptr<ExpressionDescriptor> program,
+    std::map<std::string, int> const* bindings,
+    std::map<std::string, std::string> const* scalar_fields = nullptr,
+    std::map<std::string, std::string> const* candidate_bindings = nullptr,
+    bool allow_candidate_field = true);
+LhsArgumentPlan lower_lhs_argument(
+    ScalarArgument const& argument, std::map<std::string, int> const* bindings,
+    std::map<std::string, std::string> const* scalar_fields = nullptr,
+    std::map<std::string, std::string> const* candidate_bindings = nullptr,
+    bool allow_candidate_field = true);
+
+// A candidate is either selected explicitly or occupies the next token slot
+// during a join. A missing earlier slot never selects the candidate.
+Fact const* resolve_lhs_fact(Fact const* candidate, Token const* token, int depth) noexcept;
+std::optional<ConstraintValue> read_lhs_field(
+    LhsFieldAccess const& access, Fact const* candidate, Token const* token);
+std::optional<ConstraintValue> evaluate_lhs_expression(
+    LhsExpressionPlan const& plan, Fact const* candidate, Token const* token);
+std::optional<ConstraintValue> evaluate_lhs_argument(
+    LhsArgumentPlan const& plan, Fact const* candidate, Token const* token);
 
 bool alpha_constraint_affected(ParsedConstraint const& constraint, ModifiedFieldsHint const* fields);
 [[noreturn]] void throw_lhs_runtime_not_lowered(char const* feature);
