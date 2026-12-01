@@ -20,7 +20,7 @@
     // Temporal operators
     'after', 'before', 'coincides', 'during', 'within', 'of',
     // RHS actions & control flow
-    'insert', 'insertLogical', 'update', 'modify', 'retract', 'halt',
+    'insert', 'insertLogical', 'update', 'retract', 'halt',
     'setFocus', 'call', 'into', 'if', 'else', 'for', 'while',
     'switch', 'case', 'default', 'break', 'continue',
     // Misc keywords
