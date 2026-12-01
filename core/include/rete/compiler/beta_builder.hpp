@@ -22,7 +22,7 @@ public:
   std::shared_ptr<ReteNode> first_beta_node_in_chain;
   std::shared_ptr<ReteNode> build();
   std::map<std::string, int> const &get_bindings() const;
-  rulesforge::RhsBindingLayout get_rhs_bindings(std::vector<std::string> const& names) const;
+  rulesforge::RhsBindingLayout get_rhs_bindings(std::vector<rulesforge::BindingId> const& declarations) const;
 
 private:
   std::shared_ptr<ReteNode> create_node_for_pattern(ParsedPattern &pattern, int &pattern_depth);
@@ -47,7 +47,9 @@ private:
                     std::vector<std::shared_ptr<ReteNode>> parent_tails);
 
   void collect_inline_bindings(ConstraintNode const *node, int depth, std::string const &fact_type);
-  void register_pattern_fact_type(ParsedPattern const &pattern);
+  void register_binding(rulesforge::BindingId id, std::string const& name,
+                        std::string const& fact_type, int depth,
+                        std::string const& field = {});
 
   CompiledNetwork &network_;
   KnowledgeBase const &kb_;
@@ -55,6 +57,9 @@ private:
   bool is_query_build_;
   int parameter_count_;
   std::shared_ptr<ReteNode> last_node_;
+  std::map<rulesforge::BindingId, rulesforge::RhsBindingSlot> binding_slots_;
+  // Remaining predicate compiler metadata and the public named query API.
+  // They are not used to select declaration identities.
   std::map<std::string, int> binding_to_idx_;
   std::map<std::string, std::string> binding_to_fact_type_;
   std::map<std::string, std::string> inline_binding_to_field_;
