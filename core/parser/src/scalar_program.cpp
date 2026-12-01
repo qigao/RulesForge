@@ -125,6 +125,7 @@ private:
 template<class Reader>
 class Parser {
     Reader& reader_;
+    Descriptor::Scope scope_;
     Token token_;
     Syntax syntax_;
     size_t nesting_ = 0;
@@ -166,16 +167,15 @@ class Parser {
             default: return Operation::Compare;
         }
     }
-    size_t variable() {
+    size_t variable(std::string_view name, bool bound) {
         Descriptor::Variable access;
-        access.binding = token_.text;
-        access.name = access.binding;
-        next();
+        access.name = name;
+        if (bound) access.binding = name;
         while (token_.kind == Lexeme::Dot || token_.kind == Lexeme::SafeDot ||
                token_.kind == Lexeme::LeftIndex) {
             if (token_.kind == Lexeme::Dot || token_.kind == Lexeme::SafeDot) {
                 bool const safe = token_.kind == Lexeme::SafeDot;
-                if (safe && access.name == access.binding)
+                if (safe && bound && access.name == access.binding)
                     throw std::invalid_argument("Null-safe access requires an explicit field");
                 next();
                 if (token_.kind != Lexeme::Identifier)
@@ -198,11 +198,11 @@ class Parser {
             }
         }
         auto dot = access.name.find('.');
-        if (dot == std::string::npos && access.name.find('[') != std::string::npos)
+        if (bound && dot == std::string::npos && access.name.find('[') != std::string::npos)
             throw std::invalid_argument("Indexing requires an explicit scalar field");
-        access.field = dot == std::string::npos ? "this" : access.name.substr(dot + 1);
+        access.field = bound ? (dot == std::string::npos ? "this" : access.name.substr(dot + 1)) : access.name;
         access.path = parse_field_path(access.field);
-        access.unqualified_path = parse_field_path(access.binding.substr(1));
+        if (bound) access.unqualified_path = parse_field_path(access.binding.substr(1));
         size_t ordinal = 0;
         for (; ordinal < syntax_.names.size(); ++ordinal)
             if (syntax_.names[ordinal] == access.name) break;
@@ -223,7 +223,11 @@ class Parser {
             expect(Lexeme::Close);
             return index;
         }
-        if (token_.kind == Lexeme::Variable) return variable();
+        if (token_.kind == Lexeme::Variable) {
+            auto name = token_.text;
+            next();
+            return variable(name, true);
+        }
         if (token_.kind == Lexeme::Number) {
             auto number = parse_scalar_number(token_.text);
             if (!number) throw std::invalid_argument("Invalid scalar number");
@@ -243,6 +247,8 @@ class Parser {
         if (name == "false") return literal(false);
         if (name == "nil" || name == "null") return literal(NilValue{});
         if (name == "pi") return literal(3.14159265358979323846);
+        if (scope_ == Descriptor::Scope::CandidateFields && token_.kind != Lexeme::Open)
+            return variable(name, false);
         auto function = parse_scalar_function(name);
         expect(Lexeme::Open);
         std::array<size_t, 2> args{};
@@ -300,7 +306,8 @@ class Parser {
         return left;
     }
 public:
-    explicit Parser(Reader& reader) : reader_(reader) { next(); }
+    explicit Parser(Reader& reader, Descriptor::Scope scope = Descriptor::Scope::Lexical)
+        : reader_(reader), scope_(scope) { next(); }
     Syntax parse(bool require_end) {
         syntax_.root = expression(1);
         if (require_end && token_.kind != Lexeme::End)
@@ -697,9 +704,9 @@ std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile_required(std
 }
 
 ExpressionDescriptor::ScalarSyntax ExpressionDescriptor::parse_tokens(
-    std::span<RflToken const> tokens, size_t& consumed) {
+    std::span<RflToken const> tokens, size_t& consumed, Scope scope) {
     RflScalarReader reader(tokens, consumed);
-    auto syntax = Parser(reader).parse(false);
+    auto syntax = Parser(reader, scope).parse(false);
     // Keep diagnostic text only. No consumer parses this representation.
     for (size_t i = 0; i < consumed; ++i) {
         if (i) syntax.source.push_back(' ');
@@ -708,6 +715,17 @@ ExpressionDescriptor::ScalarSyntax ExpressionDescriptor::parse_tokens(
     if (syntax.source.size() > max_source_bytes)
         throw std::length_error("Scalar expression source limit exceeded");
     return syntax;
+}
+
+ScalarArgument ExpressionDescriptor::lower_argument(ScalarSyntax syntax) {
+    auto& root = syntax.nodes[syntax.root];
+    if (root.operation == ScalarOp::Literal)
+        return std::move(root.literal);
+    if (root.operation == ScalarOp::Variable) {
+        auto& variable = syntax.variables[root.argument];
+        return ScalarReference{std::move(variable.binding), std::move(variable.field)};
+    }
+    return compile_syntax(std::move(syntax));
 }
 
 std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile_syntax(ScalarSyntax syntax) {
