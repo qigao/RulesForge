@@ -6,7 +6,7 @@
 namespace rulesforge {
 
 // Semantic identity of an LHS binding; only a live fact is a mutation target.
-enum class BindingKind { Fact, Field, Derived };
+enum class BindingKind { Fact, Field, Aggregate, Element };
 
 using RhsBindingScope = std::map<std::string, BindingKind>;
 
