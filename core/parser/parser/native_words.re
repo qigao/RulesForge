@@ -1,6 +1,5 @@
 #include "model/constraint_types.hpp"
 #include "execution/scalar_function.hpp"
-#include "rhs_builtins.hpp"
 #include "decision_table_converter.hpp"
 #include <array>
 #include <cstring>
@@ -161,45 +160,6 @@ ScalarFunction parse_scalar_function(std::string_view s) {
         "fmod" { return accept(ScalarFunction::Fmod); }
         * { throw std::invalid_argument("Unknown parse_scalar_function: " + std::string(s)); }
         $ { throw std::invalid_argument("Unknown parse_scalar_function: " + std::string(s)); }
-    */
-}
-} // namespace rulesforge
-namespace rulesforge {
-bool is_rhs_builtin(std::string_view s) {
-    if (s.size() >= 64) { return false; }
-    // Views may end at any byte: provide the sentinel required by the DFA.
-    std::array<char, 64> buffer{};
-    if (!s.empty()) std::memcpy(buffer.data(), s.data(), s.size());
-    char const* YYCURSOR = buffer.data();
-    char const* YYLIMIT = buffer.data() + s.size();
-    [[maybe_unused]] char const* YYMARKER = YYCURSOR;
-    auto accept = [&](bool value) {
-        if (YYCURSOR != YYLIMIT) { return false; }
-        return value;
-    };
-    /*!re2c
-        re2c:define:YYCTYPE = char;
-        re2c:yyfill:enable = 0;
-        re2c:eof = 0;
-        "floor" { return accept(true); }
-        "ceil" { return accept(true); }
-        "abs" { return accept(true); }
-        "round" { return accept(true); }
-        "sqrt" { return accept(true); }
-        "sin" { return accept(true); }
-        "cos" { return accept(true); }
-        "tan" { return accept(true); }
-        "acos" { return accept(true); }
-        "asin" { return accept(true); }
-        "atan" { return accept(true); }
-        "log" { return accept(true); }
-        "exp" { return accept(true); }
-        "min" { return accept(true); }
-        "max" { return accept(true); }
-        "pow" { return accept(true); }
-        "fmod" { return accept(true); }
-        * { return false; }
-        $ { return false; }
     */
 }
 } // namespace rulesforge
