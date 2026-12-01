@@ -66,7 +66,7 @@ void print_rule_ast(ParsedRule const &rule) {
     }
   }
   std::cout << "--- THEN ---\n";
-  std::cout << indent(1) << rule.rhs_code << "\n";
+  std::cout << indent(1) << rule.compiled_actions.size() << " parsed action(s)\n";
   std::cout << "=================================================\n\n";
 }
 } // namespace DebugUtils
