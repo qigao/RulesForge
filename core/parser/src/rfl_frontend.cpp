@@ -612,7 +612,7 @@ std::string serialize_frontend_result_json(FrontendCompileResult const& result) 
             if (v > 0) {
                 out.push_back(',');
             }
-            append_json_string(out, en.values[v]);
+            append_json_string(out, en.values[v].name);
         }
         out.append("]}");
     }
