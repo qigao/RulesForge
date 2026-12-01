@@ -18,20 +18,12 @@ namespace {
 using scalar::Lexeme;
 using scalar::Token;
 using Descriptor = ExpressionDescriptor;
-enum class Operation { Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function };
-struct Node {
-    Operation operation;
-    size_t left = 0, right = 0, argument = 0, depth = 1;
-    ConstraintValue literal = NilValue{};
-};
-struct Syntax {
-    std::vector<Node> nodes;
-    std::vector<Descriptor::Variable> variables;
-    std::vector<std::string> names;
-    size_t root = 0;
-};
+using Operation = Descriptor::ScalarOp;
+using Node = Descriptor::ScalarNode;
+using Syntax = Descriptor::ScalarSyntax;
+} // namespace
 
-std::string decoded_string(std::string_view token) {
+std::string scalar::decode_string(std::string_view token) {
     auto raw = token.substr(1, token.size() - 2);
     OwnedText owner;
     size_t begin = 0;
@@ -53,12 +45,88 @@ std::string decoded_string(std::string_view token) {
     return std::string(owner.view());
 }
 
+namespace {
+
+// Adapt already-tokenized RFL to the scalar token vocabulary. The current
+// relational grammar still uses signed numeric tokens. Normalize these into
+// unary/binary minus plus magnitude here until its grammar migration; do not
+// scan or reconstruct expression source.
+class RflScalarReader {
+public:
+    RflScalarReader(std::span<RflToken const> tokens, size_t& position)
+        : tokens_(tokens), position_(position) {}
+
+    Token next() {
+        position_ = cursor_;
+        auto const& raw = tokens_[cursor_];
+        if (signed_tail_) {
+            signed_tail_ = false;
+            ++cursor_;
+            return {Lexeme::Number, raw.text.substr(1)};
+        }
+        if (raw.type == TokenType::TK_EOF) return {Lexeme::End, {}};
+        // Charge raw expression tokens, not unrelated tokens later in the rule.
+        if (raw.text.size() > Descriptor::max_source_bytes - bytes_)
+            throw std::length_error("Scalar expression source limit exceeded");
+        bytes_ += raw.text.size();
+        if ((raw.type == TokenType::TK_INTEGER || raw.type == TokenType::TK_DOUBLE)
+            && raw.text.starts_with("-")) {
+            signed_tail_ = true;
+            return {Lexeme::Minus, raw.text.substr(0, 1)};
+        }
+        ++cursor_;
+        auto emit = [&](Lexeme kind) { return Token{kind, raw.text}; };
+        switch (raw.type) {
+            case TokenType::TK_INTEGER:
+            case TokenType::TK_DOUBLE: return emit(Lexeme::Number);
+            case TokenType::TK_STRING: return emit(Lexeme::String);
+            case TokenType::TK_VARIABLE: return emit(Lexeme::Variable);
+            case TokenType::TK_IDENTIFIER: return emit(Lexeme::Identifier);
+            case TokenType::TK_TRUE: return {Lexeme::Identifier, "true"};
+            case TokenType::TK_FALSE: return {Lexeme::Identifier, "false"};
+            case TokenType::TK_PLUS: return emit(Lexeme::Plus);
+            case TokenType::TK_MINUS: return emit(Lexeme::Minus);
+            case TokenType::TK_STAR: return emit(Lexeme::Star);
+            case TokenType::TK_SLASH: return emit(Lexeme::Slash);
+            case TokenType::TK_BANG: return emit(Lexeme::Not);
+            case TokenType::TK_AND_AND:
+                return emit(raw.text == "&&" ? Lexeme::And : Lexeme::Identifier);
+            case TokenType::TK_OR_OR: return emit(Lexeme::Or);
+            case TokenType::TK_EQ: return emit(Lexeme::EQ);
+            case TokenType::TK_NE: return emit(Lexeme::NE);
+            case TokenType::TK_GT: return emit(Lexeme::GT);
+            case TokenType::TK_GE: return emit(Lexeme::GE);
+            case TokenType::TK_LT: return emit(Lexeme::LT);
+            case TokenType::TK_LE: return emit(Lexeme::LE);
+            case TokenType::TK_LPAREN: return emit(Lexeme::Open);
+            case TokenType::TK_RPAREN: return emit(Lexeme::Close);
+            case TokenType::TK_COMMA: return emit(Lexeme::Comma);
+            case TokenType::TK_DOT: return emit(Lexeme::Dot);
+            case TokenType::TK_LBRACKET: return emit(Lexeme::LeftIndex);
+            case TokenType::TK_RBRACKET: return emit(Lexeme::RightIndex);
+            default:
+                // Existing LHS words can be contextual field identifiers.
+                if (raw.type >= TokenType::TK_RULE && raw.type <= TokenType::TK_LENGTH
+                    && raw.text.find('-') == std::string_view::npos)
+                    return emit(Lexeme::Identifier);
+                return emit(Lexeme::Invalid);
+        }
+    }
+
+private:
+    std::span<RflToken const> tokens_;
+    size_t& position_;
+    size_t cursor_ = 0, bytes_ = 0;
+    bool signed_tail_ = false;
+};
+
+template<class Reader>
 class Parser {
-    scalar::Lexer lexer_;
+    Reader& reader_;
     Token token_;
     Syntax syntax_;
     size_t nesting_ = 0;
-    void next() { token_ = lexer_.next(); }
+    void next() { token_ = reader_.next(); }
     void expect(Lexeme kind) {
         if (token_.kind != kind) throw std::invalid_argument("Unexpected scalar expression token");
         next();
@@ -110,9 +178,15 @@ class Parser {
                 next();
             } else {
                 next();
-                if (token_.kind != Lexeme::Number && token_.kind != Lexeme::String)
+                access.name.append("[");
+                bool negative = token_.kind == Lexeme::Minus;
+                if (negative) {
+                    access.name.append("-");
+                    next();
+                }
+                if (token_.kind != Lexeme::Number && (negative || token_.kind != Lexeme::String))
                     throw std::invalid_argument("Expected scalar field index");
-                access.name.append("[").append(token_.text).append("]");
+                access.name.append(token_.text).append("]");
                 next();
                 expect(Lexeme::RightIndex);
             }
@@ -151,7 +225,7 @@ class Parser {
             return literal(std::move(*number));
         }
         if (token_.kind == Lexeme::String) {
-            auto value = decoded_string(token_.text);
+            auto value = scalar::decode_string(token_.text);
             next();
             return literal(std::move(value));
         }
@@ -220,10 +294,10 @@ class Parser {
         return left;
     }
 public:
-    explicit Parser(std::string const& source) : lexer_(source) { next(); }
-    Syntax parse() {
+    explicit Parser(Reader& reader) : reader_(reader) { next(); }
+    Syntax parse(bool require_end) {
         syntax_.root = expression(1);
-        if (token_.kind != Lexeme::End)
+        if (require_end && token_.kind != Lexeme::End)
             throw std::invalid_argument("Trailing scalar expression input");
         return std::move(syntax_);
     }
@@ -595,13 +669,12 @@ public:
 } // namespace
 
 struct ExpressionDescriptor::Impl {
-    std::string original_expr;
     Syntax syntax;
     MirOwner owner;
     using Entry = int64_t (*)(Frame*);
     Entry entry;
-    explicit Impl(std::string source)
-        : original_expr(std::move(source)), syntax(Parser(original_expr).parse()) {
+    explicit Impl(Syntax parsed)
+        : syntax(std::move(parsed)) {
         Generator generator(owner, syntax);
         entry = reinterpret_cast<Entry>(generator.generate());
         if (!entry) throw std::runtime_error("MIR failed to generate scalar expression");
@@ -611,7 +684,28 @@ ExpressionDescriptor::ExpressionDescriptor(std::shared_ptr<Impl> impl) : impl_(s
 std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile_required(std::string const& source) {
     if (source.empty()) throw std::invalid_argument("Empty expression");
     if (source.size() > max_source_bytes) throw std::length_error("Scalar expression source limit exceeded");
-    auto impl = std::make_shared<Impl>(source);
+    scalar::Lexer lexer(source);
+    auto syntax = Parser(lexer).parse(true);
+    syntax.source = source;
+    return compile_syntax(std::move(syntax));
+}
+
+ExpressionDescriptor::ScalarSyntax ExpressionDescriptor::parse_tokens(
+    std::span<RflToken const> tokens, size_t& consumed) {
+    RflScalarReader reader(tokens, consumed);
+    auto syntax = Parser(reader).parse(false);
+    // Keep diagnostic text only. No consumer parses this representation.
+    for (size_t i = 0; i < consumed; ++i) {
+        if (i) syntax.source.push_back(' ');
+        syntax.source.append(tokens[i].text);
+    }
+    if (syntax.source.size() > max_source_bytes)
+        throw std::length_error("Scalar expression source limit exceeded");
+    return syntax;
+}
+
+std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile_syntax(ScalarSyntax syntax) {
+    auto impl = std::make_shared<Impl>(std::move(syntax));
     return std::shared_ptr<ExpressionDescriptor>(new ExpressionDescriptor(std::move(impl)));
 }
 std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile(std::string const& source,
@@ -626,7 +720,7 @@ std::shared_ptr<ExpressionDescriptor> ExpressionDescriptor::compile(std::string 
     }
 }
 std::vector<std::string> const& ExpressionDescriptor::variables() const { return impl_->syntax.names; }
-std::string const& ExpressionDescriptor::expression_string() const { return impl_->original_expr; }
+std::string const& ExpressionDescriptor::expression_string() const { return impl_->syntax.source; }
 ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
     ScalarAstView view;
     view.variables = &impl_->syntax.variables;
@@ -634,7 +728,7 @@ ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
     view.nodes.reserve(impl_->syntax.nodes.size());
     for (auto const& n : impl_->syntax.nodes) {
         ScalarNodeView nv;
-        nv.op = static_cast<ScalarOp>(static_cast<uint8_t>(n.operation));
+        nv.op = n.operation;
         nv.left = n.left;
         nv.right = n.right;
         nv.argument = n.argument;
