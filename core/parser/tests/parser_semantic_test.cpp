@@ -102,11 +102,22 @@ suite("Semantic Analysis") {
         check(result.success);
         check(result.state.parsed_rules.size() == 1u);
         if (!result.success || result.state.parsed_rules.size() != 1u) return;
-        auto const& actions = result.state.parsed_rules[0].compiled_actions;
+        auto const& rule = result.state.parsed_rules[0];
+        auto const& actions = rule.compiled_actions;
         check(actions.size() == 1u);
         if (actions.size() != 1u) return;
         check(actions[0].target_var == "$a");
         check(actions[0].assignments[0].var_ref == "$b.value");
+        check(rule.rhs_binding_names.size() == 2u);
+        if (rule.rhs_binding_names.size() != 2u) return;
+        check(rule.rhs_binding_names[0] == "$a");
+        check(rule.rhs_binding_names[1] == "$b");
+        check(actions[0].target_address.source == rulesforge::BindingSource::Match);
+        check(actions[0].target_address.id == 0u);
+        auto const& reference = actions[0].assignments[0];
+        check(reference.ref_address.source == rulesforge::BindingSource::Match);
+        check(reference.ref_address.id == 1u);
+        check(reference.ref_field == "value");
     }
 
     it("rejects CALL result shadowing a binding from only one OR branch") {
