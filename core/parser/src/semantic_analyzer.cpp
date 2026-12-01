@@ -558,8 +558,33 @@ void SemanticAnalyzer::build_schema()
     {
       enum_decl.enum_name = enum_decl.source_package + "." + enum_decl.enum_name;
     }
+    bool const imported = enum_decl.annotations.contains("schema_source");
+    if (!imported) {
+      auto const underlying = parse_field_type(enum_decl.underlying_type);
+      if (underlying != FT_Int && underlying != FT_Long && underlying != FT_UInt64) {
+        add_error(enum_decl.pos, "Enum '" + enum_decl.enum_name +
+            "' requires an int, long or uint64 underlying type.");
+      } else {
+        enum_decl.underlying_type = underlying == FT_Int ? "int" :
+            (underlying == FT_Long ? "long" : "uint64");
+        for (std::size_t i = 0; i < enum_decl.values.size(); ++i) {
+          enum_decl.values[i].value = underlying == FT_UInt64
+              ? EnumNumericValue{static_cast<uint64_t>(i)}
+              : EnumNumericValue{static_cast<int64_t>(i)};
+        }
+      }
+    }
+    if (enum_decl.values.empty())
+      add_error(enum_decl.pos, "Enum '" + enum_decl.enum_name + "' has no members.");
+    std::unordered_set<std::string> member_names;
+    for (auto const& member : enum_decl.values) {
+      if (!member_names.insert(member.name).second)
+        add_error(enum_decl.pos, "Duplicate enum member '" + member.name +
+            "' in '" + enum_decl.enum_name + "'.");
+    }
     logd("  -> Enum '{}': {} values", enum_decl.enum_name, enum_decl.values.size());
-    type_schemas_[enum_decl.enum_name] = nullptr; // Enum, not a record.
+    if (!type_schemas_.emplace(enum_decl.enum_name, nullptr).second)
+      add_error(enum_decl.pos, "Duplicate enum type '" + enum_decl.enum_name + "'.");
   }
 }
 
