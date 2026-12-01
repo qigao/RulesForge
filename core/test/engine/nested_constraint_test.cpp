@@ -82,6 +82,38 @@ suite("Declared nested scalar constraint admission") {
     check_equal(session->execute_query("Missing").size(), 1u);
     session->retract_fact(row);
     check_equal(session->execute_query("Temporal").size(), 0u);
+
+    // A new right fact with the old key must not see stale left buckets
+    // after the enclosing owner changes its indexed leaf.
+    auto next = std::make_shared<Fact>();
+    next->type = "Snapshot";
+    next->fields["metrics"] = metrics(true, 123, 60);
+    next->fields["expected"] = int64_t{123};
+    next->fields["deadline"] = int64_t{125};
+    session->add_fact(next);
+    check_equal(session->execute_query("Direct").size(), 1u);
+    session->update_fact(request, [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 40);
+    });
+    check_equal(session->execute_query("Direct").size(), 0u);
+    session->update_fact(next.get(), [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 60);
+        value.fields["expected"] = int64_t{124};
+    });
+    check_equal(session->execute_query("Direct").size(), 1u);
+
+    // Removal of a key must retract the admitted match, and restoring it
+    // must produce exactly one match, not a duplicate stale bucket entry.
+    session->update_fact(next.get(), [](Fact& value) {
+        value.fields.erase("metrics");
+    });
+    check_equal(session->execute_query("Direct").size(), 0u);
+    session->update_fact(next.get(), [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 60);
+    });
+    check_equal(session->execute_query("Direct").size(), 1u);
+    session->retract_fact(next);
+    check_equal(session->execute_query("Direct").size(), 0u);
   }
 
   it("reads a nested collection alias through its pre-lowered unnest source path") {
