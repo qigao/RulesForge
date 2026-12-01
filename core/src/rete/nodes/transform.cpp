@@ -235,7 +235,7 @@ AccumulateNode::AccumulateNode(IAccumulator const* prototype, ParsedAccumulate&&
             *accumulate_info.argument);
         value_argument_ = lower_lhs_argument(*accumulate_info.argument, &binding_to_token_idx,
             computed ? &accumulate_info.inline_binding_to_field : nullptr,
-            computed ? &accumulate_info.source_bindings : nullptr, false);
+            computed ? &accumulate_info.source_bindings : nullptr);
     }
 }
 
@@ -715,11 +715,11 @@ EvalNode::EvalNode(rulesforge::ParsedEval eval,
         arguments_.reserve(call->arguments.size());
         for (auto const& argument : call->arguments)
             arguments_.push_back(lower_lhs_argument(argument, &bindings,
-                &scalar_binding_fields, nullptr, false));
+                &scalar_binding_fields));
     } else {
         expression_ = lower_lhs_expression(
             std::get<std::shared_ptr<ExpressionDescriptor>>(std::move(eval.body)),
-            &bindings, &scalar_binding_fields, nullptr, false);
+            &bindings, &scalar_binding_fields);
     }
 }
 
