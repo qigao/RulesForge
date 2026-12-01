@@ -84,27 +84,9 @@ private:
 
 class EvalNode : public ReteNode {
 public:
-  struct EvalRuntimeArgument {
-    enum class Kind : uint8_t {
-      Variable,
-      Literal,
-      NumericExpression,
-    };
-
-    Kind kind = Kind::Variable;
-    std::string text;
-    ConstraintValue literal = NilValue{};
-    std::size_t expression_id = 0;
-    std::shared_ptr<rulesforge::ExpressionDescriptor> program;
-  };
-
   static constexpr NodeKind Kind = NodeKind::Eval;
-  EvalNode() : ReteNode(NodeKind::Eval) {}
-  EvalNode(std::string expression, std::map<std::string, int> bindings,
-           std::map<std::string, std::string> scalar_binding_fields,
-           std::optional<rulesforge::RuntimePredicateRef> eval_runtime_predicate = std::nullopt,
-           std::vector<std::string> eval_runtime_variables = {},
-           std::vector<EvalRuntimeArgument> runtime_arguments = {});
+  EvalNode(rulesforge::ParsedEval eval, std::map<std::string, int> bindings,
+           std::map<std::string, std::string> scalar_binding_fields);
   void left_activate(StatefulSession &session, Token const &token) override;
 
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
@@ -119,14 +101,12 @@ private:
   };
 
   // Immutable config
-  std::string expression;
-  std::shared_ptr<rulesforge::ExpressionDescriptor> expression_program_;
+  rulesforge::ParsedEval eval_;
   std::map<std::string, int> binding_to_token_idx;
   std::map<std::string, std::string> scalar_binding_to_field;
-  std::unordered_map<std::string, EvalResolvedVar> resolved_vars_;
+  // The entry at an argument index is used only for a reference argument.
+  std::vector<EvalResolvedVar> resolved_vars_;
   std::optional<rulesforge::RuntimePredicateRef> eval_runtime_predicate_;
-  std::vector<std::string> eval_runtime_variables_;
-  std::vector<EvalRuntimeArgument> runtime_arguments_;
 };
 
 class WindowNode : public ReteNode {
