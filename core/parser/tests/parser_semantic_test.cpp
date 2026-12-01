@@ -85,6 +85,46 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("rejects invalid collection receivers and declared element or key types") {
+        std::string const declarations = R"(
+            declare Bag names: List<String> counts: Set<int> lookup: Map<String, int> end
+            declare Probe label: String amount: int end
+        )";
+        for (auto const* condition : {
+                "Bag(names contains 7)",
+                "Bag(counts contains \"seven\")",
+                "Bag(lookup containsKey 7)",
+                "Bag(names containsKey \"a\")",
+                "Bag(lookup contains \"a\")",
+                "$b: Bag() Probe(amount memberOf $b.names)",
+                "$p: Probe() Bag(counts not contains $p.label)",
+                "$p: Probe() Bag(lookup not containsKey $p.amount)",
+                "$p: Probe() Probe(label memberOf $p.label)"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + condition + " then halt end");
+            check(!result.success);
+            check(result.errors.size() == 1u);
+            if (result.errors.size() == 1u)
+                check(result.errors[0].message.find("incompatible") != std::string::npos);
+        }
+    }
+
+    it("admits typed collection predicates with literal, computed and bound operands") {
+        auto result = run_semantic_analysis(R"(
+            declare Bag names: List<String> counts: Set<int> lookup: Map<String, int> end
+            declare Probe label: String amount: int end
+            rule "Valid" when
+                $b: Bag(names contains "a", counts contains (1 + 2),
+                        lookup containsKey "a")
+                $p: Probe(label memberOf $b.names, amount not memberOf $b.counts)
+                Bag(names not contains $p.label, lookup not containsKey $p.label)
+            then halt end
+        )");
+        check(result.success);
+        check(result.errors.empty());
+    }
+
     it("rejects invalid string, bit-mask and timestamp predicate operand types") {
         std::string const declarations = R"(
             declare Event label: String flags: long timestamp: long rate: double active: boolean payload: Object end
