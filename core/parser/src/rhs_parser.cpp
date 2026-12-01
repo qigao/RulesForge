@@ -19,11 +19,9 @@ namespace rulesforge {
 // Parser Implementation
 // ============================================================================
 
-RhsParser::Parser::Parser(std::string const &input,
-                          std::map<std::string, int> const &bindings,
-                          std::unordered_set<std::string> const &globals)
-    : lexer_(input), bindings_(bindings), globals_(globals) {
-  current_ = lexer_.next();
+RhsParser::Parser::Parser(std::span<RflToken const> tokens)
+    : stream_(tokens) {
+  current_ = stream_.next();
 }
 
 bool RhsParser::Parser::match(Token::Type type) {
@@ -38,7 +36,7 @@ bool RhsParser::Parser::check(Token::Type type) { return current_.type == type; 
 
 RhsParser::Token RhsParser::Parser::advance() {
   Token prev = current_;
-  current_ = lexer_.next();
+  current_ = stream_.next();
   return prev;
 }
 
@@ -51,45 +49,10 @@ RhsParser::Token RhsParser::Parser::consume(Token::Type type, std::string const 
 
 void RhsParser::Parser::error(std::string const &message) {
   if (!had_error_) {
-    error_ = "Line " + std::to_string(current_.line) + ", column " +
-             std::to_string(current_.column) + ": " +
-             (current_.type == Token::TOK_ERROR ? std::string(current_.text) : message);
+    error_ = {.line = current_.line, .column = current_.column,
+              .message = current_.type == Token::TOK_ERROR ? std::string(current_.text) : message};
     had_error_ = true;
   }
-}
-
-bool RhsParser::Parser::is_fact_binding_available(std::string const& name) const {
-  return bindings_.find(name) != bindings_.end()
-      || local_bindings_.find(name) != local_bindings_.end();
-}
-
-bool RhsParser::Parser::is_value_source_available(std::string const& name) const {
-  return is_fact_binding_available(name)
-      || result_bindings_.contains(name)
-      || globals_.find(name) != globals_.end();
-}
-
-bool RhsParser::Parser::validate_value_source_ref(std::string const& ref) {
-  if (ref.empty() || ref[0] != '$') {
-    return true;
-  }
-
-  size_t const dot_pos = ref.find('.');
-  std::string const base = dot_pos == std::string::npos ? ref : ref.substr(0, dot_pos);
-  if (!is_value_source_available(base)) {
-    error("RHS uses undeclared variable '" + base + "'");
-    return false;
-  }
-  return true;
-}
-
-bool RhsParser::Parser::validate_expression_sources(rulesforge::ExpressionDescriptor const& expression) {
-  for (auto const& variable : expression.variables()) {
-    if (!validate_value_source_ref(variable)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 std::vector<CompiledAction> RhsParser::Parser::parse() {
@@ -140,16 +103,16 @@ CompiledAction RhsParser::Parser::parse_action() {
 }
 
 std::vector<CompiledAction> RhsParser::Parser::parse_scoped_actions() {
-  auto outer = result_bindings_;
   std::vector<CompiledAction> actions;
   while (!check(Token::TOK_RBRACE) && !check(Token::TOK_END) && !had_error_)
     actions.push_back(parse_action());
-  result_bindings_ = std::move(outer);
   return actions;
 }
 
 CompiledAction RhsParser::Parser::parse_call() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::CALL;
   advance();
   action.script_binding = consume(Token::TOK_STRING, "Expected quoted script binding after call").text;
@@ -159,8 +122,6 @@ CompiledAction RhsParser::Parser::parse_call() {
     do {
       auto value = parse_value();
       if (value.numeric_expr) error("CALL arguments must be literals or typed value references");
-      if (value.type == RhsValueType::VAR_REF && value.var_ref.find('.') == std::string::npos
-          && is_fact_binding_available(value.var_ref)) error("CALL requires explicit fact fields");
       action.script_arguments.push_back(std::move(value));
     } while (!had_error_ && match(Token::TOK_COMMA));
   }
@@ -168,21 +129,18 @@ CompiledAction RhsParser::Parser::parse_call() {
   auto into = consume(Token::TOK_IDENTIFIER, "Expected 'into' after CALL arguments");
   if (into.text != "into") error("Expected 'into' after CALL arguments");
   action.script_result_var = consume(Token::TOK_VARIABLE, "Expected result variable after into").text;
-  if (is_value_source_available(action.script_result_var)) error("CALL result shadows an existing binding");
-  result_bindings_.insert(action.script_result_var);
   return action;
 }
 
 CompiledAction RhsParser::Parser::parse_update() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::UPDATE;
 
   advance(); // consume 'update'
   Token var = consume(Token::TOK_VARIABLE, "Expected variable after 'update'");
   action.target_var = var.text;
-  if (!var.text.empty() && !is_fact_binding_available(action.target_var)) {
-    error("RHS uses undeclared variable '" + action.target_var + "'");
-  }
 
   consume(Token::TOK_LBRACE, "Expected '{' after variable");
   action.assignments = parse_field_assignments();
@@ -193,6 +151,8 @@ CompiledAction RhsParser::Parser::parse_update() {
 
 CompiledAction RhsParser::Parser::parse_insert() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::INSERT;
 
   advance(); // consume 'insert'
@@ -208,6 +168,8 @@ CompiledAction RhsParser::Parser::parse_insert() {
 
 CompiledAction RhsParser::Parser::parse_insert_logical() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::INSERT_LOGICAL;
 
   advance(); // consume 'insertLogical'
@@ -223,22 +185,22 @@ CompiledAction RhsParser::Parser::parse_insert_logical() {
 
 CompiledAction RhsParser::Parser::parse_retract() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::RETRACT;
 
   advance(); // consume 'retract'
   Token var = consume(Token::TOK_VARIABLE, "Expected variable after 'retract'");
   action.target_var = var.text;
 
-  // Validate that the variable is declared in LHS bindings
-  if (!var.text.empty() && !is_fact_binding_available(action.target_var)) {
-    error("RHS uses undeclared variable '" + action.target_var + "'");
-  }
 
   return action;
 }
 
 CompiledAction RhsParser::Parser::parse_halt() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::HALT;
   advance(); // consume 'halt'
   return action;
@@ -246,6 +208,8 @@ CompiledAction RhsParser::Parser::parse_halt() {
 
 CompiledAction RhsParser::Parser::parse_set_focus() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::SET_FOCUS;
 
   advance(); // consume 'setFocus'
@@ -259,6 +223,8 @@ CompiledAction RhsParser::Parser::parse_set_focus() {
 
 CompiledAction RhsParser::Parser::parse_if() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::IF;
 
   advance(); // consume 'if'
@@ -271,7 +237,6 @@ CompiledAction RhsParser::Parser::parse_if() {
     error("Failed to compile IF condition: " + compile_error);
     return action;
   }
-  validate_expression_sources(*action.condition);
 
   consume(Token::TOK_LBRACE, "Expected '{' after if condition");
 
@@ -296,13 +261,14 @@ CompiledAction RhsParser::Parser::parse_if() {
 
 CompiledAction RhsParser::Parser::parse_for() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::FOR;
 
   advance(); // consume 'for'
 
   Token iter_var = consume(Token::TOK_VARIABLE, "Expected iteration variable after 'for'");
   action.iter_var = iter_var.text;
-  if (result_bindings_.contains(action.iter_var)) error("FOR variable shadows a CALL result");
 
   consume(Token::TOK_IN, "Expected 'in' after iteration variable");
 
@@ -311,15 +277,9 @@ CompiledAction RhsParser::Parser::parse_for() {
     advance(); // consume '('
     Token first = consume(Token::TOK_VARIABLE, "Expected variable in list");
     action.iter_source_list.emplace_back(first.text);
-    if (!first.text.empty() && !is_fact_binding_available(action.iter_source_list.back())) {
-      error("RHS uses undeclared variable '" + action.iter_source_list.back() + "'");
-    }
     while (match(Token::TOK_COMMA)) {
       Token var = consume(Token::TOK_VARIABLE, "Expected variable in list");
       action.iter_source_list.emplace_back(var.text);
-      if (!var.text.empty() && !is_fact_binding_available(action.iter_source_list.back())) {
-        error("RHS uses undeclared variable '" + action.iter_source_list.back() + "'");
-      }
     }
     consume(Token::TOK_RPAREN, "Expected ')' after variable list");
   } else if (check(Token::TOK_VARIABLE)) {
@@ -327,9 +287,6 @@ CompiledAction RhsParser::Parser::parse_for() {
     // Or field form: for $item in $var.field { ... }
     Token source_var = advance();
     action.iter_source_var = source_var.text;
-    if (!source_var.text.empty() && !is_value_source_available(action.iter_source_var)) {
-      error("RHS uses undeclared variable '" + action.iter_source_var + "'");
-    }
     if (match(Token::TOK_DOT)) {
       Token field = consume(Token::TOK_IDENTIFIER, "Expected field name after '.'");
       action.iter_source_field = field.text;
@@ -342,12 +299,7 @@ CompiledAction RhsParser::Parser::parse_for() {
   consume(Token::TOK_LBRACE, "Expected '{' after for header");
 
   // Parse body actions
-  bool const inserted_local_binding = !action.iter_var.empty()
-      && local_bindings_.insert(action.iter_var).second;
   action.body_actions = parse_scoped_actions();
-  if (inserted_local_binding) {
-    local_bindings_.erase(action.iter_var);
-  }
   consume(Token::TOK_RBRACE, "Expected '}' after for body");
 
   return action;
@@ -355,6 +307,8 @@ CompiledAction RhsParser::Parser::parse_for() {
 
 CompiledAction RhsParser::Parser::parse_while() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::WHILE;
 
   advance(); // consume 'while'
@@ -367,7 +321,6 @@ CompiledAction RhsParser::Parser::parse_while() {
     error("Failed to compile WHILE condition: " + compile_error);
     return action;
   }
-  validate_expression_sources(*action.condition);
 
   consume(Token::TOK_LBRACE, "Expected '{' after while condition");
 
@@ -380,6 +333,8 @@ CompiledAction RhsParser::Parser::parse_while() {
 
 CompiledAction RhsParser::Parser::parse_switch() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::SWITCH;
 
   advance(); // consume 'switch'
@@ -392,7 +347,6 @@ CompiledAction RhsParser::Parser::parse_switch() {
     error("Failed to compile SWITCH expression: " + compile_error);
     return action;
   }
-  validate_expression_sources(*action.switch_expr);
 
   consume(Token::TOK_LBRACE, "Expected '{' after switch expression");
 
@@ -410,7 +364,6 @@ CompiledAction RhsParser::Parser::parse_switch() {
         error("Failed to compile CASE value: " + compile_error);
         return action;
       }
-      validate_expression_sources(*sc.value);
 
       consume(Token::TOK_LBRACE, "Expected '{' after case value");
 
@@ -447,6 +400,8 @@ CompiledAction RhsParser::Parser::parse_switch() {
 
 CompiledAction RhsParser::Parser::parse_break() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::BREAK;
   advance(); // consume 'break'
   return action;
@@ -454,6 +409,8 @@ CompiledAction RhsParser::Parser::parse_break() {
 
 CompiledAction RhsParser::Parser::parse_continue() {
   CompiledAction action;
+  action.source_line = current_.line;
+  action.source_column = current_.column;
   action.type = RhsActionType::CONTINUE;
   advance(); // consume 'continue'
   return action;
@@ -480,7 +437,7 @@ std::vector<FieldAssignment> RhsParser::Parser::parse_field_assignments() {
 FieldAssignment RhsParser::Parser::parse_value() {
   FieldAssignment assign;
 
-  if (check(Token::TOK_IDENTIFIER) && lexer_.peek().type == Token::TOK_LPAREN
+  if (check(Token::TOK_IDENTIFIER) && stream_.peek().type == Token::TOK_LPAREN
       && !is_rhs_builtin(current_.text)) {
     error("External function calls are not supported in RHS assignments: " + std::string(current_.text));
     return assign;
@@ -504,7 +461,7 @@ FieldAssignment RhsParser::Parser::parse_value() {
     assign.has_precomputed_literal = true;
     assign.precomputed_literal = false;
     advance();
-  } else if (check(Token::TOK_IDENTIFIER) && lexer_.peek().type != Token::TOK_DOT &&
+  } else if (check(Token::TOK_IDENTIFIER) && stream_.peek().type != Token::TOK_DOT &&
              std::all_of(current_.text.begin(), current_.text.end(), [](unsigned char ch) {
                return std::isupper(ch) || std::isdigit(ch) || ch == '_';
              })) {
@@ -542,7 +499,6 @@ FieldAssignment RhsParser::Parser::parse_value() {
     if (!expr.empty() && expr[0] == '$' && expr.find_first_of("+-*/><!=") == std::string::npos) {
       assign.type = RhsValueType::VAR_REF;
       assign.var_ref = expr;
-      validate_value_source_ref(assign.var_ref);
     } else {
       // Compile as numeric expression
       assign.type = RhsValueType::NUMERIC;
@@ -550,9 +506,6 @@ FieldAssignment RhsParser::Parser::parse_value() {
       assign.numeric_expr = ExpressionDescriptor::compile(expr, &compile_error);
       if (!assign.numeric_expr) {
         error("Failed to compile expression '" + expr + "': " + compile_error);
-      }
-      if (assign.numeric_expr) {
-        validate_expression_sources(*assign.numeric_expr);
       }
     }
   }
@@ -742,18 +695,10 @@ std::string RhsParser::Parser::parse_term() {
 // ============================================================================
 
 std::vector<CompiledAction> RhsParser::parse(
-    std::string const &rhs_code,
-    std::map<std::string, int> const &bindings,
-    std::string *error_out,
-    std::unordered_set<std::string> const &globals) {
-
-  Parser parser(rhs_code, bindings, globals);
+    std::span<RflToken const> tokens, StructuredError& error) {
+  Parser parser(tokens);
   auto actions = parser.parse();
-
-  if (actions.empty() && error_out) {
-    *error_out = parser.error();
-  }
-
+  error = parser.error();
   return actions;
 }
 
