@@ -149,22 +149,17 @@ void StatefulSession::ensure_consistent_for_mutation(char const* operation) cons
         operation + ".");
 }
 
-void StatefulSession::validate_fact_for_insert(Fact const& fact, bool require_named_enums) const {
-    if (!schema_validator_ || (validation_mode_ == ValidationMode::None && !require_named_enums)) {
+void StatefulSession::validate_fact_for_insert(Fact const& fact) const {
+    if (!schema_validator_ || validation_mode_ == ValidationMode::None) {
         return;
     }
 
-    auto const scope = validation_mode_ == ValidationMode::None
-        ? SchemaValidator::Scope::NamedEnums : SchemaValidator::Scope::AllFields;
-    auto errors = schema_validator_->validate(fact, scope);
+    auto errors = schema_validator_->validate(fact);
     if (errors.empty()) {
         return;
     }
 
-    if (validation_mode_ == ValidationMode::Strict ||
-        (require_named_enums && std::any_of(errors.begin(), errors.end(), [](ValidationError const& error) {
-            return error.named_enum_mismatch;
-        }))) {
+    if (validation_mode_ == ValidationMode::Strict) {
         throw SchemaValidationException(std::move(errors));
     }
 
@@ -205,11 +200,13 @@ void StatefulSession::add_rhs_fact(Fact* fact) {
     add_fact_impl(fact, true);
 }
 
-void StatefulSession::add_fact_impl(Fact* fact, bool require_named_enums) {
+void StatefulSession::add_fact_impl(Fact* fact, bool from_rule) {
     if (!fact) return;
     ensure_consistent_for_mutation("adding facts");
     fact->type = canonicalize_fact_type_name(fact->type);
-    validate_fact_for_insert(*fact, require_named_enums);
+    if (!from_rule || !schema_validator_->prepare_rhs_insert(*fact)) {
+        validate_fact_for_insert(*fact);
+    }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
 
     if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
@@ -918,18 +915,9 @@ Fact* StatefulSession::create_fact(std::string const& type) {
     return fact;
 }
 
-std::optional<FieldType> StatefulSession::get_declared_field_type(std::string const& fact_type,
-                                                                  std::string_view field_name) const {
-    if (!schema_validator_) {
-        return std::nullopt;
-    }
-    return schema_validator_->get_field_type(fact_type, field_name);
-}
-
-std::optional<FieldType> StatefulSession::validate_rhs_update(std::string const& fact_type,
-                                                              std::string_view field_name,
-                                                              ConstraintValue const& value) const {
-    return schema_validator_->validate_rhs_update(fact_type, field_name, value);
+void StatefulSession::prepare_rhs_update(Fact const& fact, std::string_view field_name,
+                                        ConstraintValue& value) const {
+    schema_validator_->prepare_rhs_update(fact, field_name, value);
 }
 
 void StatefulSession::addListener(std::shared_ptr<IEngineListener> listener) {

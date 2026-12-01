@@ -88,7 +88,7 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_AND_AND:          return TOK_AND_AND;
         case TokenType::TK_OR_OR:            return TOK_OR_OR;
         case TokenType::TK_BANG:             return TOK_BANG;
-        case TokenType::TK_BANG_DOT:         return TOK_BANG_DOT;
+        case TokenType::TK_OPTIONAL_DOT:         return TOK_OPTIONAL_DOT;
         case TokenType::TK_LPAREN:           return TOK_LPAREN;
         case TokenType::TK_RPAREN:           return TOK_RPAREN;
         case TokenType::TK_LBRACKET:         return TOK_LBRACKET;

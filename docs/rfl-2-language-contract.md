@@ -249,10 +249,11 @@ The compiler and fact validator share the type model's named enum traversal.
 Explicit dynamic arguments can defer the corresponding types to execution.
 
 The RHS executor prepares all update assignments against the pre-action fact
-state. The session checks proposed values against the destination enum
-declarations before the executor writes changed fields and propagates once.
-The session applies the same named enum checks to rule-created facts before
-working-memory insertion and logical justification. The validator borrows the
+state. The session checks proposed values against their declared types before
+the executor writes changed fields and propagates once. The same validator
+prepares rule-created facts before working-memory insertion and logical
+justification. A double assigned to a signed integer must be integral and
+in range. The validator borrows the
 existing declarations and proposed values for each check. A failure reaches
 the RHS transaction owner with the destination field and any nested collection
 position. The existing snapshots and insertion records restore earlier changes.

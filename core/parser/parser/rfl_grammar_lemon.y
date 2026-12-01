@@ -869,8 +869,8 @@ field_ref(A) ::= THIS. { A = new std::string("this"); }
 field_ref(A) ::= field_ref(B) DOT IDENTIFIER(N). {
     A = B; A->append("."); A->append(N.as_sv());
 }
-field_ref(A) ::= field_ref(B) BANG_DOT IDENTIFIER(N). {
-    A = B; A->append("!."); A->append(N.as_sv());
+field_ref(A) ::= field_ref(B) OPTIONAL_DOT IDENTIFIER(N). {
+    A = B; A->append("?."); A->append(N.as_sv());
 }
 field_ref(A) ::= field_ref(B) LBRACKET INTEGER(I) RBRACKET. {
     A = B; A->append("["); A->append(I.as_sv()); A->append("]");

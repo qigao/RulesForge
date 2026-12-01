@@ -73,12 +73,9 @@ public:
 
     // P1-002: Factory for facts to be used in RHS
     virtual Fact* create_fact(std::string const& type) = 0;
-    virtual std::optional<FieldType> get_declared_field_type(std::string const& fact_type,
-                                                             std::string_view field_name) const = 0;
-    // Check the proposed enum value before writing an update and return the type for coercion.
-    virtual std::optional<FieldType> validate_rhs_update(std::string const& fact_type,
-                                                         std::string_view field_name,
-                                                         ConstraintValue const& value) const = 0;
+    // Normalize and check a proposed value before an update changes the fact.
+    virtual void prepare_rhs_update(Fact const& fact, std::string_view field_name,
+                                    ConstraintValue& value) const = 0;
 
     // P1 FIX: rfl.halt() support
     virtual void halt() = 0;

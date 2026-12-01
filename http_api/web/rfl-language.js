@@ -150,7 +150,7 @@
       functions: RFL_FUNCTIONS,
       operators: [
         '==', '!=', '>=', '<=', '>', '<',
-        '&&', '||', '!', '!.', ':=', '.*',
+        '&&', '||', '!', '?.', ':=', '.*',
         '+', '-', '*', '/', '='
       ],
       symbols: /[=><!~?:&|+\-*\/\^%\.]+/,
@@ -348,8 +348,8 @@
         const symbols = typeof getSymbols === 'function' ? (getSymbols() || {}) : {};
         const suggestions = [];
 
-        // If typing after `$var.` or `$var!.`, suggest fields from all known declarations
-        if (/\$[a-zA-Z_]\w*!?\.\w*$/.test(linePrefix)) {
+        // If typing after `$var.` or `$var?.`, suggest fields from all known declarations
+        if (/\$[a-zA-Z_]\w*\??\.\w*$/.test(linePrefix)) {
           const seen = new Set();
           for (const decl of (symbols.declarations || [])) {
             for (const f of (decl.fields || [])) {

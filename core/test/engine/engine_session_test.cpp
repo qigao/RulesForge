@@ -837,6 +837,49 @@ suite("Engine Session") {
             }
         }
 
+        it("requires exact integer assignment for all rule writes") {
+            for (auto const* action : {"update $target", "insert Target", "insertLogical Target"}) {
+                for (auto mode : {ValidationMode::None, ValidationMode::Warn, ValidationMode::Strict}) {
+                    TestFixture fixture;
+                    fixture.build_session(std::string(R"(
+                        declare Input number: int end
+                        declare Target value: int end
+                        rule "Assignment" when
+                            $target: Target(value == 0)
+                            $input: Input()
+                        then
+                    )") + action + R"( { value = $input.number / 2 }
+                        end
+                        query "Converted" $result: Target(value == 4) end
+                    )");
+                    fixture.session->set_validation_mode(mode);
+                    auto* target = fixture.session->create_fact("Target");
+                    target->fields["value"] = int64_t{0};
+                    fixture.session->add_fact(target);
+                    auto* input = fixture.session->create_fact("Input");
+                    input->fields["number"] = int64_t{7};
+                    fixture.session->add_fact(input);
+
+                    check_throws_with(fixture.session->fire_all_rules(),
+                                      "field 'value': Type mismatch - expected 'int', got 'double'");
+                    check_true(fixture.session->is_consistent());
+                    check_equal(fixture.session->get_fact_count(), 2u);
+                    check_equal(std::get<int64_t>(target->fields["value"]), int64_t{0});
+                    fixture.session->retract_fact(input);
+
+                    auto* exact = fixture.session->create_fact("Input");
+                    exact->fields["number"] = int64_t{8};
+                    fixture.session->add_fact(exact);
+                    check_equal(fixture.session->fire_all_rules(1), 1);
+                    auto converted = fixture.session->execute_query("Converted");
+                    check_equal(converted.size(), 1u);
+                    auto result = converted.single().get("$result");
+                    check_true(result.has_value());
+                    check_equal(std::get<int64_t>((*result)->fields["value"]), int64_t{4});
+                }
+            }
+        }
+
         it("rolls back update when rhs insert fails in strict mode") {
             TestFixture fixture;
             fixture.build_session(R"(
@@ -954,18 +997,19 @@ suite("Engine Session") {
                 when
                     $p : Person(name == "Alice")
                 then
-                    update $p { age = $p.age / 7 }
+                    update $p { name = "Diana" }
                     retract $p
                     insert Audit { code = $p.age / 7 }
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
+            fixture.session->set_validation_mode(ValidationMode::None);
 
             auto person = std::make_shared<Fact>();
             person->type = "Person";
             person->fields["name"] = std::string("Alice");
-            person->fields["age"] = static_cast<int64_t>(30);
+            person->fields["age"] = 30.5;
             fixture.session->add_fact(person);
+            fixture.session->set_validation_mode(ValidationMode::Strict);
 
             bool fire_threw = false;
             try {

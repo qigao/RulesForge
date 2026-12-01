@@ -723,6 +723,17 @@ suite("Semantic Analysis") {
         check(result.state.parsed_rules[1].compiled_actions.size() == 1u);
     }
 
+    it("accepts the canonical optional path and rejects the retired spelling") {
+        std::string const prefix = "declare Payload flag: bool end\n"
+                                   "declare Input payload: Payload end\n"
+                                   "rule \"Optional\" when Input(payload";
+        std::string const suffix = "flag == nil) then halt end\n";
+        check(run_semantic_analysis(prefix + "?." + suffix).success);
+        auto legacy = run_semantic_analysis(prefix + "!." + suffix);
+        check(!legacy.success);
+        check(!legacy.errors.empty());
+    }
+
     it("points duplicate RHS field assignments at the second field name") {
         for (auto const* action : {"update $item", "insert Item", "insertLogical Item"}) {
             auto result = run_semantic_analysis(
