@@ -39,7 +39,8 @@ std::string trim_ascii_copy(std::string value);
 std::optional<ConstraintValue> evaluate_runtime_expression(
     std::shared_ptr<ExpressionDescriptor> const& program, Fact const& fact,
     Token const* token, std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields = nullptr);
+    std::map<std::string, std::string> const* scalar_fields = nullptr,
+    std::map<std::string, std::string> const* candidate_bindings = nullptr);
 
 bool alpha_constraint_affected(ParsedConstraint const& constraint, ModifiedFieldsHint const* fields);
 [[noreturn]] void throw_lhs_runtime_not_lowered(char const* feature);
