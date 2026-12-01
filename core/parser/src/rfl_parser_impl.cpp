@@ -5,6 +5,8 @@
 #include "eval_parser.hpp"
 #include "expression_descriptor.hpp"
 #include <stdexcept>
+#include <optional>
+#include <utility>
 
 // Lemon-generated rulesforge/parser interface (compiled as C++ via LANGUAGE CXX)
 // %extra_context passes ctx at alloc time, not per-parse call.
@@ -120,6 +122,73 @@ static int token_type_to_lemon_id(enum TokenType t) {
     return 0;
 }
 
+namespace {
+using Descriptor = rulesforge::ExpressionDescriptor;
+
+bool is_comparison(TokenType type) {
+    switch (type) {
+        case TokenType::TK_EQ: case TokenType::TK_NE:
+        case TokenType::TK_GT: case TokenType::TK_LT:
+        case TokenType::TK_GE: case TokenType::TK_LE:
+        case TokenType::TK_CONTAINS: case TokenType::TK_CONTAINS_KEY:
+        case TokenType::TK_MATCHES: case TokenType::TK_STARTS_WITH:
+        case TokenType::TK_ENDS_WITH: case TokenType::TK_LENGTH_IS:
+        case TokenType::TK_MEMBER_OF: return true;
+        default: return false;
+    }
+}
+
+bool ends_operand(TokenType type) {
+    switch (type) {
+        case TokenType::TK_COMMA: case TokenType::TK_RPAREN:
+        case TokenType::TK_AND_AND: case TokenType::TK_OR_OR: case TokenType::TK_OR:
+        case TokenType::TK_THEN: case TokenType::TK_END: case TokenType::TK_EOF:
+            return true;
+        default: return false;
+    }
+}
+
+// Unqualified and qualified symbolic literals are currently the enum spelling.
+// Admit them as an explicit grammar alternative, not by interpreting strings
+// as variables or retrying failed scalar expressions.
+bool is_name(TokenType type) {
+    return type == TokenType::TK_IDENTIFIER || type == TokenType::TK_THIS ||
+           type == TokenType::TK_BINARY || type == TokenType::TK_CODEC;
+}
+
+ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size_t& position) {
+    ParsedConstraint operand;
+    if (is_name(tokens.front().type) && tokens.front().text != "pi" &&
+        tokens.front().text != "null") {
+        size_t i = 1;
+        std::string name(tokens.front().text);
+        while (tokens[i].type == TokenType::TK_DOT && is_name(tokens[i + 1].type)) {
+            name.append(".").append(tokens[i + 1].text);
+            i += 2;
+        }
+        if (tokens[i].type == TokenType::TK_EOF) {
+            position = i;
+            operand.right_literal = std::move(name);
+            return operand;
+        }
+    }
+
+    auto syntax = Descriptor::parse_tokens(tokens, position);
+    if (tokens[position].type != TokenType::TK_EOF)
+        throw std::invalid_argument("Unexpected token after comparison operand");
+    auto& root = syntax.nodes[syntax.root];
+    if (root.operation == Descriptor::ScalarOp::Literal) {
+        operand.right_literal = std::move(root.literal);
+    } else if (root.operation == Descriptor::ScalarOp::Variable) {
+        auto const& variable = syntax.variables[root.argument];
+        operand.right_bound_field = {variable.binding, variable.field};
+    } else {
+        operand.right_arith_program = Descriptor::compile_syntax(std::move(syntax));
+    }
+    return operand;
+}
+} // namespace
+
 parser_state rfl_parse_lemon(std::string_view input,
                              std::string const& source_name,
                              std::vector<StructuredError>& out_errors) {
@@ -129,8 +198,16 @@ parser_state rfl_parse_lemon(std::string_view input,
     RflLexer lexer(input, source_name);
     void* parser = RflParseAlloc(malloc, &ctx);
 
+    // Only rule/query conditions admit comparison operands. In declarations,
+    // LT/GT remain generic-type delimiters owned by the Lemon grammar.
+    bool in_conditions = false;
+    std::optional<RflToken> pending;
     for (;;) {
-        RflToken tok = lexer.next_token();
+        RflToken tok = pending ? *std::exchange(pending, std::nullopt) : lexer.next_token();
+        if (tok.type == TokenType::TK_WHEN || tok.type == TokenType::TK_QUERY)
+            in_conditions = true;
+        else if (tok.type == TokenType::TK_THEN || tok.type == TokenType::TK_END)
+            in_conditions = false;
 
         if (tok.type == TokenType::TK_ERROR) {
             ctx.add_error(tok.line, tok.column,
@@ -145,6 +222,61 @@ parser_state rfl_parse_lemon(std::string_view input,
         }
         RflLemonToken ltok{tok.text.data(), tok.text.size(), tok.line, tok.column, 0};
         RflParse(parser, lemon_id, ltok);
+
+        if (in_conditions && is_comparison(tok.type) && !ctx.failed) {
+            std::vector<RflToken> operand;
+            std::vector<TokenType> closing;
+            size_t bytes = 0;
+            for (;;) {
+                auto const part = lexer.next_token();
+                if (closing.empty() && ends_operand(part.type)) {
+                    pending = part;
+                    operand.push_back({TokenType::TK_EOF, {}, part.line, part.column});
+                    break;
+                }
+                if (part.type == TokenType::TK_ERROR || part.type == TokenType::TK_EOF ||
+                    part.type == TokenType::TK_THEN || part.type == TokenType::TK_END) {
+                    ctx.add_error(part.line, part.column, "Invalid or unterminated comparison operand");
+                    ctx.failed = true;
+                    break;
+                }
+                switch (part.type) {
+                    case TokenType::TK_LPAREN: closing.push_back(TokenType::TK_RPAREN); break;
+                    case TokenType::TK_LBRACKET: closing.push_back(TokenType::TK_RBRACKET); break;
+                    case TokenType::TK_RPAREN:
+                    case TokenType::TK_RBRACKET:
+                        if (closing.empty() || closing.back() != part.type) {
+                            ctx.add_error(part.line, part.column, "Mismatched comparison operand delimiter");
+                            ctx.failed = true;
+                        } else closing.pop_back();
+                        break;
+                    default: break;
+                }
+                if (ctx.failed) break;
+                if (part.text.size() > Descriptor::max_source_bytes - bytes) {
+                    ctx.add_error(part.line, part.column, "Comparison operand source limit exceeded");
+                    ctx.failed = true;
+                    break;
+                }
+                bytes += part.text.size();
+                operand.push_back(part);
+            }
+            if (ctx.failed) break;
+            size_t position = 0;
+            try {
+                auto parsed = parse_comparison_operand(operand, position);
+                size_t const index = ctx.comparison_operands.size();
+                ctx.comparison_operands.push_back(std::move(parsed));
+                auto const& start = operand.front();
+                RflParse(parser, TOK_COMPARISON_OPERAND,
+                    {ltok.text, ltok.text_len, start.line, start.column, index});
+            } catch (std::logic_error const& error) {
+                auto const& at = operand[position];
+                ctx.add_error(at.line, at.column, error.what());
+                ctx.failed = true;
+                break;
+            }
+        }
 
         if (tok.type == TokenType::TK_EVAL && !ctx.failed) {
             // The expression parser consumes the actual tokens, not grammar-generated

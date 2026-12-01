@@ -4,6 +4,17 @@
 using namespace rulesforge;
 
 suite("ExpressionDescriptor") {
+    it("identifies scalar programs structurally without diagnostic source spelling") {
+        auto a = ExpressionDescriptor::compile_required("$x - 1.0");
+        auto b = ExpressionDescriptor::compile_required("$x-1.0");
+        auto c = ExpressionDescriptor::compile_required("$x-1");
+        auto d = ExpressionDescriptor::compile_required("$y-1.0");
+        check(a->structurally_equal(*b));
+        check_equal(a->structural_hash(), b->structural_hash());
+        check(!a->structurally_equal(*c));
+        check(!a->structurally_equal(*d));
+    }
+
 
     group("Expression descriptor") {
         it("preserves simple arithmetic expression text") {

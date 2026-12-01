@@ -11,6 +11,8 @@
 #include "rfl_parser_impl.hpp"
 #include "rfl_token.hpp"
 #include "execution/scalar_function.hpp"
+#include "scalar_lexer.hpp"
+#include <stdexcept>
 #include <cassert>
 #include <limits>
 #include <string>
@@ -163,50 +165,24 @@ static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& t
     return val * mult;
 }
 
-// Helper: set RHS value on a ParsedConstraint from a ConstraintValue
-static void set_rhs_value(ParsedConstraint& c, ConstraintValue const& v) {
-    if (std::holds_alternative<std::string>(v)) {
-        std::string const& s = std::get<std::string>(v);
-        if (!s.empty() && s[0] == '$') {
-            if (s.find_first_of("+-*/") != std::string::npos) {
-                c.right_arith_expr = s;
-            } else {
-                size_t dot_pos = s.find('.');
-                if (dot_pos != std::string::npos) {
-                    c.right_bound_field = {s.substr(0, dot_pos), s.substr(dot_pos + 1)};
-                } else {
-                    c.right_bound_field = {s, "this"};
-                }
-            }
-        } else {
-            c.right_literal = v;
-        }
+// Field references are grammar nodes, never inferred from quoted strings.
+static void set_rhs_field(ParsedConstraint& c, std::string const& name) {
+    if (!name.empty() && name.front() == '$') {
+        auto const dot = name.find('.');
+        c.right_bound_field = {name.substr(0, dot),
+            dot == std::string::npos ? "this" : name.substr(dot + 1)};
     } else {
-        c.right_literal = v;
+        c.right_literal = name;
     }
 }
 
-static ConstraintNode* arithmetic_constraint(RflParserContext* ctx, std::string* field,
-    CompareOp* op, ConstraintValue* left, std::string* right, char operation) {
-    auto result = std::make_unique<ConstraintNode>(NodeType::LEAF);
-    std::unique_ptr<std::string> field_owner(field), right_owner(right);
-    std::unique_ptr<CompareOp> op_owner(op);
-    std::unique_ptr<ConstraintValue> left_owner(left);
-    result->constraint.left_field = std::move(*field);
-    result->constraint.op = *op;
-    std::string expression;
-    if (auto text = std::get_if<std::string>(left)) expression = *text;
-    else if (auto integer = std::get_if<int64_t>(left)) expression = std::to_string(*integer);
-    else if (auto number = std::get_if<double>(left)) {
-        char buffer[64];
-        auto [end, status] = std::to_chars(buffer, buffer + sizeof buffer, *number);
-        if (status != std::errc{}) ctx->add_error(0, 0, "Cannot represent arithmetic literal");
-        else expression.assign(buffer, end);
-    } else ctx->add_error(0, 0, "Arithmetic operand must be numeric or a field reference");
-    expression.append(" ").push_back(operation);
-    expression.append(" ").append(*right);
-    result->constraint.right_arith_expr = std::move(expression);
-    return result.release();
+static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const& token) {
+    try {
+        return rulesforge::scalar::decode_string(token.as_sv());
+    } catch (std::logic_error const& error) {
+        ctx->add_error(token.line, token.column, error.what());
+        return NilValue{};
+    }
 }
 } // end %include
 
@@ -782,87 +758,33 @@ constraint_item(A) ::= HAS_FLAG LPAREN field_ref(F) COMMA primary_expr_val(V) RP
     A = new ConstraintNode(NodeType::LEAF);
     A->constraint.left_field = *F;
     A->constraint.op = CompareOp::HasFlag;
-    set_rhs_value(A->constraint, *V);
+    A->constraint.right_literal = std::move(*V);
+    delete F; delete V;
+}
+constraint_item(A) ::= HAS_FLAG LPAREN field_ref(F) COMMA field_ref(V) RPAREN. {
+    A = new ConstraintNode(NodeType::LEAF);
+    A->constraint.left_field = *F;
+    A->constraint.op = CompareOp::HasFlag;
+    set_rhs_field(A->constraint, *V);
     delete F; delete V;
 }
 
-// Relational with inline binding: $v : field cmp_op value
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) primary_expr_val(V). [EQ] {
+// Comparison operands have already been parsed from the original token stream.
+// Simple literals and references retain their direct RETE representation.
+constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) COMPARISON_OPERAND(V). {
     A = new ConstraintNode(NodeType::LEAF);
+    A->constraint = std::move(ctx->comparison_operands[V.payload_index]);
     A->constraint.field_binding = VB.as_string();
-    A->constraint.left_field = *F;
+    A->constraint.left_field = std::move(*F);
     A->constraint.op = *OP;
-    set_rhs_value(A->constraint, *V);
-    delete F; delete OP; delete V;
-}
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) LPAREN arith_expr_str(E) RPAREN. {
-    A = new ConstraintNode(NodeType::LEAF);
-    A->constraint.field_binding = VB.as_string();
-    A->constraint.left_field = *F;
-    A->constraint.op = *OP;
-    A->constraint.right_arith_expr = *E;
-    delete F; delete OP; delete E;
-}
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) IDENTIFIER(FN) LPAREN RPAREN. {
-    A = new ConstraintNode(NodeType::LEAF);
-    A->constraint.field_binding = VB.as_string();
-    A->constraint.left_field = *F;
-    A->constraint.op = *OP;
-    A->constraint.right_arith_expr = FN.as_string() + "()";
     delete F; delete OP;
 }
-
-// Relational without inline binding
-constraint_item(A) ::= field_ref(F) cmp_op(OP) primary_expr_val(V). [EQ] {
+constraint_item(A) ::= field_ref(F) cmp_op(OP) COMPARISON_OPERAND(V). {
     A = new ConstraintNode(NodeType::LEAF);
-    A->constraint.left_field = *F;
+    A->constraint = std::move(ctx->comparison_operands[V.payload_index]);
+    A->constraint.left_field = std::move(*F);
     A->constraint.op = *OP;
-    set_rhs_value(A->constraint, *V);
-    delete F; delete OP; delete V;
-}
-constraint_item(A) ::= field_ref(F) cmp_op(OP) LPAREN arith_expr_str(E) RPAREN. {
-    A = new ConstraintNode(NodeType::LEAF);
-    A->constraint.left_field = *F;
-    A->constraint.op = *OP;
-    A->constraint.right_arith_expr = *E;
-    delete F; delete OP; delete E;
-}
-constraint_item(A) ::= field_ref(F) cmp_op(OP) IDENTIFIER(FN) LPAREN RPAREN. {
-    A = new ConstraintNode(NodeType::LEAF);
-    A->constraint.left_field = *F;
-    A->constraint.op = *OP;
-    A->constraint.right_arith_expr = FN.as_string() + "()";
     delete F; delete OP;
-}
-
-// In clause: field in (values) / field not in (values)
-constraint_item(A) ::= field_ref(F) cmp_op(OP) primary_expr_val(L) PLUS arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '+');
-}
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) primary_expr_val(L) PLUS arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '+');
-    A->constraint.field_binding = VB.as_string();
-}
-constraint_item(A) ::= field_ref(F) cmp_op(OP) primary_expr_val(L) MINUS arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '-');
-}
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) primary_expr_val(L) MINUS arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '-');
-    A->constraint.field_binding = VB.as_string();
-}
-constraint_item(A) ::= field_ref(F) cmp_op(OP) primary_expr_val(L) STAR arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '*');
-}
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) primary_expr_val(L) STAR arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '*');
-    A->constraint.field_binding = VB.as_string();
-}
-constraint_item(A) ::= field_ref(F) cmp_op(OP) primary_expr_val(L) SLASH arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '/');
-}
-constraint_item(A) ::= VARIABLE(VB) COLON field_ref(F) cmp_op(OP) primary_expr_val(L) SLASH arith_expr_str(R). [EQ] {
-    A = arithmetic_constraint(ctx, F, OP, L, R, '/');
-    A->constraint.field_binding = VB.as_string();
 }
 
 constraint_item(A) ::= field_ref(F) IN LPAREN value_list(VL) RPAREN. {
@@ -945,80 +867,25 @@ field_ref(A) ::= field_ref(B) LBRACKET STRING(S) RBRACKET. {
 // --- Primary expression value ---
 primary_expr_val(A) ::= INTEGER(T). { A = new ConstraintValue(parse_int(ctx, T)); }
 primary_expr_val(A) ::= DOUBLE(T). { A = new ConstraintValue(parse_dbl(ctx, T)); }
-primary_expr_val(A) ::= STRING(T). { A = new ConstraintValue(strip_quotes(T.as_sv())); }
+primary_expr_val(A) ::= STRING(T). { A = new ConstraintValue(decode_literal(ctx, T)); }
 primary_expr_val(A) ::= TRUE. { A = new ConstraintValue(true); }
 primary_expr_val(A) ::= FALSE. { A = new ConstraintValue(false); }
 primary_expr_val(A) ::= NIL. { A = new ConstraintValue(NilValue{}); }
-primary_expr_val(A) ::= field_ref(F). {
-    // Could be a bound field reference ($var.field) or a plain field name
-    std::string const& s = *F;
-    if (!s.empty() && s[0] == '$') {
-        size_t dot_pos = s.find('.');
-        if (dot_pos != std::string::npos) {
-            // It's a bound field reference — store as string for now,
-            // the caller (set_rhs_value) will parse it
-            A = new ConstraintValue(s);
-        } else {
-            // Bare variable like $p → refers to whole fact
-            A = new ConstraintValue(s);
-        }
-    } else {
-        A = new ConstraintValue(s);
-    }
-    delete F;
-}
-// --- Arithmetic expression (as string for arith_expr support) ---
-%type arith_expr_str { std::string* }
-%destructor arith_expr_str { delete $$; }
-
-arith_expr_str(A) ::= field_ref(F). { A = F; }
-arith_expr_str(A) ::= INTEGER(T). { A = new std::string(T.as_string()); }
-arith_expr_str(A) ::= DOUBLE(T). { A = new std::string(T.as_string()); }
-arith_expr_str(A) ::= LPAREN arith_expr_str(E) RPAREN. {
-    A = new std::string("(");
-    A->append(*E);
-    A->append(")");
-    delete E;
-}
-arith_expr_str(A) ::= IDENTIFIER(FN) LPAREN RPAREN. {
-    A = new std::string(FN.as_string());
-    A->append("()");
-}
-arith_expr_str(A) ::= IDENTIFIER(FN) LPAREN arith_expr_str(E) RPAREN. {
-    A = new std::string(FN.as_string());
-    A->append("(");
-    A->append(*E);
-    A->append(")");
-    delete E;
-}
-arith_expr_str(A) ::= IDENTIFIER(FN) LPAREN arith_expr_str(L) COMMA arith_expr_str(R) RPAREN. {
-    A = new std::string(FN.as_string());
-    A->append("(");
-    A->append(*L);
-    A->append(", ");
-    A->append(*R);
-    A->append(")");
-    delete L;
-    delete R;
-}
-arith_expr_str(A) ::= arith_expr_str(L) PLUS arith_expr_str(R). {
-    A = L; A->append(" + "); A->append(*R); delete R;
-}
-arith_expr_str(A) ::= arith_expr_str(L) MINUS arith_expr_str(R). {
-    A = L; A->append(" - "); A->append(*R); delete R;
-}
-arith_expr_str(A) ::= arith_expr_str(L) STAR arith_expr_str(R). {
-    A = L; A->append(" * "); A->append(*R); delete R;
-}
-arith_expr_str(A) ::= arith_expr_str(L) SLASH arith_expr_str(R). {
-    A = L; A->append(" / "); A->append(*R); delete R;
-}
-
 // --- Value list for IN clause ---
 value_list(A) ::= primary_expr_val(V). {
     A = new std::vector<ConstraintValue>();
     A->push_back(std::move(*V));
     delete V;
+}
+value_list(A) ::= field_ref(F). {
+    A = new std::vector<ConstraintValue>();
+    A->emplace_back(std::move(*F));
+    delete F;
+}
+value_list(A) ::= value_list(B) COMMA field_ref(F). {
+    A = B;
+    A->emplace_back(std::move(*F));
+    delete F;
 }
 value_list(A) ::= value_list(B) COMMA primary_expr_val(V). {
     A = B;

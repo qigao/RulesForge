@@ -144,44 +144,27 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
           constraint.right_bound_field = *info.source_field_of_binding;
         }
       }
-    } else if (constraint.right_literal
-               && std::holds_alternative<std::string>(
-                   *constraint.right_literal))
-    {
-      // This handles cases where a binding was parsed as a literal string,
-      // e.g., "field == $p"
-      auto const& potential_binding =
-          std::get<std::string>(*constraint.right_literal);
-      if (potential_binding.rfind('$', 0) == 0) {
-        auto it = existing_symbols.find(potential_binding);
-        bool found_in_existing = (it != existing_symbols.end());
-
-        if (!found_in_existing) {
-          it = new_symbols.find(potential_binding);
-        }
-
-        if (found_in_existing || it != new_symbols.end()) {
-          constraint.right_bound_field = {{potential_binding, "this"}};
-          constraint.right_literal = std::nullopt;
-
-          // Now that we've converted it, run the alias-check logic again.
-          SymbolInfo const& info = it->second;
-          if (info.source_field_of_binding) {
-            constraint.right_bound_field = *info.source_field_of_binding;
-          }
-        } else {
-           analyzer.add_error(pos,
-                             "In rule '" + rule.name
-                                 + "', constraint uses undeclared binding '"
-                                 + potential_binding + "'.");
-        }
-      }
     }
 
-    // LHS arithmetic constraints are lowered by the runtime evaluator; semantic analysis
-    // preserves the source expression and lets backend lowering decide support.
-    if (constraint.right_arith_expr.has_value() && !constraint.right_arith_expr->empty()) {
-      logd("  -> Preserved runtime constraint expression: {}", *constraint.right_arith_expr);
+    if (constraint.right_arith_program) {
+      auto const& schemas = analyzer.get_type_schemas();
+      auto const schema = schemas.find(fact_type);
+      auto ast = constraint.right_arith_program->inspect_ast();
+      for (auto const& variable : *ast.variables) {
+        if (existing_symbols.contains(variable.binding) ||
+            new_symbols.contains(variable.binding)) {
+          continue;
+        }
+        // In the current constraint dialect, a bare $field may denote a
+        // field of the candidate. Admit only fields declared in its schema.
+        // A qualified $binding.field must always have a lexical binding.
+        if (variable.name == variable.binding && schema != schemas.end() &&
+            schema->second.contains(variable.binding.substr(1))) {
+          continue;
+        }
+        analyzer.add_error(pos, "In rule '" + rule.name +
+            "', constraint uses undeclared binding '" + variable.binding + "'.");
+      }
     }
   } else {
     for (auto const& child : node->children) {

@@ -1,4 +1,5 @@
 #include "model/constraint_types.hpp"
+#include "expression_descriptor.hpp"
 #include <sstream>
 
 // --- TypeParameter copy operations ---
@@ -27,7 +28,6 @@ ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
       right_bound_field(other.right_bound_field),
       right_value_list(other.right_value_list),
       temporal_constraint(other.temporal_constraint),
-      right_arith_expr(other.right_arith_expr),
       right_arith_program(other.right_arith_program),
       cached_left_field_path(other.cached_left_field_path),
       cached_right_field_path(other.cached_right_field_path)
@@ -44,7 +44,6 @@ ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
         right_bound_field = other.right_bound_field;
         right_value_list = other.right_value_list;
         temporal_constraint = other.temporal_constraint;
-        right_arith_expr = other.right_arith_expr;
         right_arith_program = other.right_arith_program;
         cached_left_field_path = other.cached_left_field_path;
         cached_right_field_path = other.cached_right_field_path;
@@ -61,7 +60,10 @@ bool ParsedConstraint::operator==(ParsedConstraint const& other) const {
     if (right_literal != other.right_literal) return false;
     if (right_bound_field != other.right_bound_field) return false;
     if (right_value_list != other.right_value_list) return false;
-    if (right_arith_expr != other.right_arith_expr) return false;
+    if (static_cast<bool>(right_arith_program) != static_cast<bool>(other.right_arith_program))
+        return false;
+    if (right_arith_program && !right_arith_program->structurally_equal(*other.right_arith_program))
+        return false;
 
     // Check temporal constraints
     bool this_has_temp = temporal_constraint.has_value();
@@ -101,6 +103,8 @@ std::string constraint_to_string(ParsedConstraint const& c) {
         oss << c.right_bound_field->first << "." << c.right_bound_field->second;
     } else if (c.right_literal) {
         oss << to_string(*c.right_literal);
+    } else if (c.right_arith_program) {
+        oss << c.right_arith_program->expression_string();
     }
     return oss.str();
 }

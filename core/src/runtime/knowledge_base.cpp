@@ -248,16 +248,8 @@ std::optional<bool> KnowledgeBase::run_native_predicate(
 void KnowledgeBase::build(parser_state&& state) {
     logd("KnowledgeBase::build -> Building from rulesforge/parser state with {} rules.", state.parsed_rules.size());
     this->parser_state_ = std::move(state);
-    // Lower all constraint sources before copying into shared network nodes.
-    auto lower_constraints = [&](auto const& self, ConstraintNode* root) -> void {
-        if (!root) return;
-        if (root->constraint.right_arith_expr)
-            root->constraint.right_arith_program = rulesforge::ExpressionDescriptor::compile_required(
-                *root->constraint.right_arith_expr);
-        for (auto& child : root->children) self(self, child.get());
-    };
+    // Aggregate expressions are migrated in DSL.3c; constraints are already compiled.
     auto lower_pattern = [&](auto const& self, ParsedPattern& pattern) -> void {
-        lower_constraints(lower_constraints, pattern.constraint_root.get());
         if (auto* accumulate = std::get_if<ParsedAccumulate>(&pattern.source)) {
             if (accumulate->uses_runtime_value_expression)
                 accumulate->value_program = rulesforge::ExpressionDescriptor::compile_required(accumulate->field);
@@ -358,24 +350,6 @@ void KnowledgeBase::build(parser_state&& state) {
 }
 
 namespace {
-bool expression_references_binding(std::string const& expression) {
-    char quote = '\0';
-    for (std::size_t pos = 0; pos < expression.size(); ++pos) {
-        char ch = expression[pos];
-        if (quote) {
-            if (ch == '\\' && pos + 1 < expression.size()) ++pos;
-            else if (ch == quote) quote = '\0';
-            continue;
-        }
-        if (ch == '"' || ch == '\'') { quote = ch; continue; }
-        // Both $fact.field and an inline-bound $timestamp need the beta token.
-        if (ch == '$' && pos + 1 < expression.size()
-            && (std::isalpha(static_cast<unsigned char>(expression[pos + 1]))
-                || expression[pos + 1] == '_')) return true;
-    }
-    return false;
-}
-
 void partition_constraints(ConstraintNode const* node,
                            ConstraintNode& alpha_root,
                            std::vector<ParsedConstraint>& out_join) {
@@ -383,8 +357,8 @@ void partition_constraints(ConstraintNode const* node,
     if (node->type == NodeType::LEAF) {
         if (node->constraint.right_bound_field
             || node->constraint.temporal_constraint
-            || (node->constraint.right_arith_expr
-                && expression_references_binding(*node->constraint.right_arith_expr))) {
+            || (node->constraint.right_arith_program
+                && !node->constraint.right_arith_program->variables().empty())) {
             out_join.push_back(node->constraint);
         } else {
             alpha_root.children.push_back(std::make_unique<ConstraintNode>(*node));

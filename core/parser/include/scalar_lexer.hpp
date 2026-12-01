@@ -7,7 +7,7 @@ enum class Lexeme {
     End, Number, String, Variable, Identifier,
     Plus, Minus, Star, Slash, Not, And, Or,
     EQ, NE, GT, GE, LT, LE, Open, Close, Comma, Dot,
-    LeftIndex, RightIndex, Invalid
+    LeftIndex, RightIndex, Invalid, SafeDot
 };
 struct Token { Lexeme kind; std::string_view text; };
 std::string decode_string(std::string_view token);
