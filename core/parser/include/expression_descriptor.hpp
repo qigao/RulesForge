@@ -33,6 +33,7 @@ public:
     // both the RHS frontend and text-expression callers lower the same tree.
     struct ScalarNode {
         ScalarOp operation;
+        // argument: variable ordinal, ScalarFunction or canonical CompareOp.
         size_t left = 0, right = 0, argument = 0, depth = 1;
         ConstraintValue literal = NilValue{};
     };
