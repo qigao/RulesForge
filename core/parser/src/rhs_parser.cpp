@@ -279,6 +279,7 @@ CompiledAction RhsParser::Parser::parse_for() {
     if (match(Token::TOK_DOT)) {
       Token field = consume(Token::TOK_IDENTIFIER, "Expected field name after '.'");
       action.iter_source_field = field.text;
+      action.iter_source_path = parse_field_path(action.iter_source_field);
     }
   } else {
     error("Expected variable or '(' after 'in'");
