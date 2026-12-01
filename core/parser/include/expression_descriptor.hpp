@@ -8,6 +8,7 @@
 #include <vector>
 #include "model/fact.hpp"
 #include "model/parsed_eval.hpp"
+#include "model/rule_bindings.hpp"
 
 namespace rulesforge {
 
@@ -20,6 +21,7 @@ public:
         std::string field;
         std::vector<PathSegment> path;
         std::vector<PathSegment> unqualified_path;
+        BindingAddress rhs_address; // Assigned once by the RHS semantic binder.
     };
     enum class ScalarOp : uint8_t {
         Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function
@@ -69,6 +71,9 @@ public:
     std::vector<std::string> const& variables() const;
     std::string const& expression_string() const;
     ScalarAstView inspect_ast() const;
+    // Before the rule is published, resolve the original variable ordinal to
+    // a lexical address. MIR still consumes the same scalar IR and ordinals.
+    void bind_rhs_variable(size_t ordinal, BindingAddress address);
     size_t structural_hash() const;
     bool structurally_equal(ExpressionDescriptor const& other) const;
     static std::shared_ptr<ExpressionDescriptor> compile_required(std::string const& expr);
