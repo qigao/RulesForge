@@ -85,6 +85,41 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("rejects nonnumeric scalar operands in comparisons, Eval and aggregate arguments") {
+        std::string const declarations = R"(
+            declare Item amount: long label: String active: boolean end
+        )";
+        for (auto const* conditions : {
+                "$i: Item(amount > $i.label + 1)",
+                "$i: Item($label: label) Item(amount > $label * 2)",
+                "$i: Item() eval($i.active + 1 > 0)",
+                "$i: Item() eval(native.inspect(sqrt($i.label)))",
+                "$total: Number() from accumulate(Item($label: label), sum($label + 1))",
+                "$i: Item() eval(($i.amount > 0) + 1 > 0)"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + conditions + " then halt end");
+            check(!result.success);
+            check(result.errors.size() == 1u);
+            if (result.errors.size() == 1u)
+                check(result.errors[0].message.find("require numeric operands") != std::string::npos);
+        }
+    }
+
+    it("admits numeric scalar operators and leaves explicit dynamic values to execution") {
+        auto result = run_semantic_analysis(R"(
+            declare Item amount: long rate: double payload: Object end
+            rule "Numeric" when
+                $i: Item($amount: amount, rate > $amount / 2)
+                eval(sqrt($i.rate) + $amount > 0)
+                eval($i.payload + 1 > 0)
+                $total: Number() from accumulate(Item($local: amount), sum($local * 2))
+            then halt end
+        )");
+        check(result.success);
+        check(result.errors.empty());
+    }
+
     it("binds direct, temporal, computed and native Eval operands to lexical identities") {
         auto result = run_semantic_analysis(R"(
             declare Event timestamp: long other: long end
