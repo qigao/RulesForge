@@ -398,7 +398,7 @@ void KnowledgeBase::compile_network() {
         for (auto const& condition_group : rule.condition_groups) {
             BetaNetworkBuilder builder(*compiled_network_, *this, condition_group, false, 0);
             auto last_node = builder.build();
-            auto terminal_node = compiled_network_->create_node<TerminalNode>(rule, builder.get_bindings());
+            auto terminal_node = compiled_network_->create_node<TerminalNode>(rule, builder.get_rhs_bindings());
             if (last_node) { last_node->add_child(terminal_node); }
         }
     }
