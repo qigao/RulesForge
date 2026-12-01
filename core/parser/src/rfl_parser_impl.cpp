@@ -2,6 +2,8 @@
 #include "rfl_lexer.hpp"
 #include "rfl_token.hpp"
 #include "rhs_parser.hpp"
+#include "eval_parser.hpp"
+#include "expression_descriptor.hpp"
 
 // Lemon-generated rulesforge/parser interface (compiled as C++ via LANGUAGE CXX)
 // %extra_context passes ctx at alloc time, not per-parse call.
@@ -140,8 +142,53 @@ parser_state rfl_parse_lemon(std::string_view input,
             ctx.add_error(tok.line, tok.column, "Unexpected token outside rule actions");
             break;
         }
-        RflLemonToken ltok{tok.text.data(), tok.text.size(), tok.line, tok.column};
+        RflLemonToken ltok{tok.text.data(), tok.text.size(), tok.line, tok.column, 0};
         RflParse(parser, lemon_id, ltok);
+
+        if (tok.type == TokenType::TK_EVAL && !ctx.failed) {
+            // The expression parser consumes the actual tokens, not grammar-generated
+            // expression text. Lemon receives one typed body reference.
+            auto const opening = lexer.next_token();
+            if (opening.type != TokenType::TK_LPAREN) {
+                ctx.add_error(opening.line, opening.column, "Expected '(' after eval");
+                break;
+            }
+            std::vector<RflToken> body;
+            size_t depth = 1;
+            size_t bytes = 0;
+            while (depth != 0) {
+                tok = lexer.next_token();
+                if (tok.type == TokenType::TK_EOF || tok.type == TokenType::TK_ERROR) {
+                    ctx.add_error(tok.line, tok.column, "Invalid or unterminated eval expression");
+                    ctx.failed = true;
+                    break;
+                }
+                if (tok.type == TokenType::TK_LPAREN) ++depth;
+                else if (tok.type == TokenType::TK_RPAREN) --depth;
+                if (depth == 0) break;
+                if (tok.text.size() > rulesforge::ExpressionDescriptor::max_source_bytes - bytes) {
+                    ctx.add_error(tok.line, tok.column, "Eval source limit exceeded");
+                    ctx.failed = true;
+                    break;
+                }
+                bytes += tok.text.size();
+                body.push_back(tok);
+            }
+            if (ctx.failed) break;
+            body.push_back({TokenType::TK_EOF, {}, tok.line, tok.column});
+            size_t position = 0;
+            try {
+                auto parsed = rulesforge::parse_eval(body, position);
+                size_t const index = ctx.eval_bodies.size();
+                ctx.eval_bodies.push_back(std::move(parsed));
+                RflParse(parser, TOK_EVAL_BODY, {ltok.text, ltok.text_len, ltok.line, ltok.column, index});
+            } catch (std::logic_error const& error) {
+                auto const& at = body[position];
+                ctx.add_error(at.line, at.column, error.what());
+                ctx.failed = true;
+                break;
+            }
+        }
 
         if (tok.type == TokenType::TK_THEN && !ctx.failed) {
             // Find the rule boundary using the same lexer as the LHS and action parser.
@@ -169,7 +216,7 @@ parser_state rfl_parse_lemon(std::string_view input,
                         ctx.failed = true;
                         break;
                     }
-                    RflParse(parser, TOK_END, {tok.text.data(), tok.text.size(), tok.line, tok.column});
+                    RflParse(parser, TOK_END, {tok.text.data(), tok.text.size(), tok.line, tok.column, 0});
                     break;
                 }
                 switch (tok.type) {
