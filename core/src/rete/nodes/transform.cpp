@@ -31,42 +31,27 @@ using namespace rulesforge::rete_detail;
 // --- AccumulateNode ---
 namespace {
     std::optional<ConstraintValue> get_accumulate_value(
-        StatefulSession& session,
-        ParsedAccumulate const& info,
-        Fact const& fact,
-        Token const* token,
-        std::map<std::string, int> const* bindings)
-    {
-        (void)session;
-        if (!info.argument) return std::nullopt;
-        if (auto const* literal = std::get_if<ConstraintValue>(&*info.argument))
-            return *literal;
-        if (auto const* reference = std::get_if<ScalarReference>(&*info.argument)) {
-            if (reference->binding.empty()) return fact.get_field(reference->field);
-            auto const* bound = token->get_fact_at_depth(bindings->at(reference->binding));
-            return bound ? bound->get_field(reference->field) : std::nullopt;
-        }
-        auto const& program = std::get<std::shared_ptr<ExpressionDescriptor>>(*info.argument);
-        return evaluate_runtime_expression(program, fact, token, bindings,
-            &info.inline_binding_to_field, &info.source_bindings);
+        std::optional<LhsArgumentPlan> const& argument, Fact const& fact, Token const* token) {
+        if (!argument) return std::nullopt;
+        return evaluate_lhs_argument(*argument, &fact, token);
     }
 
-    bool uses_numeric_accumulate(ParsedAccumulate const& info) {
-        if (info.function == "count") {
-            return !info.argument ||
-                !std::holds_alternative<std::shared_ptr<ExpressionDescriptor>>(*info.argument);
+    bool uses_numeric_accumulate(std::string const& function, std::optional<LhsArgumentPlan> const& argument) {
+        if (function == "count") {
+            return !argument ||
+                !std::holds_alternative<LhsExpressionPlan>(*argument);
         }
-        if (info.function != "sum" && info.function != "average"
-            && info.function != "min" && info.function != "max") {
+        if (function != "sum" && function != "average"
+            && function != "min" && function != "max") {
             return false;
         }
-        return info.argument.has_value();
+        return argument.has_value();
     }
 
-    bool uses_collect_accumulate(ParsedAccumulate const& info) {
-        return (!info.argument ||
-            !std::holds_alternative<std::shared_ptr<ExpressionDescriptor>>(*info.argument))
-            && (info.function == "collect" || info.function == "collectList" || info.function == "collectSet");
+    bool uses_collect_accumulate(std::string const& function, std::optional<LhsArgumentPlan> const& argument) {
+        return (!argument ||
+            !std::holds_alternative<LhsExpressionPlan>(*argument))
+            && (function == "collect" || function == "collectList" || function == "collectSet");
     }
 
     void reset_collect_accumulate(NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
@@ -76,17 +61,17 @@ namespace {
 
     bool apply_collect_accumulate(
         StatefulSession& session,
-        ParsedAccumulate const& info,
+        std::string const& function,
         NetworkMemory::AccumulateMem::LeftMemoryItem& item,
         Fact* fact,
         std::int64_t direction) {
         (void)session;
-        if (info.function == "collectSet") {
+        if (function == "collectSet") {
             if (direction >= 0) {
                 return item.contributing_facts_set.insert(fact).second;
             }
             return item.contributing_facts_set.erase(fact) > 0;
-        } else if (info.function == "collect" || info.function == "collectList") {
+        } else if (function == "collect" || function == "collectList") {
             if (direction >= 0) {
                 item.contributing_facts_list.push_back(fact);
                 return true;
@@ -104,13 +89,13 @@ namespace {
 
     FactList collect_accumulate_result(
         StatefulSession& session,
-        ParsedAccumulate const& info,
+        std::string const& function,
         NetworkMemory::AccumulateMem::LeftMemoryItem const& item) {
         (void)session;
         FactList result;
-        if (info.function == "collectSet") {
+        if (function == "collectSet") {
             result.facts.assign(item.contributing_facts_set.begin(), item.contributing_facts_set.end());
-        } else if (info.function == "collect" || info.function == "collectList") {
+        } else if (function == "collect" || function == "collectList") {
             result.facts = item.contributing_facts_list;
         } else {
             throw_lhs_runtime_not_lowered("collect accumulate result");
@@ -127,20 +112,19 @@ namespace {
     }
 
     bool apply_numeric_accumulate(
-        StatefulSession& session,
-        ParsedAccumulate const& info,
+        std::string const& function,
+        std::optional<LhsArgumentPlan> const& argument,
         NetworkMemory::AccumulateMem::LeftMemoryItem& item,
         Fact const& fact,
         Token const* token,
-        std::map<std::string, int> const* bindings,
         std::int64_t direction) {
-        if (info.function == "count") {
+        if (function == "count") {
             item.aggregate_count += direction;
             return true;
         }
 
-        if (info.function == "sum" || info.function == "average") {
-            auto value_opt = get_accumulate_value(session, info, fact, token, bindings);
+        if (function == "sum" || function == "average") {
+            auto value_opt = get_accumulate_value(argument, fact, token);
             if (!value_opt) {
                 return false;
             }
@@ -151,7 +135,7 @@ namespace {
                 ? static_cast<double>(std::get<int64_t>(*value_opt))
                 : std::get<double>(*value_opt);
             item.numeric_sum += numeric_value * static_cast<double>(direction);
-            if (info.function == "average") {
+            if (function == "average") {
                 item.aggregate_count += direction;
             }
             if (std::holds_alternative<double>(*value_opt)) {
@@ -160,8 +144,8 @@ namespace {
             return true;
         }
 
-        if (info.function == "min" || info.function == "max") {
-            auto value_opt = get_accumulate_value(session, info, fact, token, bindings);
+        if (function == "min" || function == "max") {
+            auto value_opt = get_accumulate_value(argument, fact, token);
             if (!value_opt) {
                 return false;
             }
@@ -193,7 +177,7 @@ namespace {
             for (auto it = std::next(item.numeric_values.begin());
                  it != item.numeric_values.end();
                  ++it) {
-                result = (info.function == "min") ? std::min(result, *it) : std::max(result, *it);
+                result = (function == "min") ? std::min(result, *it) : std::max(result, *it);
             }
             item.numeric_extreme = result;
             return true;
@@ -203,18 +187,18 @@ namespace {
     }
 
     ConstraintValue numeric_accumulate_result(
-        ParsedAccumulate const& info,
+        std::string const& function,
         NetworkMemory::AccumulateMem::LeftMemoryItem const& item) {
-        if (info.function == "count") {
+        if (function == "count") {
             return item.aggregate_count;
         }
-        if (info.function == "average") {
+        if (function == "average") {
             if (item.aggregate_count == 0) {
                 return 0.0;
             }
             return item.numeric_sum / static_cast<double>(item.aggregate_count);
         }
-        if (info.function == "min" || info.function == "max") {
+        if (function == "min" || function == "max") {
             if (item.sum_is_double) {
                 return item.numeric_extreme;
             }
@@ -238,12 +222,22 @@ AccumulateNode::AccumulateNode(IAccumulator const* prototype, ParsedAccumulate&&
                                std::unique_ptr<ConstraintNode> source,
                                std::vector<std::optional<rulesforge::RuntimePredicateRef>> source_refs) :
     ReteNode(NodeKind::Accumulate),
-    accumulator_prototype(prototype), info(std::move(accumulate_info)), result_fact_type(std::move(res_fact_type)),
+    accumulator_prototype(prototype), function_(std::move(accumulate_info.function)), result_fact_type(std::move(res_fact_type)),
     binding_to_token_idx(std::move(bindings)), join_constraints(std::move(joins)),
     scalar_binding_fields(std::move(scalar_fields)),
     result_root(std::move(root)), result_constraints(std::move(constraints)),
     result_predicates(std::move(predicates)), source_root(std::move(source)),
-    source_predicates(std::move(source_refs)) {}
+    source_predicates(std::move(source_refs)) {
+    if (accumulate_info.argument) {
+        // Direct references were normalized by semantic analysis; computed
+        // arguments retain their own source-local and enclosing alias names.
+        bool const computed = std::holds_alternative<std::shared_ptr<ExpressionDescriptor>>(
+            *accumulate_info.argument);
+        value_argument_ = lower_lhs_argument(*accumulate_info.argument, &binding_to_token_idx,
+            computed ? &accumulate_info.inline_binding_to_field : nullptr,
+            computed ? &accumulate_info.source_bindings : nullptr, false);
+    }
+}
 
 bool AccumulateNode::check_source(StatefulSession& session, Token const& token, Fact const& fact) const {
     g_join_checks.fetch_add(1, std::memory_order_relaxed);
@@ -273,16 +267,16 @@ void AccumulateNode::left_activate(StatefulSession& session, Token const& token)
     new_item.wme = wme;
     new_item.accumulator = accumulator_prototype->clone();
     new_item.result_fact = session.create_fact(result_fact_type);
-    bool is_numeric_accumulate = uses_numeric_accumulate(info);
-    bool is_collect_accumulate = uses_collect_accumulate(info);
+    bool is_numeric_accumulate = uses_numeric_accumulate(function_, value_argument_);
+    bool is_collect_accumulate = uses_collect_accumulate(function_, value_argument_);
     for (auto const& [fact_id, fact_ptr] : mem.right) {
         if (check_source(session, token, *fact_ptr)) {
             if (is_numeric_accumulate) {
-                apply_numeric_accumulate(session, info, new_item, *fact_ptr, &token, &binding_to_token_idx, 1);
+                apply_numeric_accumulate(function_, value_argument_, new_item, *fact_ptr, &token, 1);
             } else if (is_collect_accumulate) {
-                apply_collect_accumulate(session, info, new_item, fact_ptr, 1);
+                apply_collect_accumulate(session, function_, new_item, fact_ptr, 1);
             } else {
-                if (auto value_opt = get_accumulate_value(session, info, *fact_ptr, &token, &binding_to_token_idx)) {
+                if (auto value_opt = get_accumulate_value(value_argument_, *fact_ptr, &token)) {
                     new_item.accumulator->accumulate(*value_opt);
                 }
             }
@@ -302,8 +296,8 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
         }
     }
 
-    bool is_numeric_accumulate = uses_numeric_accumulate(info);
-    bool is_collect_accumulate = uses_collect_accumulate(info);
+    bool is_numeric_accumulate = uses_numeric_accumulate(function_, value_argument_);
+    bool is_collect_accumulate = uses_collect_accumulate(function_, value_argument_);
 
     // MODIFY requires full rebuild — the old field values are unknown
     if (p_type == PropagationType::MODIFY) {
@@ -316,11 +310,11 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
             for (auto const& [fact_id, f_ptr] : mem.right) {
                 if (check_source(session, current_token, *f_ptr)) {
                     if (is_numeric_accumulate) {
-                        apply_numeric_accumulate(session, info, item, *f_ptr, &current_token, &binding_to_token_idx, 1);
+                        apply_numeric_accumulate(function_, value_argument_, item, *f_ptr, &current_token, 1);
                     } else if (is_collect_accumulate) {
-                        apply_collect_accumulate(session, info, item, f_ptr, 1);
+                        apply_collect_accumulate(session, function_, item, f_ptr, 1);
                     } else {
-                        if (auto value_opt = get_accumulate_value(session, info, *f_ptr, &current_token, &binding_to_token_idx)) {
+                        if (auto value_opt = get_accumulate_value(value_argument_, *f_ptr, &current_token)) {
                             item.accumulator->accumulate(*value_opt);
                         }
                     }
@@ -338,15 +332,15 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
             Token token{item.wme, PropagationType::ASSERT};
             if (check_source(session, token, *fact)) {
                 if (is_numeric_accumulate) {
-                    if (apply_numeric_accumulate(session, info, item, *fact, &token, &binding_to_token_idx, 1)) {
+                    if (apply_numeric_accumulate(function_, value_argument_, item, *fact, &token, 1)) {
                         update_and_propagate_result(session, item);
                     }
                 } else if (is_collect_accumulate) {
-                    if (apply_collect_accumulate(session, info, item, fact, 1)) {
+                    if (apply_collect_accumulate(session, function_, item, fact, 1)) {
                         update_and_propagate_result(session, item);
                     }
                 } else {
-                    if (auto value_opt = get_accumulate_value(session, info, *fact, &token, &binding_to_token_idx)) {
+                    if (auto value_opt = get_accumulate_value(value_argument_, *fact, &token)) {
                         item.accumulator->accumulate(*value_opt);
                         update_and_propagate_result(session, item);
                     }
@@ -362,15 +356,15 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
         Token token{item.wme, PropagationType::ASSERT};
         if (check_source(session, token, *fact)) {
             if (is_numeric_accumulate) {
-                if (apply_numeric_accumulate(session, info, item, *fact, &token, &binding_to_token_idx, -1)) {
+                if (apply_numeric_accumulate(function_, value_argument_, item, *fact, &token, -1)) {
                     update_and_propagate_result(session, item);
                 }
             } else if (is_collect_accumulate) {
-                if (apply_collect_accumulate(session, info, item, fact, -1)) {
+                if (apply_collect_accumulate(session, function_, item, fact, -1)) {
                     update_and_propagate_result(session, item);
                 }
             } else {
-                if (auto value_opt = get_accumulate_value(session, info, *fact, &token, &binding_to_token_idx)) {
+                if (auto value_opt = get_accumulate_value(value_argument_, *fact, &token)) {
                     item.accumulator->reverse(*value_opt);
                     update_and_propagate_result(session, item);
                 }
@@ -382,8 +376,8 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
 
 void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
     auto& mem = session.net_mem().accumulate[mem_slot];
-    bool is_numeric_accumulate = uses_numeric_accumulate(info);
-    bool is_collect_accumulate = uses_collect_accumulate(info);
+    bool is_numeric_accumulate = uses_numeric_accumulate(function_, value_argument_);
+    bool is_collect_accumulate = uses_collect_accumulate(function_, value_argument_);
 
     // Store all facts into right memory first
     for (auto& fact : facts) {
@@ -397,15 +391,15 @@ void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<
         for (auto& fact : facts) {
             if (check_source(session, token, *fact)) {
                 if (is_numeric_accumulate) {
-                    if (apply_numeric_accumulate(session, info, item, *fact, &token, &binding_to_token_idx, 1)) {
+                    if (apply_numeric_accumulate(function_, value_argument_, item, *fact, &token, 1)) {
                         changed = true;
                     }
                 } else if (is_collect_accumulate) {
-                    if (apply_collect_accumulate(session, info, item, fact, 1)) {
+                    if (apply_collect_accumulate(session, function_, item, fact, 1)) {
                         changed = true;
                     }
                 } else {
-                    if (auto value_opt = get_accumulate_value(session, info, *fact, &token, &binding_to_token_idx)) {
+                    if (auto value_opt = get_accumulate_value(value_argument_, *fact, &token)) {
                         item.accumulator->accumulate(*value_opt);
                         changed = true;
                     }
@@ -445,10 +439,10 @@ bool AccumulateNode::flush_pending(StatefulSession& session) {
 void AccumulateNode::update_and_propagate_result(StatefulSession& session, NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
     bool is_new_fact = (item.result_fact->id == 0);
     auto modifier = [&](Fact& f) {
-        if (uses_collect_accumulate(info)) {
-            f.fields["result"] = collect_accumulate_result(session, info, item);
-        } else if (uses_numeric_accumulate(info)) {
-            ConstraintValue result_val = numeric_accumulate_result(info, item);
+        if (uses_collect_accumulate(function_, value_argument_)) {
+            f.fields["result"] = collect_accumulate_result(session, function_, item);
+        } else if (uses_numeric_accumulate(function_, value_argument_)) {
+            ConstraintValue result_val = numeric_accumulate_result(function_, item);
             f.fields["result"] = result_val;
 
             double numeric_result = 0.0;
@@ -504,13 +498,13 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
 }
 
 void AccumulateNode::print_node(std::ostream& os) const {
-    os << "  \"" << id << "\" [label=\"AccumulateNode (" << id << ")\\nFunction: " << info.function;
-    if (info.argument) {
-        if (auto const* reference = std::get_if<ScalarReference>(&*info.argument))
+    os << "  \"" << id << "\" [label=\"AccumulateNode (" << id << ")\\nFunction: " << function_;
+    if (value_argument_) {
+        if (auto const* reference = std::get_if<LhsFieldAccess>(&*value_argument_))
             os << "\\nField: " << reference->field;
-        else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&*info.argument))
-            os << "\\nExpression: " << (*program)->expression_string();
-        else os << "\\nLiteral: " << to_string(std::get<ConstraintValue>(*info.argument));
+        else if (auto const* program = std::get_if<LhsExpressionPlan>(&*value_argument_))
+            os << "\\nExpression: " << program->program->expression_string();
+        else os << "\\nLiteral: " << to_string(std::get<ConstraintValue>(*value_argument_));
     }
     os << "\\nResult Type: " << result_fact_type;
     if (!join_constraints.empty()) {
@@ -712,28 +706,20 @@ void UnnestNode::print_node(std::ostream& os) const {
 EvalNode::EvalNode(rulesforge::ParsedEval eval,
                    std::map<std::string, int> bindings,
                    std::map<std::string, std::string> scalar_binding_fields) :
-    ReteNode(NodeKind::Eval),
-    eval_(std::move(eval)),
-    binding_to_token_idx(std::move(bindings)),
-    scalar_binding_to_field(std::move(scalar_binding_fields)) {
-    auto const* call = std::get_if<rulesforge::NativeEvalCall>(&eval_.body);
-    if (!call) return;
-    eval_runtime_predicate_ = rulesforge::RuntimePredicateRef{
-        rulesforge::RuntimePredicateBackend::Native,
-        rulesforge::RuntimePredicateKind::External,
-        0, CompareOp::None, TemporalOp::None, 0, call->predicate_name};
-    resolved_vars_.resize(call->arguments.size());
-    for (size_t i = 0; i < call->arguments.size(); ++i) {
-        auto const* reference = std::get_if<rulesforge::ScalarReference>(&call->arguments[i]);
-        if (!reference) continue;
-        auto& resolved = resolved_vars_[i];
-        resolved.token_depth = binding_to_token_idx.at(reference->binding);
-        resolved.field_name = reference->field;
-        if (resolved.field_name == "this") {
-            auto const alias = scalar_binding_to_field.find(reference->binding);
-            if (alias != scalar_binding_to_field.end()) resolved.field_name = alias->second;
-        }
-        resolved.use_fact_id = resolved.field_name == "this";
+    ReteNode(NodeKind::Eval), source_(std::move(eval.source)) {
+    if (auto const* call = std::get_if<rulesforge::NativeEvalCall>(&eval.body)) {
+        eval_runtime_predicate_ = rulesforge::RuntimePredicateRef{
+            rulesforge::RuntimePredicateBackend::Native,
+            rulesforge::RuntimePredicateKind::External,
+            0, CompareOp::None, TemporalOp::None, 0, call->predicate_name};
+        arguments_.reserve(call->arguments.size());
+        for (auto const& argument : call->arguments)
+            arguments_.push_back(lower_lhs_argument(argument, &bindings,
+                &scalar_binding_fields, nullptr, false));
+    } else {
+        expression_ = lower_lhs_expression(
+            std::get<std::shared_ptr<ExpressionDescriptor>>(std::move(eval.body)),
+            &bindings, &scalar_binding_fields, nullptr, false);
     }
 }
 
@@ -747,54 +733,28 @@ void EvalNode::left_activate(StatefulSession& session, Token const& token) {
         return;
     }
     bool result = false;
-    if (auto const* call = std::get_if<rulesforge::NativeEvalCall>(&eval_.body)) {
+    if (eval_runtime_predicate_) {
         auto kb = session.get_knowledge_base();
-        if (!kb) {
-            throw std::runtime_error("KnowledgeBase is required for eval(...) predicate");
-        }
+        if (!kb) throw std::runtime_error("KnowledgeBase is required for eval(...) predicate");
         std::vector<ConstraintValue> args;
-        args.reserve(call->arguments.size());
-        for (size_t i = 0; i < call->arguments.size(); ++i) {
-            auto const& argument = call->arguments[i];
-            if (auto const* literal = std::get_if<ConstraintValue>(&argument)) {
-                args.push_back(*literal);
-                continue;
-            }
-            if (auto const* program = std::get_if<std::shared_ptr<rulesforge::ExpressionDescriptor>>(&argument)) {
-                auto const* current_fact = token.get_fact();
-                if (!current_fact) return;
-                auto expression_value = evaluate_runtime_expression(
-                    *program, *current_fact, &token, &binding_to_token_idx,
-                    &scalar_binding_to_field);
-                if (!expression_value) return;
-                auto numeric = numeric_value(*expression_value);
+        args.reserve(arguments_.size());
+        for (auto const& argument : arguments_) {
+            auto value = evaluate_lhs_argument(argument, nullptr, &token);
+            if (!value) return;
+            if (std::holds_alternative<LhsExpressionPlan>(argument)) {
+                auto numeric = numeric_value(*value);
                 if (!numeric) return;
                 args.push_back(*numeric);
-                continue;
-            }
-
-            auto const& resolved = resolved_vars_[i];
-            auto* fact = token.get_fact_at_depth(resolved.token_depth);
-            if (!fact) return;
-            if (resolved.use_fact_id) {
-                args.emplace_back(static_cast<int64_t>(fact->id));
             } else {
-                auto field_value = fact->get_field(resolved.field_name);
-                if (!field_value) return;
-                args.push_back(std::move(*field_value));
+                args.push_back(std::move(*value));
             }
         }
         auto runtime_result = kb->runtime_predicate(*eval_runtime_predicate_, args);
-        if (!runtime_result) {
+        if (!runtime_result)
             throw_lhs_runtime_predicate_failed(*eval_runtime_predicate_, "eval(...) predicate");
-        }
         result = *runtime_result;
     } else {
-        auto const* current_fact = token.get_fact();
-        if (!current_fact) return;
-        auto const& program = std::get<std::shared_ptr<rulesforge::ExpressionDescriptor>>(eval_.body);
-        auto evaluated = evaluate_runtime_expression(
-            program, *current_fact, &token, &binding_to_token_idx, &scalar_binding_to_field);
+        auto evaluated = evaluate_lhs_expression(*expression_, nullptr, &token);
         if (!evaluated) return;
         result = rulesforge::ExpressionDescriptor::truthy(*evaluated);
     }
@@ -805,14 +765,7 @@ void EvalNode::left_activate(StatefulSession& session, Token const& token) {
 }
 
 void EvalNode::print_node(std::ostream& os) const {
-    os << "  \"" << id << "\" [label=\"EvalNode (" << id << ")\\n" << eval_.source;
-    os << "\\nBindings: ";
-    bool first = true;
-    for (auto const& [name, idx] : binding_to_token_idx) {
-        if (!first) os << ", ";
-        os << name << "->" << idx;
-        first = false;
-    }
+    os << "  \"" << id << "\" [label=\"EvalNode (" << id << ")\\n" << source_;
     if (eval_runtime_predicate_) {
         os << "\\nNative eval predicate: " << eval_runtime_predicate_->external_name;
     }
