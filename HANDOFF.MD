@@ -677,3 +677,18 @@
 - Windows LLVM-MinGW 完整构建与 CTest 80/80。现有 `script_program_test` 验证绝对
   路径和父目录越界拒绝，失败的重载后已发布代次仍可执行。Flowie 的进程夹具使用了
   本地安装的真实 worker 和对应 DLL。
+
+## DSL.4d.3b 枚举规则迁移
+
+- **MED／事实** 现有 XML 回归的 `FindOrder` 查询使用 `side == 2`，首轮 CTest 在
+  语义分析处报告操作数类型不匹配。DataBind 枚举字段在会话中携带类型与原始数值。
+  查询改用 `side == Side.Sell` 后，完整 XML 导入与流式导入均匹配一条记录。
+  重点回归可用 `ctest --preset native-release-user -R '^capi_test$' --output-on-failure`
+  复现。首轮失败与修正后的验证分别记录在 `build/dsl-4d3b-focused-ctest.log`
+  和 `build/dsl-4d3b-focused-final.log`。
+- Windows LLVM-MinGW Release 的 `native-release-user` 完整构建通过，重点 CTest
+  6/6。全量运行 71/72，`boiler_room_test` 达到 180 秒超时。用同一 preset 和
+  `-R '^boiler_room_test$'` 单独运行，PR #59 基线 `7d7c39c` 为 147.80 秒，
+  当前分支为 85.56 秒，两次各通过 41 个用例。临时基线工作树已清理。日志为
+  `build/dsl-4d3b-full-ctest.log`、`build/dsl-4d3b-baseline-boiler.log` 和
+  `build/dsl-4d3b-boiler-isolated.log`。

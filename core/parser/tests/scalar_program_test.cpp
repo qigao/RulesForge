@@ -75,6 +75,16 @@ suite("MIR scalar programs") {
         input.values["$d"] = 18446744073709551616.0;
         check_true(scalar<bool>(run("$u < $d && $d > $u", input)));
     }
+    it("compares enum operands by type and exact value in scalar MIR") {
+        auto const maximum = std::numeric_limits<uint64_t>::max();
+        Input input{{{"$last", EnumValue{"Code", maximum, "Last"}},
+                     {"$previous", EnumValue{"Code", maximum - 1, "Previous"}},
+                     {"$other", EnumValue{"Other", maximum, "Last"}},
+                     {"$number", maximum}}};
+        check_true(scalar<bool>(run("$last > $previous && $last != $other", input)));
+        check_false(scalar<bool>(run("$last == $number || $last == \"Last\"", input)));
+        check_false(scalar<bool>(run("$last >= $other", input)));
+    }
     it("short circuits resolver reads and arithmetic errors") {
         Input input{{{"$x", int64_t{0}}}};
         check_false(scalar<bool>(run("$x != 0 && 100 / $x > 3", input)));

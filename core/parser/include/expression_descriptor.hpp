@@ -1,6 +1,7 @@
 #ifndef EXPRESSION_DESCRIPTOR_HPP
 #define EXPRESSION_DESCRIPTOR_HPP
 
+#include <functional>
 #include <memory>
 #include <span>
 #include "rfl_token.hpp"
@@ -27,13 +28,14 @@ public:
         std::optional<ScalarReference> lhs_reference;
     };
     enum class ScalarOp : uint8_t {
-        Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function
+        Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function,
+        EnumMember
     };
     // Owned, post-order expression tree. The scalar parser is its sole producer;
     // both the RHS frontend and text-expression callers lower the same tree.
     struct ScalarNode {
         ScalarOp operation;
-        // argument: variable ordinal, ScalarFunction or canonical CompareOp.
+        // argument: variable/enum member ordinal, ScalarFunction or CompareOp.
         size_t left = 0, right = 0, argument = 0, depth = 1;
         ConstraintValue literal = NilValue{};
     };
@@ -41,6 +43,7 @@ public:
         std::vector<ScalarNode> nodes;
         std::vector<Variable> variables;
         std::vector<std::string> names;
+        std::vector<EnumMemberReference> enum_members;
         size_t root = 0;
         std::string source; // Diagnostic display only, never reparsed by MIR.
     };
@@ -79,6 +82,9 @@ public:
     // a lexical address. MIR still consumes the same scalar IR and ordinals.
     void bind_rhs_variable(size_t ordinal, BindingAddress address);
     void bind_lhs_variable(size_t ordinal, ScalarReference reference);
+    // Lower symbolic members to owned literals before generating their MIR.
+    bool resolve_enum_members(
+        std::function<std::optional<EnumValue>(EnumMemberReference const&)> const& resolve);
     size_t structural_hash() const;
     bool structurally_equal(ExpressionDescriptor const& other) const;
     static std::shared_ptr<ExpressionDescriptor> compile_required(std::string const& expr);

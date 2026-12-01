@@ -14,7 +14,7 @@ public:
         if (auto text = std::get_if<std::string>(&value)) {
             view_ = *text;
             valid_ = true;
-        } else {
+        } else if (!std::holds_alternative<EnumValue>(value)) {
             formatted_ = scalar_text(value);
             if (formatted_) {
                 view_ = *formatted_;

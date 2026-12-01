@@ -244,49 +244,91 @@ suite("RFL Engine") {
     }
 
     group("Enums") {
-        it("uses bare enum symbols as string-compatible rule values") {
+        it("matches and copies canonical enum values through native rules") {
             auto session = build_session(R"(
+                package catalog
                 enum Currency
                     CNY
                     USD
                 end
+                enum Priority<uint64> LOW, HIGH end
 
                 declare Price
                     currency: Currency
+                    priority: Priority
                 end
 
                 declare Result
                     currency: Currency
+                    priority: Priority
                 end
 
-                rule "Seed CNY"
+                rule "Seed USD"
                 when
-                    not Price(currency == CNY)
+                    not Price(currency == Currency.USD)
                 then
-                    insert Price { currency = CNY }
+                    insert Price { currency = Currency.USD, priority = Priority.HIGH }
                 end
 
-                rule "Copy CNY"
+                rule "Copy USD"
                 when
-                    $price : Price(currency == CNY)
-                    not Result(currency == CNY)
+                    $price : Price(currency in (Currency.USD), priority > Priority.LOW)
+                    eval($price.currency == catalog.Currency.USD)
+                    not Result(currency == $price.currency)
                 then
-                    insert Result { currency = $price.currency }
+                    if $price.priority == Priority.HIGH {
+                        insert Result { currency = $price.currency, priority = Priority.LOW }
+                    }
+                end
+
+                rule "Raise priority"
+                when
+                    $result : Result(priority == Priority.LOW)
+                then
+                    update $result { priority = Priority.HIGH }
                 end
 
                 query "Results"
-                    $result : Result()
+                    $result : Result(currency != Currency.CNY, priority not in (Priority.LOW))
                 end
             )");
 
-            check(session->fire_all_rules() == 2);
+            check_equal(session->fire_all_rules(), 3);
             auto results = session->execute_query("Results");
-            check(results.size() == 1);
-            if (!results.empty()) {
-                auto currency = results.single().getFieldAs<std::string>("$result", "currency");
-                check(currency.has_value());
-                check(*currency == "CNY");
+            check_equal(results.size(), 1u);
+            auto currency = results.single().getFieldAs<EnumValue>("$result", "currency");
+            check(currency.has_value());
+            check_equal(currency->type_name, std::string("catalog.Currency"));
+            check_equal(currency->item_name, std::string("USD"));
+            check(currency->value == EnumNumericValue{int64_t{1}});
+            auto priority = results.single().getFieldAs<EnumValue>("$result", "priority");
+            check(priority.has_value());
+            check_equal(priority->type_name, std::string("catalog.Priority"));
+            check_equal(priority->item_name, std::string("HIGH"));
+            check(priority->value == EnumNumericValue{uint64_t{1}});
+        }
+
+        it("keeps enum identity when externally supplied values reach RETE") {
+            auto session = build_session(R"(
+                enum Status Pending, Paid end
+                declare Order status: Status end
+                query "Paid"
+                    $order: Order(status == Status.Paid)
+                end
+            )");
+            for (auto status : {ConstraintValue{EnumValue{"Status", int64_t{1}, "Paid"}},
+                                ConstraintValue{EnumValue{"Other", int64_t{1}, "Paid"}},
+                                ConstraintValue{std::string("Paid")},
+                                ConstraintValue{int64_t{1}}}) {
+                auto* order = session->create_fact("Order");
+                order->fields["status"] = std::move(status);
+                session->add_fact(order);
             }
+            auto paid = session->execute_query("Paid");
+            check_equal(paid.size(), 1u);
+            auto status = paid.single().getFieldAs<EnumValue>("$order", "status");
+            check(status.has_value());
+            check_equal(status->type_name, std::string("Status"));
         }
     }
 

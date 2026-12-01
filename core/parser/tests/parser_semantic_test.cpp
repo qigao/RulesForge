@@ -121,6 +121,71 @@ suite("Semantic Analysis") {
         }
     }
 
+    it("keeps canonical enum types on native fields and collection elements") {
+        auto result = run_semantic_analysis(R"(
+            package catalog
+            enum Status Pending, Paid end
+            declare Order status: catalog.Status history: List<Status> end
+            rule "Paid order" when
+                Order(status == Status.Paid, history contains catalog.Status.Paid)
+            then halt end
+        )");
+        check(result.success);
+        auto const& fields = result.state.parsed_declarations.at(0).fields;
+        check(fields.at(0).type == FT_Enum);
+        check_equal(fields.at(0).type_params.at(0).custom_type, std::string("catalog.Status"));
+        check(fields.at(1).type_params.at(0).base_type == FT_Enum);
+        check_equal(fields.at(1).type_params.at(0).custom_type, std::string("catalog.Status"));
+    }
+
+    it("rejects enum operands that cannot be resolved or have an incompatible type") {
+        std::string const declarations = R"(
+            enum Status Pending, Paid end
+            enum Other Pending, Paid end
+            declare Order status: Status other: Other history: List<Status> end
+        )";
+        for (auto const* condition : {
+                "Order(status == Missing.Paid)",
+                "Order(status == Status.Missing)",
+                "Order(status == Paid)",
+                "Order(status == \"Paid\")",
+                "Order(status == 1)",
+                "Order(status == Other.Paid)",
+                "Order(status in (Status.Paid, Other.Paid))",
+                "Order(history contains Other.Paid)",
+                "$o: Order() Order(status == $o.other)",
+                "$o: Order() eval($o.status == Other.Paid)"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + condition + " then halt end");
+            check(!result.success, "Condition: %s", condition);
+            check(!result.errors.empty());
+        }
+        for (auto const* operand : {"Other.Paid", "$o.other", "\"Paid\"", "1", "Paid"}) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when $o: Order() then update $o { status = " +
+                operand + " } end");
+            check(!result.success, "Assignment operand: %s", operand);
+            check(!result.errors.empty());
+        }
+    }
+
+    it("points an unknown enum member diagnostic to the reference") {
+        auto result = run_semantic_analysis(
+            "enum Status Paid end\n"
+            "declare Order status: Status end\n"
+            "rule \"Invalid\" when\n"
+            "Order(status == Status.Missing)\n"
+            "then halt end\n", "enum-members.rfl");
+        check(!result.success);
+        check_equal(result.errors.size(), 1u);
+        auto const& error = result.errors.front();
+        check_equal(error.file_name, std::string("enum-members.rfl"));
+        check_equal(error.line, 4u);
+        check_equal(error.column, 17u);
+        check_contains(error.message.c_str(), "Unknown enum member 'Status.Missing'");
+    }
+
     it("rejects invalid collection receivers and declared element or key types") {
         std::string const declarations = R"(
             declare Bag names: List<String> counts: Set<int> lookup: Map<String, int> end

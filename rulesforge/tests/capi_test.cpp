@@ -352,18 +352,19 @@ suite("CAPI") {
             ruleforge_cleanup();
         }
 
-        it("reuses imported schemas and exposes enum names") {
+        it("matches and exposes exact imported enum members") {
             ruleforge_init();
             auto schema_path = write_temp_schema(
                 "rulesforge_capi_kb_schema_registry.schema",
                 "schema Registry [id(53), version(1), byte_order(little)]; "
-                "enum Side <uint8> { Buy = 1; Sell = 2; } "
+                "enum Side <uint8> { Buy = 7; Sell = 42; } "
                 "message Order { "
                 "[name(\"order-id\"), alias(\"legacy-id\")] uint32 id; "
                 "Side side; }");
             std::string rfl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + "\"\nquery \"Orders\"\n$o : Order()\nend\n";
+                + "\"\nquery \"SellOrders\"\n$o : Order(side == Side.Sell)\nend\n"
+                  "query \"BuyOrders\"\n$o : Order(side == Side.Buy)\nend\n";
 
             ruleforge_knowledge_base_t kb = nullptr;
             check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
@@ -415,13 +416,21 @@ suite("CAPI") {
                              &enum_name_len, &enum_value), RULES_FORGE_OK);
             check_equal(enum_name, "Sell");
             check_equal(enum_name_len, 4);
-            check_equal(enum_value, 2);
+            check_equal(enum_value, 42);
 
             enum_name[0] = '\0';
             check_equal(ruleforge_fact_get_field_as_enum(
                              fact, "side", enum_name, sizeof(enum_name), &enum_name_len, nullptr),
                          RULES_FORGE_OK);
             check_equal(enum_name, "Sell");
+
+            for (auto const* name : {"SellOrders", "BuyOrders"}) {
+                ruleforge_query_result_t orders = nullptr;
+                check_equal(ruleforge_session_query(session, name, &orders), RULES_FORGE_OK);
+                check_equal(ruleforge_query_result_get_size(orders),
+                            std::string_view(name) == "SellOrders" ? 1 : 0);
+                check_equal(ruleforge_query_result_destroy(orders), RULES_FORGE_OK);
+            }
 
             check_equal(ruleforge_session_destroy(session), RULES_FORGE_OK);
             check_equal(ruleforge_kb_destroy(kb), RULES_FORGE_OK);
@@ -1435,7 +1444,7 @@ end
                 + schema_path.generic_string()
                 + R"(";
                     query "FindOrder"
-                        $o : Order(id == 2, side == 2, symbol == "WXYZ")
+                        $o : Order(id == 2, side == Side.Sell, symbol == "WXYZ")
                     end
                 )";
             check_equal(ruleforge_kb_load_drl(kb, drl.c_str()), RULES_FORGE_OK);

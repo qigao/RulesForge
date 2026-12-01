@@ -41,9 +41,6 @@ std::optional<RuntimeNumeric> comparison_numeric(ConstraintValue const& value) {
     if (auto const* duration = std::get_if<DurationValue>(&value)) {
         return duration->milliseconds;
     }
-    if (auto const* enumeration = std::get_if<EnumValue>(&value)) {
-        return std::visit([](auto numeric) -> RuntimeNumeric { return numeric; }, enumeration->value);
-    }
     return std::nullopt;
 }
 
@@ -146,6 +143,7 @@ bool evaluate_compare(CompareOp op, ConstraintValue const& lhs, ConstraintValue 
         auto const mask = bit_mask_value(rhs);
         return lhs_bits && mask && *mask != 0 && (*lhs_bits & *mask) == *mask;
     }
+    if (auto result = compare_enum_operands(op, lhs, rhs)) return *result;
     if (auto lhs_num = comparison_numeric(lhs)) {
         if (auto rhs_num = comparison_numeric(rhs)) {
             return evaluate_ordered_compare(op, compare_numeric(*lhs_num, *rhs_num));

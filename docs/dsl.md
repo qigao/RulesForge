@@ -196,23 +196,28 @@ Enum values can be used in constraints and assignments:
 ```rfl
 declare Order
     id: int
-    status: String
+    status: OrderStatus
     priority: Priority
 end
 
 rule "HighPriorityOrders"
 when
-    $o: Order(priority == HIGH, status == "PENDING")
+    $o: Order(priority == Priority.HIGH, status == OrderStatus.PENDING)
 then
-    update $o { status = "CONFIRMED" }
+    update $o { status = OrderStatus.CONFIRMED }
 end
 ```
 
-Notes:
-- Enum values are symbolic names (identifiers)
-- Trailing commas are optional
-- Enums are registered as types in the semantic analyzer
-- Currently stored as String-compatible values at runtime
+Qualify members with their enum type, such as `OrderStatus.PENDING`. Use the
+package-qualified type name when needed, such as `catalog.OrderStatus.PENDING`.
+Native enum values start at zero in declaration order. Imported DataBind enums
+retain their explicit integer values. Trailing commas in declarations are optional.
+
+The compiler resolves member references before publishing rules. A value owns
+its canonical type name, exact signed or unsigned integer, and display name.
+Comparisons and assignments with declared enum types require compatible types.
+For host-created facts, supply an `EnumValue` for a native enum field. C callers
+can read enum fields with `ruleforge_fact_get_field_as_enum`.
 
 ## 3. Rule Definition
 
@@ -370,9 +375,8 @@ does not become an empty collection. Lookup uses the existing
 `ConstraintValue` storage identity (no relational numeric/text coercion);
 Set and Map use their ordered container lookup. Native FactList membership
 uses a positive fact ID. Known incompatible declared element and key types
-are rejected during semantic analysis; dynamic values are resolved at
-execution. Full nominal record/enum identity and recursive generic schema
-validation remain separate semantic work.
+are rejected during semantic analysis, including mismatched named enum
+types. Dynamic values are resolved at execution.
 
 ### 4.5 Temporal Operators
 

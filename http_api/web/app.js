@@ -27,7 +27,7 @@ salience 20
 agenda-group "pricing"
 no-loop
 when
-    $o: Order(total >= 1000.0, status == PAID)
+    $o: Order(total >= 1000.0, status == OrderStatus.PAID)
 then
     if $o.total >= 5000.0 {
         update $o { tier = "PLATINUM" }

@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 // ===================================================================
@@ -65,6 +66,10 @@ public:
 
     std::optional<std::string> resolve_type(std::string const& type_name, std::string const& package_ctx,
                                             std::vector<std::string> const& imports_ctx);
+    std::optional<EnumValue> resolve_enum_member(rulesforge::EnumMemberReference const& member,
+                                                SourcePosition pos, ParsedRule const& context);
+    bool resolve_expression_enums(rulesforge::ExpressionDescriptor& expression,
+                                  SourcePosition const& pos, ParsedRule const& context);
     void add_error(SourcePosition const& pos, std::string const& message);
     // Declaration IDs are unique within this semantic program, including
     // branches, nested scopes and copied inheritance prefixes.
@@ -84,7 +89,7 @@ private:
     parser_state& state_;
     std::string source_name_;
     std::vector<StructuredError> errors_;
-    std::map<std::string, ParsedDeclaration const*> type_schemas_;
+    std::map<std::string, std::variant<ParsedDeclaration const*, ParsedEnum const*>> type_schemas_;
     ParsedDeclaration number_schema_;
     rulesforge::BindingId next_binding_id_ = 0;
 };

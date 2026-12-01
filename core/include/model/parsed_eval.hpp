@@ -12,6 +12,15 @@ namespace rulesforge {
 
 class ExpressionDescriptor;
 
+// A source operand consumed by semantic analysis before execution.
+struct EnumMemberReference {
+    std::string name;
+    size_t line = 0;
+    size_t column = 0;
+
+    bool operator==(EnumMemberReference const& other) const { return name == other.name; }
+};
+
 struct ScalarReference {
     std::string binding; // Original name, for diagnostics.
     std::string field;   // Full owner-relative path after semantic binding.

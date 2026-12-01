@@ -382,7 +382,7 @@ end
 
 rule "HighValuePaid"
 when
-    $o: Order(total > 500.0, status == PAID)
+    $o: Order(total > 500.0, status == OrderStatus.PAID)
 then
     insert Alert { message = "vip" }
 end
@@ -496,6 +496,35 @@ end
         check(!missing.ok);
         check(!missing.errors.empty());
         check(missing.errors[0].message.find("Could not resolve import") != std::string::npos);
+    }
+
+    it("resolves enum field types in the declaring file's import scope") {
+        rulesforge::VirtualWorkspace ws;
+        ws.rfl_files["catalog/Status.rfl"] = "package catalog\nenum Status Pending, Paid end\n";
+        ws.rfl_files["archive/Status.rfl"] = "package archive\nenum Status Pending, Paid end\n";
+        ws.rfl_files["sales/Order.rfl"] =
+            "package sales\nimport catalog.Status\ndeclare Order state: Status end\n";
+
+        std::string const imports = "import sales.Order\nimport archive.Status\n";
+        auto valid = rulesforge::compile_rfl_frontend(imports +
+            "rule \"Paid\" when Order(state == catalog.Status.Paid) then halt end\n",
+            "main.rfl", ws);
+        check(valid.ok);
+
+        auto wrong_type = rulesforge::compile_rfl_frontend(imports +
+            "rule \"WrongType\" when Order(state == Status.Paid) then halt end\n",
+            "main.rfl", ws);
+        check(!wrong_type.ok);
+        check_equal(wrong_type.errors.size(), 1u);
+        check_contains(wrong_type.errors.front().message.c_str(), "incompatible operand types");
+
+        auto ambiguous = rulesforge::compile_rfl_frontend(
+            "import sales.Order\nimport catalog.*\nimport archive.*\n"
+            "rule \"Ambiguous\" when Order(state == Status.Paid) then halt end\n",
+            "main.rfl", ws);
+        check(!ambiguous.ok);
+        check_equal(ambiguous.errors.size(), 1u);
+        check_contains(ambiguous.errors.front().message.c_str(), "Unknown or ambiguous enum type");
     }
 
     it("compiles decision table CSV to RFL and validates with virtual declarations") {

@@ -47,6 +47,13 @@ enum class CompareOp : uint8_t {
   NotContainsKey // not containsKey (for Map)
 };
 
+namespace rulesforge {
+// A result is present whenever either operand is an enum. Enum ordering
+// requires the same declared type and compares the exact stored integers.
+std::optional<bool> compare_enum_operands(CompareOp op, ConstraintValue const& lhs,
+                                         ConstraintValue const& rhs);
+}
+
 /**
  * @brief Parse comparison operator string to enum (called once at parse time)
  */
@@ -168,8 +175,12 @@ struct ParsedConstraint {
   std::vector<PathSegment> cached_left_field_path; // Optimization: parsed path
   CompareOp op = CompareOp::None;
   std::optional<ConstraintValue> right_literal;
+  std::optional<rulesforge::EnumMemberReference> right_enum_member;
   std::optional<rulesforge::ScalarReference> right_bound_field;
   std::optional<std::vector<ConstraintValue>> right_value_list;
+  // Lists with symbolic operands become right_value_list during semantic analysis.
+  using LiteralSyntax = std::variant<ConstraintValue, rulesforge::EnumMemberReference>;
+  std::optional<std::vector<LiteralSyntax>> unresolved_value_list;
   std::optional<ParsedTemporalConstraint> temporal_constraint;
   std::shared_ptr<rulesforge::ExpressionDescriptor> right_arith_program;
   ParsedConstraint() = default;
@@ -303,6 +314,7 @@ struct ParsedDeclaration {
   std::map<std::string, std::string> annotations;
   std::optional<std::string> expires;
   std::string source_package;
+  std::vector<std::string> source_imports;
 };
 
 struct ParsedEnumMember {

@@ -165,15 +165,17 @@ static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& t
     return val * mult;
 }
 
-// Field references are grammar nodes, never inferred from quoted strings.
-static void set_rhs_field(ParsedConstraint& c, std::string const& name) {
-    if (!name.empty() && name.front() == '$') {
-        auto const dot = name.find('.');
-        c.right_bound_field = rulesforge::ScalarReference{name.substr(0, dot),
-            dot == std::string::npos ? "this" : name.substr(dot + 1)};
-    } else {
-        c.right_literal = name;
+static void set_value_list(ParsedConstraint& c, std::vector<ParsedConstraint::LiteralSyntax>&& list) {
+    if (std::any_of(list.begin(), list.end(), [](auto const& value) {
+            return std::holds_alternative<rulesforge::EnumMemberReference>(value);
+        })) {
+        c.unresolved_value_list = std::move(list);
+        return;
     }
+    auto& values = c.right_value_list.emplace();
+    values.reserve(list.size());
+    for (auto& value : list)
+        values.push_back(std::get<ConstraintValue>(std::move(value)));
 }
 
 static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const& token) {
@@ -201,7 +203,8 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
 %type and_expr           { ConstraintNode* }
 %type constraint_item    { ConstraintNode* }
 %type primary_expr_val   { ConstraintValue* }
-%type value_list         { std::vector<ConstraintValue>* }
+%type value_list         { std::vector<ParsedConstraint::LiteralSyntax>* }
+%type list_value         { ParsedConstraint::LiteralSyntax* }
 %type opt_binding        { std::string* }
 %type accumulate_src_pat { ParsedPattern* }
 %type generic_type       { GenericType* }
@@ -218,6 +221,7 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
 %destructor constraint_item    { delete $$; }
 %destructor primary_expr_val   { delete $$; }
 %destructor value_list         { delete $$; }
+%destructor list_value         { delete $$; }
 %destructor opt_binding        { delete $$; }
 %destructor accumulate_src_pat { delete $$; }
 %destructor generic_type       { delete $$; }
@@ -321,6 +325,7 @@ qualified_name_part(A) ::= WINDOW(T). { A = new std::string(T.as_string()); }
 declare_stmt ::= DECLARE IDENTIFIER(N) decl_opt_annotations decl_body END. {
     ctx->current_decl.type_name = N.as_string();
     ctx->current_decl.source_package = ctx->state.package_name;
+    ctx->current_decl.source_imports = ctx->state.parsed_imports;
     ctx->current_decl.annotations = std::move(ctx->pending_annotations);
     ctx->pending_annotations.clear();
     ctx->state.parsed_declarations.push_back(std::move(ctx->current_decl));
@@ -342,19 +347,22 @@ field_def ::= IDENTIFIER(N) COLON generic_type(T). {
 
 // --- Generic type rules ---
 // Base type: String, int, Item, etc.
-generic_type(A) ::= IDENTIFIER(N). {
-    A = new GenericType(N.as_string());
+generic_type(A) ::= qualified_name(N). {
+    A = new GenericType(std::move(*N));
+    delete N;
 }
 
 // Single parameter generic: List<T>, Set<T>
-generic_type(A) ::= IDENTIFIER(N) LT generic_type(T) GT. {
-    A = new GenericType(N.as_string());
+generic_type(A) ::= qualified_name(N) LT generic_type(T) GT. {
+    A = new GenericType(std::move(*N));
+    delete N;
     A->params.push_back(std::unique_ptr<GenericType>(T));
 }
 
 // Two parameter generic: Map<K, V>
-generic_type(A) ::= IDENTIFIER(N) LT generic_type(K) COMMA generic_type(V) GT. {
-    A = new GenericType(N.as_string());
+generic_type(A) ::= qualified_name(N) LT generic_type(K) COMMA generic_type(V) GT. {
+    A = new GenericType(std::move(*N));
+    delete N;
     A->params.push_back(std::unique_ptr<GenericType>(K));
     A->params.push_back(std::unique_ptr<GenericType>(V));
 }
@@ -764,11 +772,17 @@ constraint_item(A) ::= HAS_FLAG LPAREN field_ref(F) COMMA primary_expr_val(V) RP
     A->constraint.right_literal = std::move(*V);
     delete F; delete V;
 }
-constraint_item(A) ::= HAS_FLAG LPAREN field_ref(F) COMMA field_ref(V) RPAREN. {
+constraint_item(A) ::= HAS_FLAG(H) LPAREN field_ref(F) COMMA field_ref(V) RPAREN. {
     A = new ConstraintNode(NodeType::LEAF);
     A->constraint.left_field = *F;
     A->constraint.op = CompareOp::HasFlag;
-    set_rhs_field(A->constraint, *V);
+    if (V->starts_with('$')) {
+        auto const dot = V->find('.');
+        A->constraint.right_bound_field = rulesforge::ScalarReference{V->substr(0, dot),
+            dot == std::string::npos ? "this" : V->substr(dot + 1)};
+    } else {
+        ctx->add_error(H.line, H.column, "has_flag requires an integer literal or a bound field");
+    }
     delete F; delete V;
 }
 
@@ -794,14 +808,14 @@ constraint_item(A) ::= field_ref(F) IN LPAREN value_list(VL) RPAREN. {
     A = new ConstraintNode(NodeType::LEAF);
     A->constraint.left_field = *F;
     A->constraint.op = CompareOp::In;
-    A->constraint.right_value_list = std::move(*VL);
+    set_value_list(A->constraint, std::move(*VL));
     delete F; delete VL;
 }
 constraint_item(A) ::= field_ref(F) NOT IN LPAREN value_list(VL) RPAREN. {
     A = new ConstraintNode(NodeType::LEAF);
     A->constraint.left_field = *F;
     A->constraint.op = CompareOp::NotIn;
-    A->constraint.right_value_list = std::move(*VL);
+    set_value_list(A->constraint, std::move(*VL));
     delete F; delete VL;
 }
 
@@ -875,22 +889,21 @@ primary_expr_val(A) ::= TRUE. { A = new ConstraintValue(true); }
 primary_expr_val(A) ::= FALSE. { A = new ConstraintValue(false); }
 primary_expr_val(A) ::= NIL. { A = new ConstraintValue(NilValue{}); }
 // --- Value list for IN clause ---
-value_list(A) ::= primary_expr_val(V). {
-    A = new std::vector<ConstraintValue>();
+list_value(A) ::= primary_expr_val(V). {
+    A = new ParsedConstraint::LiteralSyntax(std::move(*V));
+    delete V;
+}
+list_value(A) ::= IDENTIFIER(N) DOT qualified_name(Q). {
+    A = new ParsedConstraint::LiteralSyntax(rulesforge::EnumMemberReference{
+        N.as_string() + "." + *Q, N.line, N.column});
+    delete Q;
+}
+value_list(A) ::= list_value(V). {
+    A = new std::vector<ParsedConstraint::LiteralSyntax>();
     A->push_back(std::move(*V));
     delete V;
 }
-value_list(A) ::= field_ref(F). {
-    A = new std::vector<ConstraintValue>();
-    A->emplace_back(std::move(*F));
-    delete F;
-}
-value_list(A) ::= value_list(B) COMMA field_ref(F). {
-    A = B;
-    A->emplace_back(std::move(*F));
-    delete F;
-}
-value_list(A) ::= value_list(B) COMMA primary_expr_val(V). {
+value_list(A) ::= value_list(B) COMMA list_value(V). {
     A = B;
     A->push_back(std::move(*V));
     delete V;

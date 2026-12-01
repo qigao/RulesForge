@@ -64,15 +64,33 @@ ScalarKind scalar_kind(ConstraintValue const& value) {
       : ScalarKind::Other;
 }
 
+struct ScalarType {
+  ScalarKind kind = ScalarKind::Unknown;
+  std::string enum_name;
+};
+
+ScalarType scalar_type(ParsedField const& field) {
+  return {scalar_kind(field), field.type == FT_Enum && !field.type_params.empty()
+      ? field.type_params.front().custom_type : std::string{}};
+}
+
+ScalarType scalar_type(ConstraintValue const& value) {
+  auto const* enumeration = std::get_if<EnumValue>(&value);
+  return {scalar_kind(value), enumeration ? enumeration->type_name : std::string{}};
+}
+
+bool compatible_enum_names(std::string_view lhs, std::string_view rhs) {
+  return lhs.empty() || rhs.empty() || lhs == rhs;
+}
+
 bool numeric_kind(ScalarKind kind) {
   return kind == ScalarKind::Numeric || kind == ScalarKind::SignedInteger ||
          kind == ScalarKind::UnsignedInteger || kind == ScalarKind::Floating ||
-         kind == ScalarKind::Duration || kind == ScalarKind::Enumeration;
+         kind == ScalarKind::Duration;
 }
 
 bool textual_kind(ScalarKind kind) {
-  return kind == ScalarKind::String || kind == ScalarKind::FormattedText ||
-         kind == ScalarKind::Enumeration;
+  return kind == ScalarKind::String || kind == ScalarKind::FormattedText;
 }
 
 // Number and arithmetic results can carry an integer or a floating value.
@@ -94,8 +112,6 @@ bool nonnumeric(ScalarKind kind) {
   return kind != ScalarKind::Unknown && !numeric_kind(kind);
 }
 
-// Preserve the existing numeric and formatted-text comparison domains.
-// Nominal enum identity and compound value shape are separate semantic gates.
 bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
   bool dynamic = lhs == ScalarKind::Unknown || rhs == ScalarKind::Unknown;
   bool comparable = dynamic || (numeric_kind(lhs) && numeric_kind(rhs)) ||
@@ -130,10 +146,19 @@ bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
   }
 }
 
-bool validate_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs,
+bool validate_comparison(CompareOp op, ScalarType const& lhs, ScalarType const& rhs,
                          SemanticAnalyzer& analyzer, SourcePosition const& pos,
                          ParsedRule const& rule) {
-  if (compatible_comparison(op, lhs, rhs)) return true;
+  bool compatible = compatible_comparison(op, lhs.kind, rhs.kind);
+  bool const equality = op == CompareOp::EQ || op == CompareOp::NE;
+  if ((lhs.kind == ScalarKind::Enumeration || rhs.kind == ScalarKind::Enumeration) &&
+      (equality || op == CompareOp::LT || op == CompareOp::LE ||
+                   op == CompareOp::GT || op == CompareOp::GE)) {
+    compatible = lhs.kind == ScalarKind::Unknown || rhs.kind == ScalarKind::Unknown ||
+        (equality && (lhs.kind == ScalarKind::Nil || rhs.kind == ScalarKind::Nil)) ||
+        (lhs.kind == rhs.kind && compatible_enum_names(lhs.enum_name, rhs.enum_name));
+  }
+  if (compatible) return true;
   analyzer.add_error(pos, "In rule '" + rule.name +
       "', comparison '" + std::string(compare_op_str(op)) + "' has incompatible operand types.");
   return false;
@@ -141,54 +166,58 @@ bool validate_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs,
 
 // Post-order nodes already encode child indices and variable ordinals.
 // A unary function uses the same index for both children.
-ScalarKind validate_scalar_expression(ExpressionDescriptor::ScalarAstView const& ast,
-                                     std::vector<ScalarKind> const& variables,
+ScalarType validate_scalar_expression(ExpressionDescriptor::ScalarAstView const& ast,
+                                     std::vector<ScalarType> const& variables,
                                      SemanticAnalyzer& analyzer, SourcePosition const& pos,
                                      ParsedRule const& rule) {
   using Op = ExpressionDescriptor::ScalarOp;
-  std::vector<ScalarKind> types;
+  std::vector<ScalarType> types;
   types.reserve(ast.nodes.size());
   for (auto const& node : ast.nodes) {
-    auto result = ScalarKind::Numeric;
+    ScalarType result{ScalarKind::Numeric, {}};
     bool invalid = false;
     switch (node.op) {
-      case Op::Literal: result = scalar_kind(*node.literal); break;
+      case Op::Literal: result = scalar_type(*node.literal); break;
       case Op::Variable: result = variables[node.argument]; break;
+      case Op::EnumMember: throw std::logic_error("Unresolved enum member in semantic typing");
       case Op::Not: case Op::And: case Op::Or:
-        result = ScalarKind::Boolean; break;
+        result.kind = ScalarKind::Boolean; break;
       case Op::Compare:
         if (!validate_comparison(static_cast<CompareOp>(node.argument),
                                  types[node.left], types[node.right], analyzer, pos, rule))
-          return ScalarKind::Unknown;
-        result = ScalarKind::Boolean; break;
+          return {};
+        result.kind = ScalarKind::Boolean; break;
       case Op::Neg: case Op::Plus:
-        invalid = nonnumeric(types[node.left]); break;
+        invalid = nonnumeric(types[node.left].kind); break;
       case Op::Add: case Op::Sub: case Op::Mul:
-        invalid = nonnumeric(types[node.left]) || nonnumeric(types[node.right]); break;
+        invalid = nonnumeric(types[node.left].kind) || nonnumeric(types[node.right].kind); break;
       case Op::Div: case Op::Function:
-        invalid = nonnumeric(types[node.left]) || nonnumeric(types[node.right]);
-        result = ScalarKind::Floating; break;
+        invalid = nonnumeric(types[node.left].kind) || nonnumeric(types[node.right].kind);
+        result.kind = ScalarKind::Floating; break;
     }
     if (invalid) {
       analyzer.add_error(pos, "In rule '" + rule.name +
           "', scalar arithmetic and numeric functions require numeric operands.");
-      return ScalarKind::Unknown;
+      return {};
     }
-    types.push_back(result);
+    types.push_back(std::move(result));
   }
-  return types[ast.root];
+  return std::move(types[ast.root]);
 }
 
-// This gate covers the primitive storage families, not narrowing/range
-// checks or nominal enum, temporal and generic container assignment.
-bool compatible_primitive_assignment(FieldType target, ScalarKind value) {
-  if (value == ScalarKind::Unknown || value == ScalarKind::Nil) return true;
-  switch (target) {
+bool compatible_primitive_assignment(ParsedField const& target, ScalarType const& value) {
+  if (value.kind == ScalarKind::Unknown || value.kind == ScalarKind::Nil) return true;
+  if (target.type == FT_Enum)
+    return value.kind == ScalarKind::Enumeration &&
+        compatible_enum_names(scalar_type(target).enum_name, value.enum_name);
+  if (value.kind == ScalarKind::Enumeration)
+    return target.type == FT_Object || target.type == FT_Unknown;
+  switch (target.type) {
     case FT_Int: case FT_Long: case FT_UInt64: case FT_Double:
     case FT_Float: case FT_Number:
-      return numeric_kind(value);
-    case FT_Boolean: return value == ScalarKind::Boolean;
-    case FT_String: return value == ScalarKind::String;
+      return numeric_kind(value.kind);
+    case FT_Boolean: return value.kind == ScalarKind::Boolean;
+    case FT_String: return value.kind == ScalarKind::String;
     default: return true;
   }
 }
@@ -211,8 +240,9 @@ bool same_parameter(TypeParameter const& a, TypeParameter const& b) {
 // Collection lookup uses the storage comparator, not relational numeric or
 // formatted-text coercions. A typed key/element must match the stored family.
 // Number and genuinely dynamic values are resolved at execution.
-bool compatible_collection_value(TypeParameter const& expected, ScalarKind actual,
+bool compatible_collection_value(TypeParameter const& expected, ScalarType const& value,
                                  std::optional<ParsedField> const& shape) {
+  auto const actual = value.kind;
   if (actual == ScalarKind::Unknown || actual == ScalarKind::Nil ||
       expected.base_type == FT_Unknown || expected.base_type == FT_Object)
     return true;
@@ -223,6 +253,8 @@ bool compatible_collection_value(TypeParameter const& expected, ScalarKind actua
   if (actual == ScalarKind::Numeric)
     return kind == ScalarKind::SignedInteger || kind == ScalarKind::Floating;
   if (kind != actual) return false;
+  if (kind == ScalarKind::Enumeration)
+    return compatible_enum_names(expected.custom_type, value.enum_name);
   if (shape && (kind == ScalarKind::Other || kind == ScalarKind::FormattedText) &&
       expected.base_type != shape->type)
     return false;
@@ -233,8 +265,8 @@ bool compatible_collection_value(TypeParameter const& expected, ScalarKind actua
 }
 
 bool validate_collection_predicate(CompareOp op,
-                                   std::optional<ParsedField> const& lhs_shape, ScalarKind lhs,
-                                   std::optional<ParsedField> const& rhs_shape, ScalarKind rhs,
+                                   std::optional<ParsedField> const& lhs_shape, ScalarType const& lhs,
+                                   std::optional<ParsedField> const& rhs_shape, ScalarType const& rhs,
                                    SemanticAnalyzer& analyzer, SourcePosition const& pos,
                                    ParsedRule const& rule) {
   if (!validate_comparison(op, lhs, rhs, analyzer, pos, rule)) return false;
@@ -244,7 +276,7 @@ bool validate_collection_predicate(CompareOp op,
   if (!reversed && !key && !contains) return true;
   auto const& container = reversed ? rhs_shape : lhs_shape;
   auto const& value_shape = reversed ? lhs_shape : rhs_shape;
-  auto const value = reversed ? lhs : rhs;
+  auto const& value = reversed ? lhs : rhs;
   if (!container || container->type_params.empty()) return true;
   if ((key && container->type != FT_Map) ||
       (!key && container->type != FT_List && container->type != FT_Set))
@@ -301,11 +333,6 @@ ParsedQuery const* find_query_by_name(std::vector<ParsedQuery> const& queries,
   return it == queries.end() ? nullptr : &*it;
 }
 
-std::string short_type_name(std::string const& type_name)
-{
-  auto const dot_pos = type_name.find_last_of('.');
-  return dot_pos == std::string::npos ? type_name : type_name.substr(dot_pos + 1);
-}
 }  // anonymous namespace
 
 void analyze_constraint_node_recursive(ConstraintNode* node,
@@ -350,7 +377,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
             &pattern, depth, constraint.left_field, constraint.field_binding_id};
       }
     }
-    ScalarKind lhs_kind = ScalarKind::Unknown;
+    ScalarType lhs_type;
     std::optional<ParsedField> lhs_shape;
     if (!fact_type.empty() && !constraint.left_field.empty()) {
       lhs_shape = analyzer.resolve_field_path(fact_type, constraint.left_field, rule);
@@ -358,7 +385,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             constraint.left_field + "' not found on fact type '" + fact_type + "'.");
       } else {
-        lhs_kind = scalar_kind(*lhs_shape);
+        lhs_type = scalar_type(*lhs_shape);
       }
     }
     auto symbol_for = [&](std::string const& name) -> SymbolInfo const* {
@@ -369,7 +396,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       return nullptr;
     };
     auto validate_bound_path = [&](SymbolInfo const& info, std::string const& field,
-                                   ScalarKind* kind = nullptr,
+                                   ScalarType* type = nullptr,
                                    std::optional<ParsedField>* resolved_shape = nullptr) {
       auto path = field;
       if (info.source_field_of_binding) {
@@ -381,7 +408,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             path + "' not found on fact type '" + info.pattern->fact_type + "'.");
       } else {
-        if (kind) *kind = scalar_kind(*shape);
+        if (type) *type = scalar_type(*shape);
         if (resolved_shape) *resolved_shape = std::move(shape);
       }
       return path;
@@ -393,10 +420,10 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     // Every operand refers to a declaration or the current candidate.
     // The full owner-relative path is resolved exactly once here.
     auto bind_reference = [&](std::string const& binding, std::string const& field,
-                              ScalarKind* kind = nullptr,
+                              ScalarType* type = nullptr,
                               std::optional<ParsedField>* shape = nullptr) -> std::optional<ScalarReference> {
       if (auto const* info = symbol_for(binding)) {
-        return ScalarReference{binding, validate_bound_path(*info, field, kind, shape),
+        return ScalarReference{binding, validate_bound_path(*info, field, type, shape),
             info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}};
       }
       report_unbound(binding);
@@ -404,18 +431,24 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     };
     if (constraint.right_bound_field) {
       auto& ref = *constraint.right_bound_field;
-      ScalarKind rhs_kind = ScalarKind::Unknown;
+      ScalarType rhs_type;
       std::optional<ParsedField> rhs_shape;
-      if (auto resolved = bind_reference(ref.binding, ref.field, &rhs_kind, &rhs_shape)) {
+      if (auto resolved = bind_reference(ref.binding, ref.field, &rhs_type, &rhs_shape)) {
         ref = std::move(*resolved);
-        validate_collection_predicate(constraint.op, lhs_shape, lhs_kind,
-                                      rhs_shape, rhs_kind, analyzer, pos, rule);
+        validate_collection_predicate(constraint.op, lhs_shape, lhs_type,
+                                      rhs_shape, rhs_type, analyzer, pos, rule);
       }
+    }
+    if (constraint.right_enum_member) {
+      auto value = analyzer.resolve_enum_member(*constraint.right_enum_member, pos, rule);
+      if (!value) return;
+      constraint.right_literal = std::move(*value);
+      constraint.right_enum_member.reset();
     }
     if (constraint.right_literal) {
       auto const& literal = *constraint.right_literal;
-      if (validate_collection_predicate(constraint.op, lhs_shape, lhs_kind,
-                                        std::nullopt, scalar_kind(literal), analyzer, pos, rule)) {
+      if (validate_collection_predicate(constraint.op, lhs_shape, lhs_type,
+                                        std::nullopt, scalar_type(literal), analyzer, pos, rule)) {
         if (constraint.op == CompareOp::HasFlag) {
           auto const* signed_mask = std::get_if<int64_t>(&literal);
           auto const* unsigned_mask = std::get_if<uint64_t>(&literal);
@@ -429,10 +462,25 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         }
       }
     }
+    if (constraint.unresolved_value_list) {
+      std::vector<ConstraintValue> values;
+      values.reserve(constraint.unresolved_value_list->size());
+      for (auto const& item : *constraint.unresolved_value_list) {
+        if (auto literal = std::get_if<ConstraintValue>(&item)) {
+          values.push_back(*literal);
+        } else {
+          auto value = analyzer.resolve_enum_member(std::get<EnumMemberReference>(item), pos, rule);
+          if (!value) return;
+          values.emplace_back(std::move(*value));
+        }
+      }
+      constraint.right_value_list = std::move(values);
+      constraint.unresolved_value_list.reset();
+    }
     if (constraint.right_value_list &&
         (constraint.op == CompareOp::In || constraint.op == CompareOp::NotIn)) {
       for (auto const& value : *constraint.right_value_list) {
-        if (!validate_comparison(CompareOp::EQ, lhs_kind, scalar_kind(value), analyzer, pos, rule))
+        if (!validate_comparison(CompareOp::EQ, lhs_type, scalar_type(value), analyzer, pos, rule))
           break;
       }
     }
@@ -446,28 +494,29 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         analyzer.add_error(pos, "In rule '" + rule.name +
             "', temporal constraint requires a bound field reference.");
       } else {
-        ScalarKind rhs_kind = ScalarKind::Unknown;
-        if (auto resolved = bind_reference(temporal.rhs.binding, temporal.rhs.field, &rhs_kind)) {
+        ScalarType rhs_type;
+        if (auto resolved = bind_reference(temporal.rhs.binding, temporal.rhs.field, &rhs_type)) {
           temporal.rhs = std::move(*resolved);
-          if (lhs && (!temporal_kind(scalar_kind(*lhs)) || !temporal_kind(rhs_kind)))
+          if (lhs && (!temporal_kind(scalar_kind(*lhs)) || !temporal_kind(rhs_type.kind)))
             analyzer.add_error(pos, "In rule '" + rule.name + "', temporal operator '" +
                 std::string(temporal_op_str(temporal.op)) + "' requires signed integer timestamps.");
         }
       }
     }
     if (constraint.right_arith_program) {
+      if (!analyzer.resolve_expression_enums(*constraint.right_arith_program, pos, rule)) return;
       auto ast = constraint.right_arith_program->inspect_ast();
-      std::vector<ScalarKind> kinds(ast.variables->size(), ScalarKind::Unknown);
+      std::vector<ScalarType> types(ast.variables->size());
       for (auto const& variable : *ast.variables) {
-        auto& kind = kinds[variable.ordinal];
+        auto& type = types[variable.ordinal];
         if (auto const* info = symbol_for(variable.binding)) {
           constraint.right_arith_program->bind_lhs_variable(variable.ordinal,
-              ScalarReference{variable.binding, validate_bound_path(*info, variable.field, &kind),
+              ScalarReference{variable.binding, validate_bound_path(*info, variable.field, &type),
                   info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}});
         } else if (variable.name == variable.binding && !variable.binding.empty()) {
           auto path = variable.binding.substr(1);
           if (auto shape = analyzer.resolve_field_path(fact_type, path, rule)) {
-            kind = scalar_kind(*shape);
+            type = scalar_type(*shape);
             constraint.right_arith_program->bind_lhs_variable(variable.ordinal,
                 ScalarReference{variable.binding, std::move(path), std::nullopt});
           } else {
@@ -477,9 +526,9 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
           report_unbound(variable.binding);
         }
       }
-      auto rhs_kind = validate_scalar_expression(ast, kinds, analyzer, pos, rule);
-      validate_collection_predicate(constraint.op, lhs_shape, lhs_kind,
-                                    std::nullopt, rhs_kind, analyzer, pos, rule);
+      auto rhs_type = validate_scalar_expression(ast, types, analyzer, pos, rule);
+      validate_collection_predicate(constraint.op, lhs_shape, lhs_type,
+                                    std::nullopt, rhs_type, analyzer, pos, rule);
     }
   } else {
     for (auto const& child : node->children) {
@@ -516,31 +565,7 @@ void SemanticAnalyzer::build_schema()
                            {"value", FT_Double, {}}, {"result", FT_Number, {}}};
   type_schemas_["Number"] = &number_schema_;
 
-  std::unordered_set<std::string> enum_type_names;
-  enum_type_names.reserve(state_.parsed_enums.size() * 2);
-  for (auto const& enum_decl : state_.parsed_enums) {
-    enum_type_names.insert(enum_decl.enum_name);
-    enum_type_names.insert(short_type_name(enum_decl.enum_name));
-    if (!enum_decl.source_package.empty()
-        && enum_decl.enum_name.find('.') == std::string::npos)
-    {
-      enum_type_names.insert(enum_decl.source_package + "." + enum_decl.enum_name);
-    }
-  }
-
   for (auto& decl : state_.parsed_declarations) {
-    for (auto& field : decl.fields) {
-      if (field.type == FT_Object && field.type_params.size() == 1) {
-        auto const& custom_type = field.type_params.front().custom_type;
-        if (enum_type_names.count(custom_type) != 0
-            || enum_type_names.count(short_type_name(custom_type)) != 0)
-        {
-          field.type = FT_String;
-          field.type_params.clear();
-        }
-      }
-    }
-
     if (!decl.source_package.empty()
         && decl.type_name.find('.') == std::string::npos)
     {
@@ -583,8 +608,31 @@ void SemanticAnalyzer::build_schema()
             "' in '" + enum_decl.enum_name + "'.");
     }
     logd("  -> Enum '{}': {} values", enum_decl.enum_name, enum_decl.values.size());
-    if (!type_schemas_.emplace(enum_decl.enum_name, nullptr).second)
+    if (!type_schemas_.emplace(enum_decl.enum_name, &enum_decl).second)
       add_error(enum_decl.pos, "Duplicate enum type '" + enum_decl.enum_name + "'.");
+  }
+
+  // Resolve named enum fields in the declaration's scope. The record schema
+  // keeps the canonical name, including when the field is a container element.
+  for (auto& decl : state_.parsed_declarations) {
+    auto resolve_parameter = [&](auto const& self, TypeParameter& parameter) -> void {
+      if (parameter.base_type == FT_Object && !parameter.custom_type.empty()) {
+        auto name = resolve_type(parameter.custom_type, decl.source_package, decl.source_imports);
+        auto schema = name ? type_schemas_.find(*name) : type_schemas_.end();
+        if (schema != type_schemas_.end() && std::holds_alternative<ParsedEnum const*>(schema->second)) {
+          parameter.base_type = FT_Enum;
+          parameter.custom_type = std::move(*name);
+        }
+      }
+      if (parameter.nested) self(self, *parameter.nested);
+    };
+    for (auto& field : decl.fields) {
+      for (auto& parameter : field.type_params)
+        resolve_parameter(resolve_parameter, parameter);
+      if (field.type == FT_Object && field.type_params.size() == 1 &&
+          field.type_params.front().base_type == FT_Enum)
+        field.type = FT_Enum;
+    }
   }
 }
 
@@ -608,15 +656,18 @@ std::optional<std::string> SemanticAnalyzer::resolve_type(
 
   if (type_name.find('.') == std::string::npos) {
     // 1. Check against specific imports from the rule's file
+    std::optional<std::string> match;
     for (auto const& import_path : imports_ctx) {
       if (import_path.ends_with("." + type_name)) {
         // This is a direct import, like `import com.example.model.Customer;`
         // The import_path IS the FQN. We must check if it exists in our schema.
         if (type_schemas_.count(import_path)) {
-          return import_path;
+          if (match && *match != import_path) return std::nullopt;
+          match = import_path;
         }
       }
     }
+    if (match) return match;
 
     // 2. Check relative to the current rule's package
     if (!package_ctx.empty()) {
@@ -632,12 +683,53 @@ std::optional<std::string> SemanticAnalyzer::resolve_type(
         std::string base_path = import_path.substr(0, import_path.length() - 1);
         std::string full_name = base_path + type_name;
         if (type_schemas_.count(full_name)) {
-          return full_name;  // Found via wildcard
+          if (match && *match != full_name) return std::nullopt;
+          match = std::move(full_name);
         }
       }
     }
+    if (match) return match;
   }
   return std::nullopt;  // It was a FQN but not found in the schema
+}
+
+std::optional<EnumValue> SemanticAnalyzer::resolve_enum_member(
+    EnumMemberReference const& member, SourcePosition pos, ParsedRule const& context)
+{
+  if (member.line != 0) {
+    pos.line = member.line;
+    pos.column = member.column;
+  }
+  auto separator = member.name.rfind('.');
+  if (separator == std::string::npos)
+    throw std::logic_error("Enum reference must have a type qualifier");
+  auto type = resolve_type(member.name.substr(0, separator),
+                           context.source_package, context.source_imports);
+  auto schema = type ? type_schemas_.find(*type) : type_schemas_.end();
+  auto enumeration = schema == type_schemas_.end()
+      ? nullptr : std::get_if<ParsedEnum const*>(&schema->second);
+  if (!enumeration) {
+    add_error(pos, "Unknown or ambiguous enum type in '" + member.name + "'.");
+    return std::nullopt;
+  }
+
+  auto const& declaration = **enumeration;
+  auto name = std::string_view(member.name).substr(separator + 1);
+  auto found = std::find_if(declaration.values.begin(), declaration.values.end(),
+      [&](ParsedEnumMember const& candidate) { return candidate.name == name; });
+  if (found == declaration.values.end()) {
+    add_error(pos, "Unknown enum member '" + member.name + "'.");
+    return std::nullopt;
+  }
+  return EnumValue{declaration.enum_name, found->value, found->name};
+}
+
+bool SemanticAnalyzer::resolve_expression_enums(
+    ExpressionDescriptor& expression, SourcePosition const& pos, ParsedRule const& context)
+{
+  return expression.resolve_enum_members([&](EnumMemberReference const& member) {
+    return resolve_enum_member(member, pos, context);
+  });
 }
 
 std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
@@ -688,8 +780,9 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
           if (root) shape = simple(FT_Unknown);
           else return std::nullopt;
         } else {
-          if (!schema->second) return std::nullopt;
-          auto const& decl = *schema->second;
+          auto record_schema = std::get_if<ParsedDeclaration const*>(&schema->second);
+          if (!record_schema) return std::nullopt;
+          auto const& decl = **record_schema;
           auto found = std::find_if(decl.fields.begin(), decl.fields.end(),
               [&](ParsedField const& candidate) { return candidate.name == segment.name; });
           if (found == decl.fields.end()) return std::nullopt;
@@ -836,15 +929,15 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
   // RHS operands have already been resolved by BindingId. Validate paths
   // against their common declared binding shape, not a physical branch slot.
   auto check_match_path = [&](CompiledAction const& action, BindingAddress address,
-                              std::string const& field, bool bare_fact_identity = false) -> ScalarKind {
-    if (address.source != BindingSource::Match) return ScalarKind::Unknown;
+                              std::string const& field, bool bare_fact_identity = false) -> ScalarType {
+    if (address.source != BindingSource::Match) return {};
     auto const& name = rule.rhs_binding_names.at(address.id);
     auto const& shape = common_shapes.at(name);
     if (field.empty() || field == "this") {
       // Bare match facts yield IDs; explicit .this yields nil, as in RHS reads.
       return shape.kind == BindingKind::Field
-          ? (shape.field ? scalar_kind(*shape.field) : ScalarKind::Unknown)
-          : (bare_fact_identity ? ScalarKind::Numeric : ScalarKind::Nil);
+          ? (shape.field ? scalar_type(*shape.field) : ScalarType{})
+          : ScalarType{bare_fact_identity ? ScalarKind::Numeric : ScalarKind::Nil, {}};
     }
     auto path = field;
     if (shape.kind == BindingKind::Field)
@@ -854,31 +947,39 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
       add_error({rule.pos.source, action.source_line, action.source_column},
           "In rule '" + rule.name + "', RHS field '" + path +
           "' not found on fact type '" + shape.owner_type + "'.");
-      return ScalarKind::Unknown;
+      return {};
     }
-    return scalar_kind(*leaf);
+    return scalar_type(*leaf);
   };
   auto check_expression = [&](CompiledAction const& action,
-                              std::shared_ptr<ExpressionDescriptor> const& program) -> ScalarKind {
-    if (!program) return ScalarKind::Unknown;
+                              std::shared_ptr<ExpressionDescriptor> const& program) -> ScalarType {
+    SourcePosition pos{rule.pos.source, action.source_line, action.source_column};
+    if (!program || !resolve_expression_enums(*program, pos, rule)) return {};
     auto ast = program->inspect_ast();
-    std::vector<ScalarKind> kinds(ast.variables->size(), ScalarKind::Unknown);
+    std::vector<ScalarType> types(ast.variables->size());
     for (auto const& access : *ast.variables)
-      kinds[access.ordinal] = check_match_path(action, access.rhs_address, access.field,
+      types[access.ordinal] = check_match_path(action, access.rhs_address, access.field,
                                                access.name == access.binding);
-    return validate_scalar_expression(ast, kinds, *this,
-        {rule.pos.source, action.source_line, action.source_column}, rule);
+    return validate_scalar_expression(ast, types, *this, pos, rule);
   };
-  auto check_assignment = [&](CompiledAction const& action, FieldAssignment const& value) {
+  auto check_assignment = [&](CompiledAction const& action, FieldAssignment& value) -> ScalarType {
+    if (value.enum_member) {
+      auto literal = resolve_enum_member(*value.enum_member,
+          {rule.pos.source, action.source_line, action.source_column}, rule);
+      if (!literal) return {};
+      value.precomputed_literal = std::move(*literal);
+      value.has_precomputed_literal = true;
+      value.enum_member.reset();
+    }
     if (value.type == RhsValueType::VAR_REF)
       return check_match_path(action, value.ref_address, value.ref_field,
                               value.var_ref == value.ref_binding);
     if (value.has_precomputed_literal)
-      return scalar_kind(value.precomputed_literal);
+      return scalar_type(value.precomputed_literal);
     return check_expression(action, value.numeric_expr);
   };
-  auto check_actions = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
-    for (auto const& action : actions) {
+  auto check_actions = [&](auto const& self, std::vector<CompiledAction>& actions) -> void {
+    for (auto& action : actions) {
       std::optional<std::string> target_type;
       if (action.type == RhsActionType::INSERT || action.type == RhsActionType::INSERT_LOGICAL) {
         target_type = action.target_type;
@@ -886,33 +987,51 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
                  action.target_address.source == BindingSource::Match) {
         target_type = common_shapes.at(rule.rhs_binding_names.at(action.target_address.id)).owner_type;
       }
-      for (auto const& value : action.assignments) {
-        auto kind = check_assignment(action, value);
+      SourcePosition pos{rule.pos.source, action.source_line, action.source_column};
+      for (auto& value : action.assignments) {
+        auto type = check_assignment(action, value);
         if (!target_type) continue;
         auto target = resolve_field_path(*target_type, value.field_name, rule);
-        auto pos = SourcePosition{rule.pos.source, action.source_line, action.source_column};
         if (!target) {
           add_error(pos, "In rule '" + rule.name + "', RHS assignment field '" +
               value.field_name + "' not found on fact type '" + *target_type + "'.");
-        } else if (!compatible_primitive_assignment(target->type, kind)) {
+        } else if (!compatible_primitive_assignment(*target, type)) {
           add_error(pos, "In rule '" + rule.name + "', RHS assignment has incompatible type for field '" +
               value.field_name + "' on fact type '" + *target_type + "'.");
         }
       }
-      for (auto const& value : action.script_arguments) check_assignment(action, value);
+      for (auto& value : action.script_arguments) check_assignment(action, value);
       check_match_path(action, action.iter_source_address, action.iter_source_field);
       check_expression(action, action.condition);
-      check_expression(action, action.switch_expr);
+      auto switch_type = check_expression(action, action.switch_expr);
       self(self, action.then_actions);
       self(self, action.else_actions);
       self(self, action.body_actions);
-      for (auto const& branch : action.switch_cases) {
-        check_expression(action, branch.value);
+      for (auto& branch : action.switch_cases) {
+        auto case_type = check_expression(action, branch.value);
+        if (branch.value && (switch_type.kind == ScalarKind::Enumeration ||
+                             case_type.kind == ScalarKind::Enumeration))
+          validate_comparison(CompareOp::EQ, switch_type, case_type, *this, pos, rule);
         self(self, branch.actions);
       }
     }
   };
   check_actions(check_actions, rule.compiled_actions);
+  if (errors_.size() != errors_before) return;
+
+  try {
+    if (state_.script_catalog) state_.script_catalog->bind(rule.compiled_actions);
+    else {
+      auto reject_calls = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
+        for (auto const& action : actions) {
+          if (action.type == RhsActionType::CALL) throw std::runtime_error("CALL requires a Program script binding");
+          self(self, action.then_actions); self(self, action.else_actions); self(self, action.body_actions);
+          for (auto const& c : action.switch_cases) self(self, c.actions);
+        }
+      };
+      reject_calls(reject_calls, rule.compiled_actions);
+    }
+  } catch (std::exception const& e) { add_error(rule.pos, e.what()); }
 }
 
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
@@ -1103,7 +1222,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
           // enclosing token. Source-local names never escape the aggregate.
           auto resolve_reference = [&](std::string const& binding,
                                        std::string const& field,
-                                       ScalarKind* kind = nullptr)
+                                       ScalarType* type_out = nullptr)
               -> std::optional<ScalarReference> {
             std::string resolved_field = field;
             std::string type = arg.source_pattern->fact_type;
@@ -1129,7 +1248,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
                    "', accumulate field '" + resolved_field + "' not found on type '" + type + "'.");
                return std::nullopt;
             }
-            if (kind) *kind = scalar_kind(*shape);
+            if (type_out) *type_out = scalar_type(*shape);
             return ScalarReference{binding, std::move(resolved_field), declaration};
           };
 
@@ -1138,11 +1257,11 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
               *reference = std::move(*resolved);
           } else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&*arg.argument)) {
             auto ast = (*program)->inspect_ast();
-            std::vector<ScalarKind> kinds(ast.variables->size(), ScalarKind::Unknown);
+            std::vector<ScalarType> types(ast.variables->size());
             for (auto const& variable : *ast.variables)
-              if (auto resolved = resolve_reference(variable.binding, variable.field, &kinds[variable.ordinal]))
+              if (auto resolved = resolve_reference(variable.binding, variable.field, &types[variable.ordinal]))
                 (*program)->bind_lhs_variable(variable.ordinal, std::move(*resolved));
-            validate_scalar_expression(ast, kinds, *this, pattern_pos, rule);
+            validate_scalar_expression(ast, types, *this, pattern_pos, rule);
           }
         }
 
@@ -1239,7 +1358,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
     // The syntax tree distinguishes real references from quoted literal text.
     std::set<std::string> unbound;
     auto bind_eval_reference = [&](std::string const& binding, std::string const& field,
-                                    ScalarKind* kind = nullptr)
+                                    ScalarType* type = nullptr)
         -> std::optional<ScalarReference> {
       auto symbol = symbols.find(binding);
       if (symbol == symbols.end()) {
@@ -1258,16 +1377,17 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             "' not found on fact type '" + info.pattern->fact_type + "'.");
         return std::nullopt;
       }
-      if (kind) *kind = scalar_kind(*shape);
+      if (type) *type = scalar_type(*shape);
       return ScalarReference{binding, std::move(path), info.id};
     };
     auto bind_expression = [&](ExpressionDescriptor& program) {
+      if (!resolve_expression_enums(program, pattern.pos, rule)) return;
       auto ast = program.inspect_ast();
-      std::vector<ScalarKind> kinds(ast.variables->size(), ScalarKind::Unknown);
+      std::vector<ScalarType> types(ast.variables->size());
       for (auto const& variable : *ast.variables)
-        if (auto resolved = bind_eval_reference(variable.binding, variable.field, &kinds[variable.ordinal]))
+        if (auto resolved = bind_eval_reference(variable.binding, variable.field, &types[variable.ordinal]))
           program.bind_lhs_variable(variable.ordinal, std::move(*resolved));
-      validate_scalar_expression(ast, kinds, *this, pattern.pos, rule);
+      validate_scalar_expression(ast, types, *this, pattern.pos, rule);
     };
     auto& body = pattern.eval->body;
     if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&body)) {
@@ -1304,20 +1424,6 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
               "In rule '" + rule.name + "', " + error->message);
     return;
   }
-
-  try {
-    if (state_.script_catalog) state_.script_catalog->bind(rule.compiled_actions);
-    else {
-      auto reject_calls = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
-        for (auto const& action : actions) {
-          if (action.type == RhsActionType::CALL) throw std::runtime_error("CALL requires a Program script binding");
-          self(self, action.then_actions); self(self, action.else_actions); self(self, action.body_actions);
-          for (auto const& c : action.switch_cases) self(self, c.actions);
-        }
-      };
-      reject_calls(reject_calls, rule.compiled_actions);
-    }
-  } catch (std::exception const& e) { add_error(rule.pos, e.what()); return; }
 
   // Recursively resolve type names in all INSERT / INSERT_LOGICAL actions (including nested control flow)
   auto resolve_inserts = [&](auto const& self, std::vector<CompiledAction>& actions) -> bool {

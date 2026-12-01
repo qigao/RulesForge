@@ -410,23 +410,6 @@ std::vector<FieldAssignment> RhsParser::Parser::parse_field_assignments() {
 FieldAssignment RhsParser::Parser::parse_value() {
   FieldAssignment assign;
 
-  // Preserve the currently supported unqualified enum spelling until typed
-  // enum resolution replaces it (DSL.4). This is a declaration-level value,
-  // not a second expression grammar or a fallback after parse failure.
-  if (check(Token::TOK_IDENTIFIER) &&
-      std::all_of(current_.text.begin(), current_.text.end(), [](unsigned char ch) {
-        return std::isupper(ch) || std::isdigit(ch) || ch == '_';
-      })) {
-    auto next = stream_.peek().type;
-    if (next == Token::TOK_COMMA || next == Token::TOK_RBRACE || next == Token::TOK_RPAREN) {
-      assign.type = RhsValueType::STRING;
-      assign.string_literal = advance().text;
-      assign.has_precomputed_literal = true;
-      assign.precomputed_literal = assign.string_literal;
-      return assign;
-    }
-  }
-
   auto syntax = parse_expression();
   if (!syntax) return assign;
   auto& root = syntax->nodes[syntax->root];
@@ -443,6 +426,9 @@ FieldAssignment RhsParser::Parser::parse_value() {
     } else {
       assign.type = RhsValueType::NUMERIC;
     }
+  } else if (root.operation == Op::EnumMember) {
+    assign.type = RhsValueType::NUMERIC;
+    assign.enum_member = std::move(syntax->enum_members[root.argument]);
   } else if (root.operation == Op::Variable) {
     assign.type = RhsValueType::VAR_REF;
     auto& access = syntax->variables[root.argument];
@@ -458,26 +444,13 @@ FieldAssignment RhsParser::Parser::parse_value() {
 }
 
 FieldAssignment RhsParser::Parser::parse_field_assignment() {
-  FieldAssignment assign;
-
   Token field = consume(Token::TOK_IDENTIFIER, "Expected field name");
-  assign.field_name = field.text;
-  assign.field_key = rulesforge::StringInterner::instance().intern_persistent(assign.field_name);
-
   consume(Token::TOK_ASSIGN, "Expected '=' after field name");
 
   FieldAssignment value = parse_value();
-  assign.type = value.type;
-  assign.numeric_expr = std::move(value.numeric_expr);
-  assign.string_literal = std::move(value.string_literal);
-  assign.var_ref = std::move(value.var_ref);
-  assign.ref_binding = std::move(value.ref_binding);
-  assign.ref_field = std::move(value.ref_field);
-  assign.ref_path = std::move(value.ref_path);
-  assign.has_precomputed_literal = value.has_precomputed_literal;
-  assign.precomputed_literal = std::move(value.precomputed_literal);
-
-  return assign;
+  value.field_name = field.text;
+  value.field_key = rulesforge::StringInterner::instance().intern_persistent(value.field_name);
+  return value;
 }
 
 std::optional<ExpressionDescriptor::ScalarSyntax> RhsParser::Parser::parse_expression() {
