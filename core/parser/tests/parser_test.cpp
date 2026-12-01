@@ -275,9 +275,10 @@ suite("Parser") {
             check(std::holds_alternative<ParsedAccumulate>(accumulate_pattern.source));
             auto const& acc_info = std::get<ParsedAccumulate>(accumulate_pattern.source);
             check(acc_info.function == "sum");
-            check(acc_info.field == "$p.value");
-            // acc_info.accumulate_field_name is resolved by SemanticAnalyzer, not the rulesforge/parser.
-            // It is empty at this stage — verified by the semantic test suite instead.
+            check(acc_info.argument.has_value());
+            auto const& reference = std::get<rulesforge::ScalarReference>(*acc_info.argument);
+            check(reference.binding == "$p");
+            check(reference.field == "value");
 
             auto const& unnest_pattern = conditions[2];
             check(unnest_pattern.binding == "$item");
