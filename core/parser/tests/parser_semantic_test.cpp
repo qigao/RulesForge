@@ -85,6 +85,59 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("rejects invalid string, bit-mask and timestamp predicate operand types") {
+        std::string const declarations = R"(
+            declare Event label: String flags: long timestamp: long rate: double active: boolean payload: Object end
+        )";
+        for (auto const* condition : {
+                "Event(flags matches \"a.*\")",
+                "Event(label startsWith 1)",
+                "Event(label contains true)",
+                "Event(label lengthIs 1.5)",
+                "Event(has_flag(rate, 2))",
+                "Event(has_flag(flags, 1.5))",
+                "$e: Event() Event(flags endsWith $e.payload)",
+                "$e: Event() Event(has_flag(flags, $e.active))"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + condition + " then halt end");
+            check(!result.success);
+            check(result.errors.size() == 1u);
+            if (result.errors.size() == 1u)
+                check(result.errors[0].message.find("incompatible operand types") != std::string::npos);
+        }
+        for (auto const* condition : {
+                "$e: Event() Event(label after $e.timestamp)",
+                "$e: Event() Event(timestamp before $e.rate)"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + condition + " then halt end");
+            check(!result.success);
+            check(result.errors.size() == 1u);
+            if (result.errors.size() == 1u)
+                check(result.errors[0].message.find("requires signed integer timestamps") != std::string::npos);
+        }
+        auto bad_mask = run_semantic_analysis(declarations +
+            "rule \"Invalid\" when Event(has_flag(flags, 0)) then halt end");
+        check(!bad_mask.success);
+        if (!bad_mask.errors.empty())
+            check(bad_mask.errors[0].message.find("non-zero") != std::string::npos);
+    }
+
+    it("admits valid string, bit-mask and timestamp predicates with bound operands") {
+        auto result = run_semantic_analysis(R"(
+            declare Event label: String flags: UInt64 timestamp: long labelSize: int end
+            rule "Valid" when
+                $e: Event(label matches "a.*", has_flag(flags, 2))
+                Event(label contains $e.label, label lengthIs $e.labelSize,
+                      has_flag(flags, $e.flags), timestamp after $e.timestamp,
+                      within 1s of $e)
+            then halt end
+        )");
+        check(result.success);
+        check(result.errors.empty());
+    }
+
     it("rejects incompatible comparison operands in LHS, Eval and RHS scalar expressions") {
         std::string const declarations = R"(
             declare Item amount: long label: String active: boolean end

@@ -17,13 +17,20 @@ using namespace rulesforge;
 namespace
 {
 // Match the scalar MIR operand categories without reparsing or executing IR.
-enum class ScalarKind { Unknown, Numeric, Boolean, String, FormattedText, Enumeration, Nil, Other };
+enum class ScalarKind { Unknown, Numeric, SignedInteger, UnsignedInteger, Floating,
+                        Duration, Boolean, String, FormattedText, Enumeration,
+                        List, Set, Map, Nil, Other };
 
 ScalarKind scalar_kind(ParsedField const& field) {
   switch (field.type) {
-    case FT_Int: case FT_Long: case FT_UInt64: case FT_Double: case FT_Float:
-    case FT_Number: case FT_Duration:
-      return ScalarKind::Numeric;
+    case FT_Int: case FT_Long: return ScalarKind::SignedInteger;
+    case FT_UInt64: return ScalarKind::UnsignedInteger;
+    case FT_Double: case FT_Float: return ScalarKind::Floating;
+    case FT_Number: return ScalarKind::Numeric;
+    case FT_Duration: return ScalarKind::Duration;
+    case FT_List: return ScalarKind::List;
+    case FT_Set: return ScalarKind::Set;
+    case FT_Map: return ScalarKind::Map;
     case FT_Enum: return ScalarKind::Enumeration;
     case FT_DateTime: case FT_Date: case FT_Time: case FT_Decimal:
     case FT_BigInt: case FT_Money: return ScalarKind::FormattedText;
@@ -36,11 +43,14 @@ ScalarKind scalar_kind(ParsedField const& field) {
 }
 
 ScalarKind scalar_kind(ConstraintValue const& value) {
-  return std::holds_alternative<int64_t>(value) ||
-         std::holds_alternative<uint64_t>(value) ||
-         std::holds_alternative<double>(value) ||
-         std::holds_alternative<DurationValue>(value)
-      ? ScalarKind::Numeric
+  return std::holds_alternative<int64_t>(value) ? ScalarKind::SignedInteger
+      : std::holds_alternative<uint64_t>(value) ? ScalarKind::UnsignedInteger
+      : std::holds_alternative<double>(value) ? ScalarKind::Floating
+      : std::holds_alternative<DurationValue>(value) ? ScalarKind::Duration
+      : std::holds_alternative<FactList>(value) ||
+        std::holds_alternative<std::shared_ptr<TypedList>>(value) ? ScalarKind::List
+      : std::holds_alternative<std::shared_ptr<ValueSet>>(value) ? ScalarKind::Set
+      : std::holds_alternative<std::shared_ptr<ValueMap>>(value) ? ScalarKind::Map
       : std::holds_alternative<EnumValue>(value) ? ScalarKind::Enumeration
       : std::holds_alternative<DateTimeValue>(value) ||
         std::holds_alternative<DateValue>(value) ||
@@ -54,15 +64,30 @@ ScalarKind scalar_kind(ConstraintValue const& value) {
       : ScalarKind::Other;
 }
 
-// Post-order nodes already encode child indices and variable ordinals.
-// A unary function uses the same index for both children.
 bool numeric_kind(ScalarKind kind) {
-  return kind == ScalarKind::Numeric || kind == ScalarKind::Enumeration;
+  return kind == ScalarKind::Numeric || kind == ScalarKind::SignedInteger ||
+         kind == ScalarKind::UnsignedInteger || kind == ScalarKind::Floating ||
+         kind == ScalarKind::Duration || kind == ScalarKind::Enumeration;
 }
 
 bool textual_kind(ScalarKind kind) {
   return kind == ScalarKind::String || kind == ScalarKind::FormattedText ||
          kind == ScalarKind::Enumeration;
+}
+
+// Number and arithmetic results can carry an integer or a floating value.
+bool potentially_integer(ScalarKind kind) {
+  return kind == ScalarKind::Unknown || kind == ScalarKind::Numeric ||
+         kind == ScalarKind::SignedInteger || kind == ScalarKind::UnsignedInteger;
+}
+
+bool temporal_kind(ScalarKind kind) {
+  return kind == ScalarKind::Unknown || kind == ScalarKind::Numeric ||
+         kind == ScalarKind::SignedInteger;
+}
+
+bool collection_kind(ScalarKind kind) {
+  return kind == ScalarKind::List || kind == ScalarKind::Set || kind == ScalarKind::Map;
 }
 
 bool nonnumeric(ScalarKind kind) {
@@ -72,15 +97,31 @@ bool nonnumeric(ScalarKind kind) {
 // Preserve the existing numeric and formatted-text comparison domains.
 // Nominal enum identity and compound value shape are separate semantic gates.
 bool compatible_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs) {
-  if (lhs == ScalarKind::Unknown || rhs == ScalarKind::Unknown) return true;
-  bool comparable = (numeric_kind(lhs) && numeric_kind(rhs)) ||
+  bool dynamic = lhs == ScalarKind::Unknown || rhs == ScalarKind::Unknown;
+  bool comparable = dynamic || (numeric_kind(lhs) && numeric_kind(rhs)) ||
                     (textual_kind(lhs) && textual_kind(rhs));
+  auto maybe_text = [](ScalarKind kind) {
+    return kind == ScalarKind::Unknown || textual_kind(kind);
+  };
   switch (op) {
     case CompareOp::EQ: case CompareOp::NE:
       return comparable || lhs == rhs || lhs == ScalarKind::Nil ||
-             rhs == ScalarKind::Nil || lhs == ScalarKind::Other || rhs == ScalarKind::Other;
+             rhs == ScalarKind::Nil || lhs == ScalarKind::Other || rhs == ScalarKind::Other ||
+             collection_kind(lhs) || collection_kind(rhs);
     case CompareOp::GT: case CompareOp::GE: case CompareOp::LT: case CompareOp::LE:
       return comparable;
+    case CompareOp::Matches: case CompareOp::NotMatches:
+    case CompareOp::StartsWith: case CompareOp::EndsWith:
+      return maybe_text(lhs) && maybe_text(rhs);
+    case CompareOp::Contains: case CompareOp::NotContains:
+      // Collection element contracts and execution are handled separately.
+      return lhs == ScalarKind::Unknown || collection_kind(lhs) ||
+             (textual_kind(lhs) && maybe_text(rhs));
+    case CompareOp::LengthIs:
+      return (lhs == ScalarKind::Unknown || lhs == ScalarKind::String) &&
+             potentially_integer(rhs);
+    case CompareOp::HasFlag:
+      return potentially_integer(lhs) && potentially_integer(rhs);
     default:
       return true;
   }
@@ -95,6 +136,8 @@ bool validate_comparison(CompareOp op, ScalarKind lhs, ScalarKind rhs,
   return false;
 }
 
+// Post-order nodes already encode child indices and variable ordinals.
+// A unary function uses the same index for both children.
 ScalarKind validate_scalar_expression(ExpressionDescriptor::ScalarAstView const& ast,
                                      std::vector<ScalarKind> const& variables,
                                      SemanticAnalyzer& analyzer, SourcePosition const& pos,
@@ -117,8 +160,11 @@ ScalarKind validate_scalar_expression(ExpressionDescriptor::ScalarAstView const&
         result = ScalarKind::Boolean; break;
       case Op::Neg: case Op::Plus:
         invalid = nonnumeric(types[node.left]); break;
-      case Op::Add: case Op::Sub: case Op::Mul: case Op::Div: case Op::Function:
+      case Op::Add: case Op::Sub: case Op::Mul:
         invalid = nonnumeric(types[node.left]) || nonnumeric(types[node.right]); break;
+      case Op::Div: case Op::Function:
+        invalid = nonnumeric(types[node.left]) || nonnumeric(types[node.right]);
+        result = ScalarKind::Floating; break;
     }
     if (invalid) {
       analyzer.add_error(pos, "In rule '" + rule.name +
@@ -308,9 +354,22 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         validate_comparison(constraint.op, lhs_kind, rhs_kind, analyzer, pos, rule);
       }
     }
-    if (constraint.right_literal)
-      validate_comparison(constraint.op, lhs_kind, scalar_kind(*constraint.right_literal),
-                          analyzer, pos, rule);
+    if (constraint.right_literal) {
+      auto const& literal = *constraint.right_literal;
+      if (validate_comparison(constraint.op, lhs_kind, scalar_kind(literal), analyzer, pos, rule)) {
+        if (constraint.op == CompareOp::HasFlag) {
+          auto const* signed_mask = std::get_if<int64_t>(&literal);
+          auto const* unsigned_mask = std::get_if<uint64_t>(&literal);
+          if ((!signed_mask || *signed_mask <= 0) && (!unsigned_mask || *unsigned_mask == 0))
+            analyzer.add_error(pos, "In rule '" + rule.name +
+                "', has_flag requires a non-zero non-negative integer mask.");
+        } else if (constraint.op == CompareOp::LengthIs) {
+          if (auto const* length = std::get_if<int64_t>(&literal); length && *length < 0)
+            analyzer.add_error(pos, "In rule '" + rule.name +
+                "', lengthIs requires a non-negative length.");
+        }
+      }
+    }
     if (constraint.right_value_list &&
         (constraint.op == CompareOp::In || constraint.op == CompareOp::NotIn)) {
       for (auto const& value : *constraint.right_value_list) {
@@ -320,14 +379,21 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     }
     if (constraint.temporal_constraint) {
       auto& temporal = *constraint.temporal_constraint;
-      if (!analyzer.resolve_field_path(fact_type, temporal.lhs_field, rule))
+      auto lhs = analyzer.resolve_field_path(fact_type, temporal.lhs_field, rule);
+      if (!lhs)
         analyzer.add_error(pos, "In rule '" + rule.name + "', temporal field '" +
             temporal.lhs_field + "' not found on fact type '" + fact_type + "'.");
       if (temporal.rhs.binding.empty() || temporal.rhs.field.empty()) {
         analyzer.add_error(pos, "In rule '" + rule.name +
             "', temporal constraint requires a bound field reference.");
-      } else if (auto resolved = bind_reference(temporal.rhs.binding, temporal.rhs.field)) {
-        temporal.rhs = std::move(*resolved);
+      } else {
+        ScalarKind rhs_kind = ScalarKind::Unknown;
+        if (auto resolved = bind_reference(temporal.rhs.binding, temporal.rhs.field, &rhs_kind)) {
+          temporal.rhs = std::move(*resolved);
+          if (lhs && (!temporal_kind(scalar_kind(*lhs)) || !temporal_kind(rhs_kind)))
+            analyzer.add_error(pos, "In rule '" + rule.name + "', temporal operator '" +
+                std::string(temporal_op_str(temporal.op)) + "' requires signed integer timestamps.");
+        }
       }
     }
     if (constraint.right_arith_program) {
