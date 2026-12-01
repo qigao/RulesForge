@@ -395,10 +395,11 @@ void KnowledgeBase::compile_network() {
             continue;
         }
 
-        for (auto const& condition_group : rule.condition_groups) {
-            BetaNetworkBuilder builder(*compiled_network_, *this, condition_group, false, 0);
+        for (size_t branch = 0; branch < rule.condition_groups.size(); ++branch) {
+            BetaNetworkBuilder builder(*compiled_network_, *this, rule.condition_groups[branch], false, 0);
             auto last_node = builder.build();
-            auto terminal_node = compiled_network_->create_node<TerminalNode>(rule, builder.get_rhs_bindings(rule.rhs_binding_names));
+            auto terminal_node = compiled_network_->create_node<TerminalNode>(
+                rule, builder.get_rhs_bindings(rule.rhs_binding_projections.at(branch)));
             if (last_node) { last_node->add_child(terminal_node); }
         }
     }
