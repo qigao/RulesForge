@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "model/fact.hpp"
+#include "model/rule_bindings.hpp"
 
 struct ParsedRule; // Forward declaration
 
@@ -41,6 +42,6 @@ struct Activation {
   Token token;
   // Historical field name: a collision-free session identity, never a hash.
   size_t hash_value;
-  std::map<std::string, int> const *bindings;
+  rulesforge::RhsBindingLayout const *bindings;
   bool operator<(Activation const &other) const;
 };
