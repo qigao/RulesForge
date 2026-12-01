@@ -41,6 +41,122 @@ std::shared_ptr<Fact> snapshot(StatefulSession &session, bool ready = true) {
 } // namespace
 
 suite("Declared nested scalar constraint admission") {
+  it("uses explicit candidate and outer field slots in direct, indexed and temporal comparisons") {
+    ParsingResult parsed;
+    auto kb = build_knowledge_base(R"(
+        declare Metrics ready: bool tick: long load: double end
+        declare Request metrics: Metrics end
+        declare Snapshot metrics: Metrics expected: long deadline: long end
+        query "Direct"
+            Request($m: metrics)
+            $row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick)
+        end
+        query "Temporal"
+            Request($m: metrics)
+            $row: Snapshot(metrics.tick after $m.tick, metrics.tick before $row.deadline)
+        end
+        query "Missing"
+            Request($m: metrics)
+            not ($row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick))
+        end
+    )", parsed);
+    if (!parsed.success) throw_parse_failure(parsed);
+    auto session = kb->create_session();
+    auto* request = session->create_fact("Request");
+    request->fields["metrics"] = metrics(true, 123, 40);
+    session->add_fact(request);
+    auto row = std::make_shared<Fact>();
+    row->type = "Snapshot";
+    row->fields["metrics"] = metrics(true, 123, 60);
+    row->fields["expected"] = int64_t{123};
+    row->fields["deadline"] = int64_t{125};
+    session->add_fact(row);
+    check_equal(session->execute_query("Direct").size(), 1u);
+    check_equal(session->execute_query("Temporal").size(), 0u);
+    check_equal(session->execute_query("Missing").size(), 0u);
+    session->update_fact(row.get(), [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 60);
+    });
+    check_equal(session->execute_query("Direct").size(), 0u);
+    check_equal(session->execute_query("Temporal").size(), 1u);
+    check_equal(session->execute_query("Missing").size(), 1u);
+    session->retract_fact(row);
+    check_equal(session->execute_query("Temporal").size(), 0u);
+
+    // A new right fact with the old key must not see stale left buckets
+    // after the enclosing owner changes its indexed leaf.
+    auto next = std::make_shared<Fact>();
+    next->type = "Snapshot";
+    next->fields["metrics"] = metrics(true, 123, 60);
+    next->fields["expected"] = int64_t{123};
+    next->fields["deadline"] = int64_t{125};
+    session->add_fact(next);
+    check_equal(session->execute_query("Direct").size(), 1u);
+    session->update_fact(request, [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 40);
+    });
+    check_equal(session->execute_query("Direct").size(), 0u);
+    session->update_fact(next.get(), [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 60);
+        value.fields["expected"] = int64_t{124};
+    });
+    check_equal(session->execute_query("Direct").size(), 1u);
+
+    // Removal of a key must retract the admitted match, and restoring it
+    // must produce exactly one match, not a duplicate stale bucket entry.
+    session->update_fact(next.get(), [](Fact& value) {
+        // InternedKeyMap exposes clear and insertion, not per-key erase.
+        // Preserve every other field while removing the indexed record.
+        value.fields.clear();
+        value.fields["expected"] = int64_t{124};
+        value.fields["deadline"] = int64_t{125};
+    });
+    check_equal(session->execute_query("Direct").size(), 0u);
+    session->update_fact(next.get(), [](Fact& value) {
+        value.fields["metrics"] = metrics(true, 124, 60);
+    });
+    check_equal(session->execute_query("Direct").size(), 1u);
+    session->retract_fact(next);
+    check_equal(session->execute_query("Direct").size(), 0u);
+  }
+
+  it("reads a nested collection alias through its pre-lowered unnest source path") {
+    ParsingResult parsed;
+    auto kb = build_knowledge_base(R"(
+        declare Item value: long end
+        declare Batch rows: List<Item> end
+        declare Container batch: Batch threshold: long end
+        query "Elements"
+            $c: Container($b: batch, $min: threshold)
+            $i: Item(value > $min+1) from unnest($b.rows)
+        end
+    )", parsed);
+    if (!parsed.success) throw_parse_failure(parsed);
+    auto session = kb->create_session();
+    auto* low = session->create_fact("Item");
+    low->fields["value"] = int64_t{11};
+    session->add_fact(low);
+    auto* high = session->create_fact("Item");
+    high->fields["value"] = int64_t{20};
+    session->add_fact(high);
+    auto batch = std::make_shared<ValueMap>();
+    batch->entries["rows"] = FactList{{low, high}};
+    auto owner = std::make_shared<Fact>();
+    owner->type = "Container";
+    owner->fields["batch"] = batch;
+    owner->fields["threshold"] = int64_t{10};
+    session->add_fact(owner);
+    auto result = session->execute_query("Elements");
+    check_equal(result.size(), 1u);
+    if (result.size() == 1u) {
+      auto const value = result.single().getFieldAs<int64_t>("$i", "value");
+      check(value.has_value());
+      if (value) check_equal(*value, int64_t{20});
+    }
+    session->retract_fact(owner);
+    check_equal(session->execute_query("Elements").size(), 0u);
+  }
+
   it("lowers nested aliases and candidate-local fields across correlated, exists and not predicates") {
     ParsingResult parsed;
     auto kb = build_knowledge_base(R"(
@@ -137,8 +253,11 @@ suite("Declared nested scalar constraint admission") {
     check_equal(session->fire_all_rules(), 1);
     auto outputs = session->execute_query("Outputs");
     check_equal(outputs.size(), size_t{1});
-    if (outputs.size() == 1u)
-        check_equal(outputs.single().getFieldAs<int64_t>("$o", "value").value(), int64_t{16});
+    if (outputs.size() == 1u) {
+        auto const value = outputs.single().getFieldAs<int64_t>("$o", "value");
+        check(value.has_value());
+        if (value) check_equal(*value, int64_t{16});
+    }
   }
 
   it("reads owned DataBind record fields through a dotted path") {

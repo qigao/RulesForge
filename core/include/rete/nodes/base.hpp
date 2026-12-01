@@ -187,8 +187,8 @@ protected:
   std::map<std::string, int> binding_to_token_idx;
   std::map<std::string, std::string> scalar_binding_to_field;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates;
-  std::optional<std::pair<std::string, int>> left_hash_key_;
-  std::string right_hash_key_;
+  std::optional<rulesforge::LhsFieldAccess> left_hash_key_;
+  rulesforge::LhsFieldAccess right_hash_key_;
   std::string right_fact_type_;
   std::map<std::string, std::string> binding_to_fact_type_;
   bool fact_types_initialized_ = false;

@@ -213,39 +213,6 @@ void BetaNetworkBuilder::collect_inline_bindings(ConstraintNode const* node, int
     for (auto const& child : node->children) { collect_inline_bindings(child.get(), depth, fact_type); }
 }
 
-void BetaNetworkBuilder::normalize_inline_bound_fields(std::vector<ParsedConstraint>& constraints) const {
-    auto should_replace_field = [](std::string const& field, std::string const& binding) {
-        if (field.empty() || field == "this") {
-            return true;
-        }
-        if (field == binding) {
-            return true;
-        }
-        return !binding.empty() && binding.front() == '$' && field == binding.substr(1);
-    };
-
-    for (auto& constraint : constraints) {
-        if (constraint.left_binding) {
-            auto field_it = inline_binding_to_field_.find(*constraint.left_binding);
-            if (field_it != inline_binding_to_field_.end()
-                && should_replace_field(constraint.left_field, *constraint.left_binding)) {
-                constraint.left_field = field_it->second;
-                constraint.cached_left_field_path.clear();
-            }
-        }
-        if (constraint.right_bound_field) {
-            auto field_it = inline_binding_to_field_.find(constraint.right_bound_field->first);
-            if (field_it != inline_binding_to_field_.end()
-                && should_replace_field(
-                    constraint.right_bound_field->second,
-                    constraint.right_bound_field->first)) {
-                constraint.right_bound_field->second = field_it->second;
-                constraint.cached_right_field_path.clear();
-            }
-        }
-    }
-}
-
 std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPattern& pattern, int& pattern_depth) {
     logd("Entering BetaNetworkBuilder::create_node_for_pattern for pattern type: {}, fact_type: {}",
               ENUM_NAME(pattern.type), pattern.fact_type);
@@ -306,7 +273,6 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPatt
         } else {
             alpha_root = kb_.partition_and_get_alpha_root(*pattern_for_alpha, join_constraints);
         }
-        normalize_inline_bound_fields(join_constraints);
         alpha_tails = build_alpha_chain(alpha_root.get(), pattern_for_alpha->fact_type, {entry});
 
         if (pattern_for_alpha->window_info.has_value()) {
@@ -515,7 +481,6 @@ BetaNetworkBuilder::create_accumulate_node(ParsedPattern& p, ParsedAccumulate& a
     if (!prototype) throw std::runtime_error("Unknown accumulate function: " + acc.function);
     std::vector<ParsedConstraint> result_constraints;
     collect_leaf_constraints(p.constraint_root.get(), result_constraints);
-    normalize_inline_bound_fields(result_constraints);
     validate_constraints_compile_time(result_constraints);
     std::unique_ptr<ConstraintNode> source_root;
     if (acc.source_pattern && contains_disjunction(acc.source_pattern->constraint_root.get())) {
@@ -556,6 +521,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_unnest_node(ParsedPattern& 
         un,
         p.fact_type,
         binding_to_idx_,
+        inline_binding_to_field_,
         std::move(constraints),
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
     node->set_fact_types(binding_to_fact_type_);

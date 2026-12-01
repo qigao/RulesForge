@@ -162,29 +162,16 @@ bool evaluate_literal_membership(ParsedConstraint const& constraint, ConstraintV
     return constraint.op == CompareOp::In ? found : !found;
 }
 
-bool evaluate_temporal(TemporalOp op, std::int64_t lhs, std::int64_t rhs, std::int64_t window_ms) {
-    switch (op) {
-        case TemporalOp::After:
-            return lhs > rhs;
-        case TemporalOp::Before:
-            return lhs < rhs;
-        case TemporalOp::Within:
-            return window_ms >= 0 && std::llabs(lhs - rhs) <= window_ms;
-        case TemporalOp::Coincides:
-            return lhs == rhs;
-        case TemporalOp::During:
-            return lhs >= rhs;
-        case TemporalOp::None:
-            return false;
-    }
-    return false;
-}
-
 std::string trim_ascii_copy(std::string value) {
     auto const not_space = [](unsigned char ch) { return std::isspace(ch) == 0; };
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
     value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
     return value;
+}
+
+LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field) {
+    auto path = field == "this" ? std::vector<PathSegment>{} : parse_field_path(field);
+    return {depth, std::move(field), std::move(path)};
 }
 
 LhsFieldAccess lower_lhs_field(
@@ -219,8 +206,7 @@ LhsFieldAccess lower_lhs_field(
             }
         }
     }
-    if (result.field != "this") result.path = parse_field_path(result.field);
-    return result;
+    return make_lhs_field_access(result.token_depth, std::move(result.field));
 }
 
 LhsFieldAccess lower_lhs_variable(
@@ -262,16 +248,14 @@ LhsArgumentPlan lower_lhs_argument(
         bindings, scalar_fields, candidate_bindings);
 }
 
-Fact const* resolve_lhs_fact(Fact const* candidate, Token const* token, int depth) noexcept {
-    if (!token) return depth == 0 ? candidate : nullptr;
-    if (depth == token->get_depth()) return candidate;
-    return token->get_fact_at_depth(depth);
+Fact const* resolve_lhs_fact(Token const* token, int depth) noexcept {
+    return token ? token->get_fact_at_depth(depth) : nullptr;
 }
 
 std::optional<ConstraintValue> read_lhs_field(
     LhsFieldAccess const& access, Fact const* candidate, Token const* token) {
     auto const* fact = access.token_depth
-        ? resolve_lhs_fact(candidate, token, *access.token_depth) : candidate;
+        ? resolve_lhs_fact(token, *access.token_depth) : candidate;
     if (!fact) return std::nullopt;
     if (access.path.empty()) return ConstraintValue{fact->id};
     return fact->get_field(access.path);

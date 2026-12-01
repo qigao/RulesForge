@@ -36,10 +36,10 @@ bool evaluate_ordered_compare(CompareOp op, int comparison);
 std::optional<uint64_t> bit_mask_value(ConstraintValue const& value);
 bool evaluate_compare(CompareOp op, ConstraintValue const& lhs, ConstraintValue const& rhs);
 bool evaluate_literal_membership(ParsedConstraint const& constraint, ConstraintValue const& value);
-bool evaluate_temporal(TemporalOp op, int64_t lhs, int64_t rhs, int64_t window_ms);
 std::string trim_ascii_copy(std::string value);
 
 // These lowerers are called only while constructing the immutable network.
+LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field);
 LhsFieldAccess lower_lhs_field(
     std::string const& binding, std::string const& field,
     std::map<std::string, int> const* bindings,
@@ -60,9 +60,9 @@ LhsArgumentPlan lower_lhs_argument(
     std::map<std::string, std::string> const* scalar_fields = nullptr,
     std::map<std::string, std::string> const* candidate_bindings = nullptr);
 
-// A candidate is either selected explicitly or occupies the next token slot
-// during a join. A missing earlier slot never selects the candidate.
-Fact const* resolve_lhs_fact(Fact const* candidate, Token const* token, int depth) noexcept;
+// Token access is strict: only an explicitly candidate-local access selects
+// the candidate, never a missing or next token depth.
+Fact const* resolve_lhs_fact(Token const* token, int depth) noexcept;
 std::optional<ConstraintValue> read_lhs_field(
     LhsFieldAccess const& access, Fact const* candidate, Token const* token);
 std::optional<ConstraintValue> evaluate_lhs_expression(

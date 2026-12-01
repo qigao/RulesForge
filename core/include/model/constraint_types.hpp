@@ -151,6 +151,7 @@ inline char const *temporal_op_str(TemporalOp op) {
 struct ParsedTemporalConstraint {
   TemporalOp op = TemporalOp::None;
   std::string lhs_field;
+  // After semantic binding, an empty binding selects the current candidate.
   std::pair<std::string, std::string> rhs_binding_and_field;
   int64_t window_ms = -1;
 };
@@ -166,8 +167,8 @@ struct ParsedConstraint {
   std::vector<PathSegment> cached_left_field_path; // Optimization: parsed path
   CompareOp op = CompareOp::None;
   std::optional<ConstraintValue> right_literal;
+  // Canonical owner and field path. Empty owner selects the current candidate.
   std::optional<std::pair<std::string, std::string>> right_bound_field;
-  std::vector<PathSegment> cached_right_field_path; // Optimization: parsed path for RHS binding
   std::optional<std::vector<ConstraintValue>> right_value_list;
   std::optional<ParsedTemporalConstraint> temporal_constraint;
   std::shared_ptr<rulesforge::ExpressionDescriptor> right_arith_program;

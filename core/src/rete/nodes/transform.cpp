@@ -631,12 +631,14 @@ UnnestNode::UnnestNode(
     ParsedUnnest const& unnest_info,
     std::string target_fact_type,
     std::map<std::string, int> const& bindings,
+    std::map<std::string, std::string> scalar_fields,
     std::vector<ParsedConstraint> constraints,
     std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates) :
     ReteNode(NodeKind::Unnest),
-    info(unnest_info),
+    source_access_(lower_lhs_field(unnest_info.source_binding, unnest_info.source_field, &bindings)),
     target_fact_type_(std::move(target_fact_type)),
     binding_to_token_idx(bindings),
+    scalar_binding_fields_(std::move(scalar_fields)),
     constraints_(std::move(constraints)),
     runtime_predicates_(std::move(runtime_predicates)) {
     for (auto& constraint : constraints_) {
@@ -662,17 +664,12 @@ void UnnestNode::left_activate(StatefulSession& session, Token const& token) {
         return;
     }
 
-    auto bind_it = binding_to_token_idx.find(info.source_binding);
-    if (bind_it == binding_to_token_idx.end()) return;
-    auto fact_at_depth = token.get_fact_at_depth(bind_it->second);
-    if (!fact_at_depth) return;
-
-    auto field_it = fact_at_depth->fields.find(info.source_field);
-    if (field_it == fact_at_depth->fields.end()) return;
+    auto value = read_lhs_field(source_access_, nullptr, &token);
+    if (!value) return;
 
     std::vector<TokenWME const*> child_wmes;
-    if (std::holds_alternative<FactList>(field_it->second)) {
-        auto const& list = std::get<FactList>(field_it->second).facts;
+    if (auto const* collection = std::get_if<FactList>(&*value)) {
+        auto const& list = collection->facts;
         if (list.empty()) return;
         child_wmes.reserve(list.size());
         for (auto const& item_fact : list) {
@@ -698,8 +695,9 @@ void UnnestNode::left_activate(StatefulSession& session, Token const& token) {
 }
 
 void UnnestNode::print_node(std::ostream& os) const {
-    os << "  \"" << id << "\" [label=\"UnnestNode (" << id << ")\\nFrom: " << info.source_binding << "."
-       << info.source_field << "\", shape=trapezium, style=filled, fillcolor=darksalmon];";
+    os << "  \"" << id << "\" [label=\"UnnestNode (" << id << ")\\nFrom slot: "
+       << source_access_.token_depth.value() << "." << source_access_.field
+       << "\", shape=trapezium, style=filled, fillcolor=darksalmon];";
 }
 
 // --- EvalNode ---

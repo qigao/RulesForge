@@ -48,7 +48,6 @@ private:
 
   void collect_inline_bindings(ConstraintNode const *node, int depth, std::string const &fact_type);
   void register_pattern_fact_type(ParsedPattern const &pattern);
-  void normalize_inline_bound_fields(std::vector<ParsedConstraint> &constraints) const;
 
   CompiledNetwork &network_;
   KnowledgeBase const &kb_;

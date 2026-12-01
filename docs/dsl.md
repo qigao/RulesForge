@@ -329,7 +329,12 @@ construction. The semantic analyzer marks candidate-local references, including
 inside NOT/EXISTS and aggregate sources. The executor reads pre-parsed field
 paths, not binding-name maps. The same lowered access rule is used by native
 MIR predicate helpers; absent earlier token slots never select the candidate.
-Direct comparison/index optimizations remain native.
+Direct comparison/index optimizations remain native. Direct and temporal
+references are normalized to explicit candidate or outer-slot operands before
+MIR generation; hash keys and Unnest source collections use the same parsed
+field access plan. A token slot never substitutes the current candidate.
+Unnest validates a preceding collection binding and accepts a nested field
+path or an inline list alias. Its existing FactList element contract is unchanged.
 
 ### 4.4 Comparison Operators
 

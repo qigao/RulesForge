@@ -736,8 +736,9 @@ constraint_item(A) ::= field_ref(F) temporal_op(OP) field_ref(R). {
     tc.lhs_field = *F;
     std::string rhs = *R;
     size_t dot_pos = rhs.find('.');
-    if (dot_pos != std::string::npos && rhs[0] == '$') {
-        tc.rhs_binding_and_field = {rhs.substr(0, dot_pos), rhs.substr(dot_pos + 1)};
+    if (!rhs.empty() && rhs.front() == '$') {
+        tc.rhs_binding_and_field = {rhs.substr(0, dot_pos),
+            dot_pos == std::string::npos ? "this" : rhs.substr(dot_pos + 1)};
     }
     A->constraint.temporal_constraint = tc;
     delete F; delete R; delete OP;
@@ -923,9 +924,9 @@ from_clause(A) ::= FROM UNNEST LPAREN field_ref(F) RPAREN. {
     ParsedUnnest u;
     std::string const& src = *F;
     size_t dot_pos = src.find('.');
-    if (dot_pos != std::string::npos && src[0] == '$') {
+    if (!src.empty() && src.front() == '$') {
         u.source_binding = src.substr(0, dot_pos);
-        u.source_field = src.substr(dot_pos + 1);
+        u.source_field = dot_pos == std::string::npos ? "this" : src.substr(dot_pos + 1);
     }
     A = new PatternSource(std::move(u));
     delete F;

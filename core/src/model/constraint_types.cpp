@@ -29,8 +29,7 @@ ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
       right_value_list(other.right_value_list),
       temporal_constraint(other.temporal_constraint),
       right_arith_program(other.right_arith_program),
-      cached_left_field_path(other.cached_left_field_path),
-      cached_right_field_path(other.cached_right_field_path)
+      cached_left_field_path(other.cached_left_field_path)
 {
 }
 
@@ -46,7 +45,6 @@ ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
         temporal_constraint = other.temporal_constraint;
         right_arith_program = other.right_arith_program;
         cached_left_field_path = other.cached_left_field_path;
-        cached_right_field_path = other.cached_right_field_path;
     }
     return *this;
 }
