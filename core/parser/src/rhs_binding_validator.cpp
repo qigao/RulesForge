@@ -7,8 +7,9 @@ namespace {
 class BindingValidator {
 public:
     BindingValidator(std::unordered_set<std::string> const& bindings,
+                     std::unordered_set<std::string> const& occupied_bindings,
                      std::unordered_set<std::string> const& globals)
-        : bindings_(bindings), globals_(globals) {}
+        : bindings_(bindings), occupied_bindings_(occupied_bindings), globals_(globals) {}
 
     std::optional<StructuredError> validate(std::vector<CompiledAction> const& actions) {
         visit_actions(actions);
@@ -92,7 +93,7 @@ private:
                         return fail(action, "CALL requires explicit fact fields");
                     }
                 }
-                if (is_value(action.script_result_var))
+                if (is_value(action.script_result_var) || occupied_bindings_.contains(action.script_result_var))
                     return fail(action, "CALL result shadows an existing binding");
                 results_.insert(action.script_result_var);
                 return true;
@@ -124,6 +125,7 @@ private:
     }
 
     std::unordered_set<std::string> const& bindings_;
+    std::unordered_set<std::string> const& occupied_bindings_;
     std::unordered_set<std::string> const& globals_;
     std::unordered_set<std::string> locals_;
     std::unordered_set<std::string> results_;
@@ -135,8 +137,9 @@ private:
 std::optional<StructuredError> RhsParser::validate_bindings(
     std::vector<CompiledAction> const& actions,
     std::unordered_set<std::string> const& bindings,
+    std::unordered_set<std::string> const& occupied_bindings,
     std::unordered_set<std::string> const& globals) {
-    return BindingValidator(bindings, globals).validate(actions);
+    return BindingValidator(bindings, occupied_bindings, globals).validate(actions);
 }
 
 } // namespace rulesforge
