@@ -558,9 +558,6 @@ std::vector<FrontendToken> tokenize_rfl_frontend(std::string_view source,
             .line = tok.line,
             .column = tok.column,
         });
-        if (tok.type == TokenType::TK_THEN) {
-            lexer.enter_rhs_mode();
-        }
     }
     return tokens;
 }
