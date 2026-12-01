@@ -2,6 +2,7 @@
 #define RHS_PARSER_HPP
 
 #include "model/rhs_actions.hpp"
+#include "model/rule_bindings.hpp"
 #include "expression_descriptor.hpp"
 #include "rfl_token.hpp"
 #include "diagnostics/errors.hpp"
@@ -24,7 +25,7 @@ public:
     // Check a parsed tree against the enclosing rule's semantic scope.
     static std::optional<StructuredError> validate_bindings(
         std::vector<CompiledAction> const& actions,
-        std::unordered_set<std::string> const& bindings,
+        RhsBindingScope const& bindings,
         std::unordered_set<std::string> const& occupied_bindings,
         std::unordered_set<std::string> const& globals);
 
