@@ -524,7 +524,7 @@ std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile(std::vector<ParsedRule> 
         coverage.rule_name = rule.name;
         coverage.action_count = rule.compiled_actions.size();
 
-        if (rule.rhs_code.empty() || rule.compiled_actions.empty()) {
+        if (rule.compiled_actions.empty()) {
             plan->coverages_.push_back(std::move(coverage));
             plan->command_programs_.push_back(nullptr);
             continue;
