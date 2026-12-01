@@ -55,7 +55,12 @@ public:
 
     std::vector<StructuredError> const& get_errors() const { return errors_; }
 
-    std::map<std::string, std::set<std::string>> const& get_type_schemas() const { return type_schemas_; }
+    // Resolve the declared leaf shape, including indexed and nested paths.
+    // nullopt means a statically invalid path; FT_Unknown denotes an explicitly
+    // dynamic Object or unparameterized container, not a missing declaration.
+    std::optional<ParsedField> resolve_field_path(std::string const& type_name,
+                                                   std::string_view field,
+                                                   ParsedRule const& context);
 
     std::optional<std::string> resolve_type(std::string const& type_name, std::string const& package_ctx,
                                             std::vector<std::string> const& imports_ctx);
@@ -75,7 +80,8 @@ private:
     parser_state& state_;
     std::string source_name_;
     std::vector<StructuredError> errors_;
-    std::map<std::string, std::set<std::string>> type_schemas_;
+    std::map<std::string, ParsedDeclaration const*> type_schemas_;
+    ParsedDeclaration number_schema_;
 };
 
 #endif   // SEMANTIC_ANALYZER_HPP

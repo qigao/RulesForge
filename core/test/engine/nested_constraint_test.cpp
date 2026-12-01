@@ -41,6 +41,36 @@ std::shared_ptr<Fact> snapshot(StatefulSession &session, bool ready = true) {
 } // namespace
 
 suite("Declared nested scalar constraint admission") {
+  it("executes typed nested and indexed paths through LHS and RHS") {
+    ParsingResult parsed;
+    auto kb = build_knowledge_base(R"(
+        declare Metrics ready: bool tick: long load: double end
+        declare Snapshot metrics: Metrics readings: List<long> attrs: Map<String,long> end
+        declare Output value: long end
+        rule "TypedPaths" when
+            $row: Snapshot(metrics.ready == true, readings[-1] > 10, attrs["key"] > 0)
+            eval($row.metrics.tick == 123)
+        then
+            insert Output {value = $row.readings[0] + $row.attrs["key"]}
+        end
+        query "Outputs" $o: Output() end
+    )", parsed);
+    if (!parsed.success) throw_parse_failure(parsed);
+    auto session = kb->create_session();
+    auto* row = session->create_fact("Snapshot");
+    row->fields["metrics"] = metrics(true, 123, 60);
+    row->fields["readings"] = make_typed_list({int64_t{11}, int64_t{20}});
+    auto attrs = std::make_shared<ValueMap>();
+    attrs->entries["key"] = int64_t{5};
+    row->fields["attrs"] = attrs;
+    session->add_fact(row);
+    check_equal(session->fire_all_rules(), 1);
+    auto outputs = session->execute_query("Outputs");
+    check_equal(outputs.size(), size_t{1});
+    if (outputs.size() == 1u)
+        check_equal(outputs.single().getFieldAs<int64_t>("$o", "value").value(), int64_t{16});
+  }
+
   it("reads owned DataBind record fields through a dotted path") {
     Fact fact;
     fact.fields["metrics"] = metrics(true, 123, 60);

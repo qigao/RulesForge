@@ -26,6 +26,71 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("resolves declared nested and indexed leaf types across constraint, Eval, aggregate and RHS paths") {
+        const std::string declarations = R"(
+            declare Detail amount: long label: String end
+            declare Item detail: Detail rows: List<Detail> scores: Map<String, long> end
+            declare Output value: long end
+        )";
+        auto valid = rulesforge::compile_rfl_frontend(declarations + R"(
+            rule "Paths" when
+                $a: Item(detail.amount > 0, rows[0].amount > 0, scores["priority"] > 0)
+                $b: Item(detail.amount > $a.rows[-1].amount)
+                eval($a.detail.amount > $b.detail.amount - 1)
+                $total: Number() from accumulate($p: Item(), sum($p.rows[0].amount))
+            then
+                insert Output {value = $a.scores["priority"] + $b.detail.amount}
+            end
+        )", "paths.rfl");
+        if (!valid.ok && !valid.errors.empty())
+            throw std::runtime_error(valid.errors[0].to_string());
+        check(valid.ok);
+
+        for (auto const* rule : {
+            "rule \"Bad\" when Item(detail.missing > 0) then halt end",
+            "rule \"Bad\" when Item(detail.amount.missing > 0) then halt end",
+            "rule \"Bad\" when Item(rows[\"bad\"].amount > 0) then halt end",
+            "rule \"Bad\" when Item(scores[0] > 0) then halt end",
+            "rule \"Bad\" when $a: Item() Item(detail.amount > $a.detail.missing) then halt end",
+            "rule \"Bad\" when $a: Item() Item(detail.amount > $a.detail.missing + 1) then halt end",
+            "rule \"Bad\" when $a: Item() eval($a.detail.missing > 0) then halt end",
+            "rule \"Bad\" when Number() from accumulate($a: Item(), sum($a.rows[0].missing)) then halt end",
+            "rule \"Bad\" when $a: Item() then insert Output {value = $a.detail.missing} end",
+            "rule \"Bad\" when $a: Item() then insert Output {value = $a.detail.missing + 1} end"
+        }) {
+            auto invalid = rulesforge::compile_rfl_frontend(declarations + rule, "paths.rfl");
+            if (invalid.ok)
+                throw std::runtime_error(std::string("Admitted invalid field path: ") + rule);
+            check(!invalid.errors.empty());
+            if (!invalid.errors.empty() &&
+                invalid.errors[0].message.find("not found on fact type") == std::string::npos &&
+                invalid.errors[0].message.find("not found on type") == std::string::npos)
+                throw std::runtime_error(std::string(rule) + ": " + invalid.errors[0].to_string());
+        }
+    }
+
+    it("compares nested and indexed OR bindings by their resolved leaf types") {
+        const std::string declarations = R"(
+            declare First amount: long end
+            declare Second price: long text: String end
+            declare A detail: First end
+            declare B rows: List<Second> end
+        )";
+        auto valid = rulesforge::compile_rfl_frontend(declarations +
+            "rule \"Common\" when A($v: detail.amount) or B($v: rows[0].price) then halt end",
+            "paths.rfl");
+        if (!valid.ok && !valid.errors.empty())
+            throw std::runtime_error(valid.errors[0].to_string());
+        check(valid.ok);
+        auto invalid = rulesforge::compile_rfl_frontend(declarations +
+            "rule \"Mismatch\" when A($v: detail.amount) or B($v: rows[0].text) then halt end",
+            "paths.rfl");
+        check(!invalid.ok);
+        check(!invalid.errors.empty());
+        if (!invalid.errors.empty())
+            check(invalid.errors[0].message.find("incompatible binding '$v'") != std::string::npos);
+    }
+
     it("recognizes keywords at EOF without splitting keyword-prefixed identifiers") {
         for (auto const* word : {"end", "then", "true", "containsKey"}) {
             auto exact = rulesforge::tokenize_rfl_frontend(word, "eof.rfl");

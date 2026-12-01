@@ -315,6 +315,14 @@ Supported field forms:
 - null-safe segment: `a!.b`
 - index: `items[0]`, `items[-1]`, `meta["k"]`
 
+Declared record paths are checked through their leaf fields, including indexed
+List elements and typed Map keys/values. Invalid dereferences and index kinds
+fail during semantic analysis, even in computed comparison, Eval, aggregate
+and RHS match-reference operands. OR aliases compare the resolved leaf type,
+not the spelling of the path. Explicitly dynamic Object and unparameterized
+container values retain their runtime field contracts. Missing values in an
+actual fact are distinct from invalid declared paths.
+
 ### 4.4 Comparison Operators
 
 - `==`, `!=`, `>`, `<`, `>=`, `<=`

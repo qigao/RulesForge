@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_set>
 #include <variant>
 
@@ -21,7 +22,7 @@ struct BindingShape {
   BindingKind kind;
   std::string owner_type;
   std::string field_path;
-  ParsedField const* field = nullptr;
+  std::optional<ParsedField> field;
 };
 
 bool same_parameter(TypeParameter const& a, TypeParameter const& b) {
@@ -33,7 +34,7 @@ bool same_parameter(TypeParameter const& a, TypeParameter const& b) {
 bool compatible_binding(BindingShape const& a, BindingShape const& b) {
   if (a.kind != b.kind) return false;
   if (a.kind != BindingKind::Field) return a.owner_type == b.owner_type;
-  if (!a.field || !b.field)
+  if (!a.field || !b.field || a.field->type == FT_Unknown || b.field->type == FT_Unknown)
     return a.owner_type == b.owner_type && a.field_path == b.field_path;
   return a.field->type == b.field->type &&
     a.field->type_params.size() == b.field->type_params.size() &&
@@ -41,25 +42,18 @@ bool compatible_binding(BindingShape const& a, BindingShape const& b) {
                b.field->type_params.begin(), same_parameter);
 }
 
-BindingShape binding_shape(SymbolInfo const& info, parser_state const& state) {
+BindingShape binding_shape(SymbolInfo const& info, SemanticAnalyzer& analyzer,
+                           ParsedRule const& rule) {
   auto const& pattern = *info.pattern;
   if (info.source_field_of_binding) {
-    BindingShape result{BindingKind::Field, pattern.fact_type,
-                        info.source_field_of_binding->second, nullptr};
-    // Nested/indexed field type resolution is addressed by the typed path gate.
-    // Until then, do not claim two different unresolved paths are compatible.
-    for (auto const& decl : state.parsed_declarations) {
-      if (decl.type_name != result.owner_type) continue;
-      for (auto const& field : decl.fields)
-        if (field.name == result.field_path) result.field = &field;
-      break;
-    }
-    return result;
+    auto const& path = info.source_field_of_binding->second;
+    return {BindingKind::Field, pattern.fact_type, path,
+            analyzer.resolve_field_path(pattern.fact_type, path, rule)};
   }
   auto kind = BindingKind::Fact;
   if (std::holds_alternative<ParsedAccumulate>(pattern.source)) kind = BindingKind::Aggregate;
   else if (std::holds_alternative<ParsedUnnest>(pattern.source)) kind = BindingKind::Element;
-  return {kind, pattern.fact_type, {}, nullptr};
+  return {kind, pattern.fact_type, {}, std::nullopt};
 }
 
 bool pattern_adds_fact_to_token(ParsedPattern const& pattern)
@@ -131,80 +125,57 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
             &pattern, depth, {{fact_binding, constraint.left_field}}};
       }
     }
-    if (!fact_type.empty() && !constraint.left_field.empty()
-        && constraint.left_field != "this")
-    {
-      if (analyzer.get_type_schemas().count(fact_type)) {
-        auto const& fields = analyzer.get_type_schemas().at(fact_type);
-        bool field_exists = fields.count(constraint.left_field) != 0;
-        if (!field_exists) {
-          auto const dot_pos = constraint.left_field.find('.');
-          field_exists = dot_pos != std::string::npos
-              && fields.count(constraint.left_field.substr(0, dot_pos)) != 0;
-        }
-        if (!field_exists) {
-          analyzer.add_error(pos,
-                             "In rule '" + rule.name + "', constraint field '"
-                                 + constraint.left_field
-                                 + "' not found on fact type '" + fact_type
-                                 + "'.");
-        }
-      }
+    if (!fact_type.empty() && !constraint.left_field.empty() &&
+        !analyzer.resolve_field_path(fact_type, constraint.left_field, rule)) {
+      analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
+          constraint.left_field + "' not found on fact type '" + fact_type + "'.");
     }
+    auto symbol_for = [&](std::string const& name) -> SymbolInfo const* {
+      if (auto it = existing_symbols.find(name); it != existing_symbols.end())
+        return &it->second;
+      if (auto it = new_symbols.find(name); it != new_symbols.end())
+        return &it->second;
+      return nullptr;
+    };
+    auto validate_bound_path = [&](SymbolInfo const& info, std::string const& field) {
+      auto path = field;
+      if (info.source_field_of_binding) {
+        path = info.source_field_of_binding->second;
+        if (field != "this") path += "." + field;
+      }
+      if (!analyzer.resolve_field_path(info.pattern->fact_type, path, rule)) {
+        analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
+            path + "' not found on fact type '" + info.pattern->fact_type + "'.");
+      }
+    };
+    auto report_unbound = [&](std::string const& binding) {
+      analyzer.add_error(pos, "In rule '" + rule.name +
+          "', constraint uses undeclared binding '" + binding + "'.");
+    };
     if (constraint.right_bound_field) {
-      auto const& binding_name = constraint.right_bound_field->first;
-      auto it = existing_symbols.find(binding_name);
-      if (it == existing_symbols.end()) {
-        it = new_symbols.find(binding_name);
-        if (it == new_symbols.end()) {
-          analyzer.add_error(pos,
-                             "In rule '" + rule.name
-                                 + "', constraint uses undeclared binding '"
-                                 + binding_name + "'.");
-        } else {
-          // Handle symbols found in new_symbols
-          SymbolInfo const& info = it->second;
-          if (info.source_field_of_binding) {
-            logd(
-                "  -> Rewriting bound field from alias '{}' to source '{}.{}'",
-                binding_name,
-                info.source_field_of_binding->first,
-                info.source_field_of_binding->second);
-            constraint.right_bound_field = *info.source_field_of_binding;
-          }
+      auto const& [binding, field] = *constraint.right_bound_field;
+      if (auto const* info = symbol_for(binding)) {
+        validate_bound_path(*info, field);
+        if (info->source_field_of_binding) {
+          auto const& [owner, source_field] = *info->source_field_of_binding;
+          // Preserve the actual leaf path when an inline record alias is
+          // dereferenced. For an anonymous pattern the alias itself identifies
+          // its token depth, so there is no empty-name owner lookup.
+          auto resolved = source_field;
+          if (field != "this") resolved += "." + field;
+          constraint.right_bound_field = {owner.empty() ? binding : owner, std::move(resolved)};
         }
-      } else {
-        // Handle symbols found in existing_symbols
-        SymbolInfo const& info = it->second;
-        if (info.source_field_of_binding) {
-          logd(
-              "  -> Rewriting bound field from alias '{}' to source '{}.{}'",
-              binding_name,
-              info.source_field_of_binding->first,
-              info.source_field_of_binding->second);
-          constraint.right_bound_field = *info.source_field_of_binding;
-        }
-      }
+      } else report_unbound(binding);
     }
-
     if (constraint.right_arith_program) {
-      auto const& schemas = analyzer.get_type_schemas();
-      auto const schema = schemas.find(fact_type);
       auto ast = constraint.right_arith_program->inspect_ast();
       for (auto const& variable : *ast.variables) {
-        if (existing_symbols.contains(variable.binding) ||
-            new_symbols.contains(variable.binding)) {
-          continue;
+        if (auto const* info = symbol_for(variable.binding)) {
+          validate_bound_path(*info, variable.field);
+        } else if (variable.name != variable.binding ||
+                   !analyzer.resolve_field_path(fact_type, variable.binding.substr(1), rule)) {
+          report_unbound(variable.binding);
         }
-        // In the current constraint dialect, a bare $field may denote a
-        // field of the candidate. Admit only fields declared in its schema.
-        // A qualified $binding.field must always have a lexical binding.
-        if (variable.name == variable.binding && schema != schemas.end() &&
-            schema->second.contains(variable.binding.substr(1))) {
-          continue;
-        }
-        analyzer.add_error(pos, "In rule '" + rule.name +
-            "', constraint uses undeclared binding '" + variable.binding + "'.");
       }
     }
   } else {
@@ -236,7 +207,11 @@ void SemanticAnalyzer::build_schema()
 
   // Add built-in Number type schema for accumulate results
   // Number supports intValue, doubleValue, longValue, floatValue accessors
-  type_schemas_["Number"] = {"intValue", "doubleValue", "longValue", "floatValue", "value"};
+  number_schema_.type_name = "Number";
+  number_schema_.fields = {{"intValue", FT_Long, {}}, {"longValue", FT_Long, {}},
+                           {"doubleValue", FT_Double, {}}, {"floatValue", FT_Double, {}},
+                           {"value", FT_Double, {}}, {"result", FT_Number, {}}};
+  type_schemas_["Number"] = &number_schema_;
 
   std::unordered_set<std::string> enum_type_names;
   enum_type_names.reserve(state_.parsed_enums.size() * 2);
@@ -251,7 +226,6 @@ void SemanticAnalyzer::build_schema()
   }
 
   for (auto& decl : state_.parsed_declarations) {
-    std::set<std::string> fields;
     for (auto& field : decl.fields) {
       if (field.type == FT_Object && field.type_params.size() == 1) {
         auto const& custom_type = field.type_params.front().custom_type;
@@ -262,7 +236,6 @@ void SemanticAnalyzer::build_schema()
           field.type_params.clear();
         }
       }
-      fields.insert(field.name);
     }
 
     if (!decl.source_package.empty()
@@ -271,8 +244,8 @@ void SemanticAnalyzer::build_schema()
       decl.type_name = decl.source_package + "." + decl.type_name;
     }
 
-    logd("  -> Schema for '{}': {} fields", decl.type_name, fields.size());
-    type_schemas_[decl.type_name] = std::move(fields);
+    logd("  -> Schema for '{}': {} fields", decl.type_name, decl.fields.size());
+    type_schemas_[decl.type_name] = &decl;
   }
 
   // Register enum types (enums have no fields, just symbolic values)
@@ -283,7 +256,7 @@ void SemanticAnalyzer::build_schema()
       enum_decl.enum_name = enum_decl.source_package + "." + enum_decl.enum_name;
     }
     logd("  -> Enum '{}': {} values", enum_decl.enum_name, enum_decl.values.size());
-    type_schemas_[enum_decl.enum_name] = {};  // Empty field set for enums
+    type_schemas_[enum_decl.enum_name] = nullptr; // Enum, not a record.
   }
 }
 
@@ -339,6 +312,134 @@ std::optional<std::string> SemanticAnalyzer::resolve_type(
   return std::nullopt;  // It was a FQN but not found in the schema
 }
 
+std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
+    std::string const& type_name, std::string_view field, ParsedRule const& context)
+{
+  if (field == "this") return ParsedField{"this", FT_Long, {}};
+  std::vector<PathSegment> segments;
+  try {
+    segments = parse_field_path(field);
+  } catch (std::invalid_argument const&) {
+    return std::nullopt;
+  }
+  if (segments.empty()) return std::nullopt;
+
+  auto simple = [](FieldType type) { return ParsedField{{}, type, {}}; };
+  auto from_parameter = [&](TypeParameter const& parameter) {
+    auto result = simple(parameter.base_type);
+    if (parameter.base_type == FT_Object || parameter.base_type == FT_Enum) {
+      if (!parameter.custom_type.empty())
+        result.type_params.emplace_back(parameter.base_type, parameter.custom_type);
+    } else if (parameter.nested) {
+      result.type_params.push_back(*parameter.nested);
+    }
+    return result;
+  };
+  auto record = [&](std::string const& name) {
+    auto result = simple(FT_Object);
+    result.type_params.emplace_back(FT_Object, name);
+    return result;
+  };
+
+  auto shape = record(type_name);
+  std::string owner_package = context.source_package;
+  bool root = true;
+  for (auto const& segment : segments) {
+    if (segment.name.empty()) return std::nullopt;
+    if (shape.type == FT_Object && !shape.type_params.empty()) {
+      auto const& name = shape.type_params[0].custom_type;
+      if (name == "Object" || name == "object") {
+        shape = simple(FT_Unknown);
+      } else {
+        auto type = resolve_type(name, owner_package, context.source_imports);
+        if (!type) return std::nullopt;
+        auto schema = type_schemas_.find(*type);
+        if (schema == type_schemas_.end()) {
+          // Existing built-in aggregate/container fact wrappers have no
+          // declaration. Their runtime value fields are checked by DSL.6.
+          if (root) shape = simple(FT_Unknown);
+          else return std::nullopt;
+        } else {
+          if (!schema->second) return std::nullopt;
+          auto const& decl = *schema->second;
+          auto found = std::find_if(decl.fields.begin(), decl.fields.end(),
+              [&](ParsedField const& candidate) { return candidate.name == segment.name; });
+          if (found == decl.fields.end()) return std::nullopt;
+          shape = *found;
+          owner_package = decl.source_package;
+          if (owner_package.empty()) {
+            auto dot = decl.type_name.rfind('.');
+            if (dot != std::string::npos) owner_package = decl.type_name.substr(0, dot);
+          }
+        }
+      }
+    } else if (shape.type == FT_Map || shape.type == FT_List ||
+               shape.type == FT_Set || shape.type == FT_String) {
+      if (segment.name == "size" || segment.name == "isEmpty") {
+        // Both pseudo-fields currently produce an integer at runtime.
+        shape = simple(FT_Long);
+      } else if (shape.type == FT_Map) {
+        if (shape.type_params.empty()) shape = simple(FT_Unknown);
+        else {
+          if (shape.type_params.size() != 2 ||
+              shape.type_params[0].base_type != FT_String)
+            return std::nullopt;
+          shape = from_parameter(shape.type_params[1]);
+        }
+      } else {
+        return std::nullopt;
+      }
+    } else if (shape.type == FT_Object || shape.type == FT_Unknown) {
+      shape = simple(FT_Unknown); // Explicit dynamic Object.
+    } else {
+      return std::nullopt;
+    }
+
+    for (auto const& index : segment.indices) {
+      if (!index.valid) return std::nullopt;
+      switch (shape.type) {
+        case FT_List:
+          if (!index.is_integer) return std::nullopt;
+          if (shape.type_params.empty()) shape = simple(FT_Unknown);
+          else shape = from_parameter(shape.type_params.front());
+          break;
+        case FT_Map:
+          if (shape.type_params.empty()) {
+            shape = simple(FT_Unknown);
+          } else {
+            if (shape.type_params.size() != 2) return std::nullopt;
+            auto key = shape.type_params[0].base_type;
+            if (index.is_integer ? (key != FT_Int && key != FT_Long && key != FT_UInt64)
+                                 : key != FT_String)
+              return std::nullopt;
+            shape = from_parameter(shape.type_params[1]);
+          }
+          break;
+        case FT_String:
+          if (!index.is_integer) return std::nullopt;
+          break;
+        case FT_Object:
+          if (!shape.type_params.empty()) return std::nullopt;
+          shape = simple(FT_Unknown);
+          break;
+        case FT_Unknown: break;
+        default: return std::nullopt;
+      }
+    }
+    root = false;
+  }
+  // Canonicalize named leaf parameters for cross-branch comparisons.
+  auto canonicalize = [&](auto const& self, TypeParameter& parameter) -> void {
+    if (!parameter.custom_type.empty()) {
+      if (auto type = resolve_type(parameter.custom_type, owner_package, context.source_imports))
+        parameter.custom_type = std::move(*type);
+    }
+    if (parameter.nested) self(self, *parameter.nested);
+  };
+  for (auto& parameter : shape.type_params) canonicalize(canonicalize, parameter);
+  return shape;
+}
+
 void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::string> const& rule_names)
 {
   logd("Analyzing rule: {}", rule.name);
@@ -363,7 +464,7 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
       auto const& name = entry.first;
       if (!name.empty() && name.front() == '$') {
         occupied_bindings.insert(name);
-        auto shape = binding_shape(entry.second, state_);
+        auto shape = binding_shape(entry.second, *this, rule);
         if (first) common_shapes.emplace(name, std::move(shape));
         else if (auto it = common_shapes.find(name); it != common_shapes.end() &&
                  !compatible_binding(it->second, shape))
@@ -386,7 +487,56 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
     common_bindings.emplace(name, shape.kind);
   }
   // Do not attempt to validate actions against a contradictory branch scope.
-  if (scope_valid) analyze_rhs(rule, common_bindings, occupied_bindings);
+  if (!scope_valid) return;
+  auto const errors_before = errors_.size();
+  analyze_rhs(rule, common_bindings, occupied_bindings);
+  if (errors_.size() != errors_before) return;
+
+  // RHS operands have already been resolved by BindingId. Validate paths
+  // against their common declared binding shape, not a physical branch slot.
+  auto check_match_path = [&](CompiledAction const& action, BindingAddress address,
+                              std::string const& field) {
+    if (address.source != BindingSource::Match || field.empty() || field == "this") return;
+    auto const& name = rule.rhs_binding_names.at(address.id);
+    auto const& shape = common_shapes.at(name);
+    auto path = field;
+    if (shape.kind == BindingKind::Field)
+      path = shape.field_path + "." + field;
+    if (!resolve_field_path(shape.owner_type, path, rule)) {
+      add_error({rule.pos.source, action.source_line, action.source_column},
+          "In rule '" + rule.name + "', RHS field '" + path +
+          "' not found on fact type '" + shape.owner_type + "'.");
+    }
+  };
+  auto check_expression = [&](CompiledAction const& action,
+                              std::shared_ptr<ExpressionDescriptor> const& program) {
+    if (!program) return;
+    auto ast = program->inspect_ast();
+    for (auto const& access : *ast.variables)
+      check_match_path(action, access.rhs_address, access.field);
+  };
+  auto check_assignment = [&](CompiledAction const& action, FieldAssignment const& value) {
+    if (value.type == RhsValueType::VAR_REF)
+      check_match_path(action, value.ref_address, value.ref_field);
+    check_expression(action, value.numeric_expr);
+  };
+  auto check_actions = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
+    for (auto const& action : actions) {
+      for (auto const& value : action.assignments) check_assignment(action, value);
+      for (auto const& value : action.script_arguments) check_assignment(action, value);
+      check_match_path(action, action.iter_source_address, action.iter_source_field);
+      check_expression(action, action.condition);
+      check_expression(action, action.switch_expr);
+      self(self, action.then_actions);
+      self(self, action.else_actions);
+      self(self, action.body_actions);
+      for (auto const& branch : action.switch_cases) {
+        check_expression(action, branch.value);
+        self(self, branch.actions);
+      }
+    }
+  };
+  check_actions(check_actions, rule.compiled_actions);
 }
 
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
@@ -415,6 +565,8 @@ void SemanticAnalyzer::analyze_query(ParsedQuery& query)
   ParsedRule dummy_context;
   dummy_context.name = "query \"" + query.name + "\"";
   dummy_context.pos = query.pos;
+  dummy_context.source_package = query.source_package;
+  dummy_context.source_imports = query.source_imports;
   analyze_pattern_list(query.patterns, symbols, depth, dummy_context);
 }
 
@@ -590,10 +742,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
               }
             }
             if (resolved_field != "this") {
-              auto schema = get_type_schemas().find(type);
-              auto path = parse_field_path(resolved_field);
-              if (schema == get_type_schemas().end() || path.empty() ||
-                  !schema->second.contains(path.front().name)) {
+              if (!resolve_field_path(type, resolved_field, rule)) {
                 add_error(pattern_pos, "In rule '" + rule.name +
                     "', accumulate field '" + resolved_field + "' not found on type '" + type + "'.");
                 return std::nullopt;
@@ -660,12 +809,25 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
   if (pattern.eval) {
     // The syntax tree distinguishes real references from quoted literal text.
     std::set<std::string> unbound;
-    auto check_binding = [&](std::string const& binding) {
-      if (!symbols.contains(binding)) unbound.insert(binding);
+    auto check_binding = [&](std::string const& binding, std::string const& field) {
+      auto symbol = symbols.find(binding);
+      if (symbol == symbols.end()) {
+        unbound.insert(binding);
+        return;
+      }
+      auto const& info = symbol->second;
+      auto path = field;
+      if (info.source_field_of_binding) {
+        path = info.source_field_of_binding->second;
+        if (field != "this") path += "." + field;
+      }
+      if (!resolve_field_path(info.pattern->fact_type, path, rule))
+        add_error(pattern.pos, "In " + rule.name + ", eval field '" + path +
+            "' not found on fact type '" + info.pattern->fact_type + "'.");
     };
     auto check_expression = [&](ExpressionDescriptor const& program) {
       auto ast = program.inspect_ast();
-      for (auto const& variable : *ast.variables) check_binding(variable.binding);
+      for (auto const& variable : *ast.variables) check_binding(variable.binding, variable.field);
     };
     auto const& body = pattern.eval->body;
     if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&body)) {
@@ -673,7 +835,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
     } else {
       for (auto const& argument : std::get<NativeEvalCall>(body).arguments) {
         if (auto const* reference = std::get_if<ScalarReference>(&argument))
-          check_binding(reference->binding);
+          check_binding(reference->binding, reference->field);
         else if (auto const* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument))
           check_expression(**expression);
       }
