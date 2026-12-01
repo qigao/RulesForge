@@ -75,7 +75,7 @@ class QueryCallNode : public ReteNode {
 public:
   static constexpr NodeKind Kind = NodeKind::QueryCall;
   QueryCallNode() : ReteNode(NodeKind::QueryCall) {}
-  QueryCallNode(ParsedQueryCall call, std::map<std::string, int> bindings,
+  QueryCallNode(std::string query_name, std::vector<int> input_depths,
                 std::vector<std::string> output_bindings);
 
   void left_activate(StatefulSession &session, Token const &token) override;
@@ -87,8 +87,8 @@ private:
   std::vector<TokenWME const *> project_query_results(StatefulSession &session,
                                                       Token const &token) const;
 
-  ParsedQueryCall call_;
-  std::map<std::string, int> binding_to_token_idx_;
+  std::string query_name_;
+  std::vector<int> input_depths_;
   std::vector<std::string> output_bindings_;
 };
 
