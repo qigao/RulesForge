@@ -3,9 +3,11 @@
 
 #include "model/rhs_actions.hpp"
 #include "text/owned_text.hpp"
-#include "rfl_lexer.hpp"
+#include "rfl_token.hpp"
+#include "diagnostics/errors.hpp"
 #include <deque>
-#include <map>
+#include <span>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -24,6 +26,7 @@ public:
     static std::optional<StructuredError> validate_bindings(
         std::vector<CompiledAction> const& actions,
         std::unordered_set<std::string> const& bindings,
+        std::unordered_set<std::string> const& occupied_bindings,
         std::unordered_set<std::string> const& globals);
 
 private:
