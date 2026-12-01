@@ -85,6 +85,51 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("rejects incompatible comparison operands in LHS, Eval and RHS scalar expressions") {
+        std::string const declarations = R"(
+            declare Item amount: long label: String active: boolean end
+        )";
+        for (auto const* conditions : {
+                "Item(amount == \"wrong\")",
+                "$i: Item() Item(amount < $i.label)",
+                "$i: Item(label > $i.amount + 1)",
+                "Item(active > false)",
+                "Item(amount in (1, \"wrong\"))",
+                "$i: Item() eval($i.amount >= $i.label)"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when " + conditions + " then halt end");
+            check(!result.success);
+            check(result.errors.size() == 1u);
+            if (result.errors.size() == 1u)
+                check(result.errors[0].message.find("incompatible operand types") != std::string::npos);
+        }
+        auto rhs = run_semantic_analysis(declarations + R"(
+            rule "Invalid RHS" when $i: Item()
+            then update $i { active = $i.amount == $i.label } end
+        )");
+        check(!rhs.success);
+        check(rhs.errors.size() == 1u);
+        if (rhs.errors.size() == 1u)
+            check(rhs.errors[0].message.find("incompatible operand types") != std::string::npos);
+    }
+
+    it("admits numeric, textual, null equality and dynamic comparisons") {
+        auto result = run_semantic_analysis(R"(
+            declare Item amount: long rate: double label: String active: boolean payload: Object end
+            rule "Valid" when
+                $i: Item(amount in (1, 2), label >= "a", active == true)
+                Item(rate > $i.amount + 1, label == null)
+                eval($i.amount < $i.rate && $i.label != "none")
+                eval($i.payload > 0)
+            then
+                update $i { active = $i.amount >= 1 }
+            end
+        )");
+        check(result.success);
+        check(result.errors.empty());
+    }
+
     it("rejects statically incompatible RHS fields and primitive assignment types") {
         std::string const declarations = R"(
             declare Item amount: long label: String active: boolean end
