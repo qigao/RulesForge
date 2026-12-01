@@ -431,6 +431,9 @@ An empty eval is invalid. LHS comparison operands now use the same scalar IR;
 literals and direct references retain their indexed RETE representation. Computed
 constraints are compiled once from original tokens and compared structurally,
 not by diagnostic source spelling. Quote dollar-prefixed text to match it literally.
+In computed LHS comparison operands, declared lexical bindings take precedence;
+a bare `$field` otherwise denotes a field declared by the candidate's schema.
+Unknown names and unbound qualified references fail during semantic analysis.
 Use escaped backslashes in regex strings, consistent with the scalar string decoder.
 Aggregate expression source migration remains in DSL.3. Signed relational
 literal tokens remain until the relational grammar is migrated.
