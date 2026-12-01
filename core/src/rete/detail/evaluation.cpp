@@ -169,83 +169,81 @@ std::string trim_ascii_copy(std::string value) {
     return value;
 }
 
-LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field) {
+LhsFieldAccess make_lhs_field_access(std::optional<int> depth, std::string field,
+                                     std::string owner_type) {
     auto path = field == "this" ? std::vector<PathSegment>{} : parse_field_path(field);
-    return {depth, std::move(field), std::move(path)};
+    return {depth, std::move(field), std::move(path), std::move(owner_type)};
 }
 
-LhsFieldAccess lower_lhs_field(
-    std::string const& binding, std::string const& field,
-    std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields,
-    std::map<std::string, std::string> const* candidate_bindings) {
-    LhsFieldAccess result;
-    result.field = field;
-    auto apply_alias = [&](std::string const& alias) {
-        if (alias == "this") return;
-        result.field = field == "this" ? alias : alias + "." + field;
-    };
-    if (!binding.empty()) {
-        bool local = false;
-        if (candidate_bindings) {
-            auto it = candidate_bindings->find(binding);
-            if (it != candidate_bindings->end()) {
-                apply_alias(it->second);
-                local = true;
-            }
-        }
-        if (!local) {
-            if (bindings && bindings->contains(binding)) {
-                result.token_depth = bindings->at(binding);
-                if (scalar_fields) {
-                    auto alias = scalar_fields->find(binding);
-                    if (alias != scalar_fields->end()) apply_alias(alias->second);
-                }
-            } else {
-                throw std::invalid_argument("Unresolved LHS binding: " + binding);
-            }
-        }
-    }
-    return make_lhs_field_access(result.token_depth, std::move(result.field));
+LhsFieldAccess lower_lhs_field(ScalarReference const& reference,
+                               LhsBindingLayout const& bindings) {
+    if (!reference.declaration_id)
+        return make_lhs_field_access(std::nullopt, reference.field);
+    auto const& owner = bindings.at(*reference.declaration_id);
+    return make_lhs_field_access(owner.depth, reference.field, owner.fact_type);
 }
 
-LhsFieldAccess lower_lhs_variable(
-    ExpressionDescriptor::Variable const& variable,
-    std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields,
-    std::map<std::string, std::string> const* candidate_bindings) {
-    if (variable.lhs_candidate_field)
-        return lower_lhs_field({}, *variable.lhs_candidate_field, nullptr);
-    return lower_lhs_field(variable.binding, variable.field,
-        bindings, scalar_fields, candidate_bindings);
+LhsFieldAccess lower_lhs_variable(ExpressionDescriptor::Variable const& variable,
+                                  LhsBindingLayout const& bindings) {
+    return lower_lhs_field(variable.lhs_reference.value(), bindings);
 }
 
-LhsExpressionPlan lower_lhs_expression(
-    std::shared_ptr<ExpressionDescriptor> program,
-    std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields,
-    std::map<std::string, std::string> const* candidate_bindings) {
+LhsExpressionPlan lower_lhs_expression(std::shared_ptr<ExpressionDescriptor> program,
+                                       LhsBindingLayout const& bindings) {
     LhsExpressionPlan result;
     auto ast = program->inspect_ast();
     result.accesses.reserve(ast.variables->size());
-    for (auto const& variable : *ast.variables) {
-        result.accesses.push_back(lower_lhs_variable(variable,
-            bindings, scalar_fields, candidate_bindings));
-    }
+    for (auto const& variable : *ast.variables)
+        result.accesses.push_back(lower_lhs_variable(variable, bindings));
     result.program = std::move(program);
     return result;
 }
 
-LhsArgumentPlan lower_lhs_argument(
-    ScalarArgument const& argument, std::map<std::string, int> const* bindings,
-    std::map<std::string, std::string> const* scalar_fields,
-    std::map<std::string, std::string> const* candidate_bindings) {
+LhsArgumentPlan lower_lhs_argument(ScalarArgument const& argument,
+                                   LhsBindingLayout const& bindings) {
     if (auto const* literal = std::get_if<ConstraintValue>(&argument)) return *literal;
     if (auto const* reference = std::get_if<ScalarReference>(&argument))
-        return lower_lhs_field(reference->binding, reference->field,
-            bindings, scalar_fields, candidate_bindings);
-    return lower_lhs_expression(std::get<std::shared_ptr<ExpressionDescriptor>>(argument),
-        bindings, scalar_fields, candidate_bindings);
+        return lower_lhs_field(*reference, bindings);
+    return lower_lhs_expression(std::get<std::shared_ptr<ExpressionDescriptor>>(argument), bindings);
+}
+
+namespace {
+void append_expression_accesses(std::vector<LhsFieldAccess>& out,
+    ExpressionDescriptor const& program, LhsBindingLayout const& bindings) {
+    auto ast = program.inspect_ast();
+    for (auto const& variable : *ast.variables)
+        out.push_back(lower_lhs_variable(variable, bindings));
+}
+}
+
+std::vector<LhsFieldAccess> predicate_accesses(
+    std::span<ParsedConstraint const> constraints, LhsBindingLayout const& bindings) {
+    std::vector<LhsFieldAccess> result;
+    for (auto const& constraint : constraints) {
+        if (constraint.right_bound_field)
+            result.push_back(lower_lhs_field(*constraint.right_bound_field, bindings));
+        if (constraint.temporal_constraint)
+            result.push_back(lower_lhs_field(constraint.temporal_constraint->rhs, bindings));
+        if (constraint.right_arith_program)
+            append_expression_accesses(result, *constraint.right_arith_program, bindings);
+    }
+    return result;
+}
+
+std::vector<LhsFieldAccess> eval_accesses(ParsedEval const& eval,
+                                         LhsBindingLayout const& bindings) {
+    std::vector<LhsFieldAccess> result;
+    if (auto const* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&eval.body)) {
+        append_expression_accesses(result, **expression, bindings);
+    } else {
+        for (auto const& argument : std::get<NativeEvalCall>(eval.body).arguments) {
+            if (auto const* reference = std::get_if<ScalarReference>(&argument))
+                result.push_back(lower_lhs_field(*reference, bindings));
+            else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument))
+                append_expression_accesses(result, **program, bindings);
+        }
+    }
+    return result;
 }
 
 Fact const* resolve_lhs_fact(Token const* token, int depth) noexcept {
