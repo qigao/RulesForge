@@ -3,6 +3,7 @@
 
 #include "rete/compiler/rete_mir_plan.hpp"
 #include "rete/nodes.hpp"
+#include "expression_descriptor.hpp"
 #include <algorithm>
 #include <functional>
 #include <memory>
@@ -29,8 +30,8 @@ inline size_t constraint_hash(ParsedConstraint const &c) {
       combine(ConstraintValueHasher{}(v));
     }
   }
-  if (c.right_arith_expr) {
-    combine(std::hash<std::string>{}(*c.right_arith_expr));
+  if (c.right_arith_program) {
+    combine(c.right_arith_program->structural_hash());
   }
   if (c.left_binding) {
     combine(std::hash<std::string>{}(*c.left_binding));
