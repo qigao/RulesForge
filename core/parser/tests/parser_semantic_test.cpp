@@ -84,6 +84,49 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("parses real RHS actions without treating strings or comments as rule boundaries") {
+        auto result = run_semantic_analysis(R"(
+            declare Audit message: String end
+            rule "Audit weekend"
+            when
+            then
+                // end modify
+                insert Audit { message = "weekend modify $name" }
+                /* end modify */
+                insert Audit { message = "second" }
+            end
+            rule "Next" when then halt end
+        )");
+        check(result.success);
+        check(result.state.parsed_rules.size() == 2u);
+        if (!result.success || result.state.parsed_rules.size() != 2u) return;
+        auto const& rule = result.state.parsed_rules[0];
+        check(rule.compiled_actions.size() == 2u);
+        if (rule.compiled_actions.size() != 2u) return;
+        check(rule.compiled_actions[0].assignments[0].string_literal == "weekend modify $name");
+        check(rule.compiled_actions[1].assignments[0].string_literal == "second");
+        check(result.state.parsed_rules[1].compiled_actions.size() == 1u);
+    }
+
+    it("rejects an unclosed RHS delimiter and unterminated block comment") {
+        for (auto const* source : {
+            "rule \"broken\" when then insert Audit { end",
+            "rule \"broken\" when then /* end"
+        }) {
+            auto result = run_semantic_analysis(source);
+            check(!result.success);
+            check(!result.errors.empty());
+        }
+    }
+
+    it("rejects the removed modify translation syntax") {
+        auto result = run_semantic_analysis(R"(
+            declare Item amount: int end
+            rule "old" when $item: Item() then modify($item) { setAmount(3) } end
+        )");
+        check(!result.success);
+    }
+
     // ------------------------------------------------------------------
     group("Binding and Scope Errors") {
         it("detects unbound variable in a constraint") {
