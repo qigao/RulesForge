@@ -23,7 +23,7 @@
 struct SymbolInfo {
     ParsedPattern const* pattern;
     int depth;
-    std::optional<std::pair<std::string, std::string>> source_field_of_binding;
+    std::optional<std::string> source_field_of_binding;
     rulesforge::BindingId id;
 };
 
