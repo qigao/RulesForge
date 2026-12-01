@@ -13,8 +13,9 @@ enum class BindingKind { Fact, Field, Aggregate, Element };
 
 using RhsBindingScope = std::map<std::string, BindingKind>;
 
-// Rule-local logical identity. The match IDs index every branch's layout
-// in exactly the same order; iterator and result IDs identify declarations.
+// Logical identity within its owning binding scope. LHS declaration IDs are
+// allocated uniquely in the semantic program; each rule's common RHS IDs
+// index its branch projections. Iterator/result IDs are local to the RHS.
 using BindingId = std::size_t;
 inline constexpr BindingId invalid_binding_id = std::numeric_limits<BindingId>::max();
 enum class BindingSource { Unresolved, Match, Global, Iterator, ScriptResult };
