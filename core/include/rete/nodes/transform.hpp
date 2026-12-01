@@ -60,6 +60,7 @@ public:
   static constexpr NodeKind Kind = NodeKind::Unnest;
   UnnestNode() : ReteNode(NodeKind::Unnest) {}
   UnnestNode(ParsedUnnest const &, std::string target_fact_type, std::map<std::string, int> const &,
+             std::map<std::string, std::string> scalar_fields,
              std::vector<ParsedConstraint> constraints,
              std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates);
   void left_activate(StatefulSession &, Token const &) override;
@@ -78,6 +79,7 @@ private:
   std::string target_fact_type_;
   std::map<std::string, int> binding_to_token_idx;
   std::map<std::string, std::string> binding_to_fact_type_;
+  std::map<std::string, std::string> scalar_binding_fields_;
   std::vector<ParsedConstraint> constraints_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
   rulesforge::RetePredicateProgram unnest_program_;
