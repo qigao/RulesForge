@@ -213,9 +213,8 @@ namespace {
 
 // --- AccumulateNode ---
 AccumulateNode::AccumulateNode(IAccumulator const* prototype, ParsedAccumulate&& accumulate_info,
-                               std::string res_fact_type,std::map<std::string, int> bindings,
+                               std::string res_fact_type, LhsBindingLayout bindings,
                                std::vector<ParsedConstraint> joins,
-                               std::map<std::string, std::string> scalar_fields,
                                std::unique_ptr<ConstraintNode> root,
                                std::vector<ParsedConstraint> constraints,
                                std::vector<std::optional<rulesforge::RuntimePredicateRef>> predicates,
@@ -223,20 +222,12 @@ AccumulateNode::AccumulateNode(IAccumulator const* prototype, ParsedAccumulate&&
                                std::vector<std::optional<rulesforge::RuntimePredicateRef>> source_refs) :
     ReteNode(NodeKind::Accumulate),
     accumulator_prototype(prototype), function_(std::move(accumulate_info.function)), result_fact_type(std::move(res_fact_type)),
-    binding_to_token_idx(std::move(bindings)), join_constraints(std::move(joins)),
-    scalar_binding_fields(std::move(scalar_fields)),
+    binding_layout_(std::move(bindings)), join_constraints(std::move(joins)),
     result_root(std::move(root)), result_constraints(std::move(constraints)),
     result_predicates(std::move(predicates)), source_root(std::move(source)),
     source_predicates(std::move(source_refs)) {
-    if (accumulate_info.argument) {
-        // Direct references were normalized by semantic analysis; computed
-        // arguments retain their own source-local and enclosing alias names.
-        bool const computed = std::holds_alternative<std::shared_ptr<ExpressionDescriptor>>(
-            *accumulate_info.argument);
-        value_argument_ = lower_lhs_argument(*accumulate_info.argument, &binding_to_token_idx,
-            computed ? &accumulate_info.inline_binding_to_field : nullptr,
-            computed ? &accumulate_info.source_bindings : nullptr);
-    }
+    if (accumulate_info.argument)
+        value_argument_ = lower_lhs_argument(*accumulate_info.argument, binding_layout_);
 }
 
 bool AccumulateNode::check_source(StatefulSession& session, Token const& token, Fact const& fact) const {
@@ -630,15 +621,13 @@ void WindowNode::print_node(std::ostream& os) const {
 UnnestNode::UnnestNode(
     LhsFieldAccess source_access,
     std::string target_fact_type,
-    std::map<std::string, int> const& bindings,
-    std::map<std::string, std::string> scalar_fields,
+    LhsBindingLayout bindings,
     std::vector<ParsedConstraint> constraints,
     std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates) :
     ReteNode(NodeKind::Unnest),
     source_access_(std::move(source_access)),
     target_fact_type_(std::move(target_fact_type)),
-    binding_to_token_idx(bindings),
-    scalar_binding_fields_(std::move(scalar_fields)),
+    binding_layout_(std::move(bindings)),
     constraints_(std::move(constraints)),
     runtime_predicates_(std::move(runtime_predicates)) {
     for (auto& constraint : constraints_) {
@@ -701,9 +690,7 @@ void UnnestNode::print_node(std::ostream& os) const {
 }
 
 // --- EvalNode ---
-EvalNode::EvalNode(rulesforge::ParsedEval eval,
-                   std::map<std::string, int> bindings,
-                   std::map<std::string, std::string> scalar_binding_fields) :
+EvalNode::EvalNode(rulesforge::ParsedEval eval, LhsBindingLayout const& bindings) :
     ReteNode(NodeKind::Eval), source_(std::move(eval.source)) {
     if (auto const* call = std::get_if<rulesforge::NativeEvalCall>(&eval.body)) {
         eval_runtime_predicate_ = rulesforge::RuntimePredicateRef{
@@ -712,12 +699,11 @@ EvalNode::EvalNode(rulesforge::ParsedEval eval,
             0, CompareOp::None, TemporalOp::None, 0, call->predicate_name};
         arguments_.reserve(call->arguments.size());
         for (auto const& argument : call->arguments)
-            arguments_.push_back(lower_lhs_argument(argument, &bindings,
-                &scalar_binding_fields));
+            arguments_.push_back(lower_lhs_argument(argument, bindings));
     } else {
         expression_ = lower_lhs_expression(
             std::get<std::shared_ptr<ExpressionDescriptor>>(std::move(eval.body)),
-            &bindings, &scalar_binding_fields);
+            bindings);
     }
 }
 
