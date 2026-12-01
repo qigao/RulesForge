@@ -20,7 +20,6 @@ public:
         std::string binding;
         std::string field;
         std::vector<PathSegment> path;
-        std::vector<PathSegment> unqualified_path;
         BindingAddress rhs_address; // Assigned once by the RHS semantic binder.
         size_t ordinal = 0; // Logical index into this expression's access layout.
         // The semantic binder identifies candidate fields independently of
