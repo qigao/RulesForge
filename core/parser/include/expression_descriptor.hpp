@@ -22,6 +22,7 @@ public:
         std::vector<PathSegment> path;
         std::vector<PathSegment> unqualified_path;
         BindingAddress rhs_address; // Assigned once by the RHS semantic binder.
+        size_t ordinal = 0; // Logical index into this expression's access layout.
     };
     enum class ScalarOp : uint8_t {
         Literal, Variable, Add, Sub, Mul, Div, Neg, Plus, Not, And, Or, Compare, Function
