@@ -26,7 +26,8 @@ message Order {
 
 suite("RflFrontend") {
     it("rejects invalid comparison expressions and unknown computed bindings") {
-        for (auto const* operand : {"1 +", "1 % 2", "unknownfunc(1)", "$absent.value-1"}) {
+        for (auto const* operand : {"1 +", "1 % 2", "unknownfunc(1)", "$absent.value-1",
+                                    "$absent-1", "$value.missing-1"}) {
             std::string source =
                 "declare Item value: long end\n"
                 "rule \"Check\" when $i: Item(value > " + std::string(operand) +
@@ -40,6 +41,17 @@ suite("RflFrontend") {
             rule "Literal" when Item(name == "$unbound") then halt end
         )", "literal.rfl");
         check(result.ok);
+
+        auto candidate = rulesforge::compile_rfl_frontend(R"(
+            declare Customer limit: double end
+            declare Item value: double base: double end
+            rule "CurrentField" when Item(value > $base*1.2) then halt end
+            rule "Correlated" when $c: Customer()
+                Item(value > $c.limit*$base)
+            then halt end
+        )", "candidate.rfl");
+        check(candidate.ok);
+        check(candidate.errors.empty());
     }
 
     it("validates Eval IR and native arguments without scanning quoted binding names") {
