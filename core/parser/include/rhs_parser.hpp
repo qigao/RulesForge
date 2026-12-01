@@ -2,10 +2,9 @@
 #define RHS_PARSER_HPP
 
 #include "model/rhs_actions.hpp"
-#include "text/owned_text.hpp"
+#include "expression_descriptor.hpp"
 #include "rfl_token.hpp"
 #include "diagnostics/errors.hpp"
-#include <deque>
 #include <span>
 #include <optional>
 #include <string>
@@ -37,14 +36,14 @@ private:
             TOK_WHILE, TOK_SWITCH, TOK_CASE, TOK_DEFAULT, TOK_BREAK, TOK_CONTINUE,
             TOK_IDENTIFIER, TOK_VARIABLE, TOK_STRING, TOK_INTEGER, TOK_DOUBLE, TOK_TRUE, TOK_FALSE,
             TOK_LBRACE, TOK_RBRACE, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_DOT, TOK_ASSIGN,
-            TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_CARET, TOK_QUESTION, TOK_COLON,
-            TOK_GT, TOK_LT, TOK_GE, TOK_LE, TOK_EQ, TOK_NE, TOK_AND, TOK_OR,
+            TOK_EXPRESSION,
             TOK_END, TOK_ERROR
         };
         Type type;
-        std::string_view text; // Borrows source or lexer-owned decoded tstr.
+        std::string_view text; // Borrows the original token text.
         size_t line;
         size_t column;
+        size_t index = 0;
     };
 
     class TokenStream {
@@ -52,11 +51,11 @@ private:
         explicit TokenStream(std::span<RflToken const> tokens);
         Token next();
         Token peek();
+        std::span<RflToken const> remaining(size_t index) const { return tokens_.subspan(index); }
+        Token seek(size_t index);
     private:
-        Token decode_string(Token token);
         std::span<RflToken const> tokens_;
         size_t cursor_ = 0;
-        std::deque<OwnedText> decoded_strings_;
         Token peeked_;
         bool has_peeked_ = false;
     };
@@ -85,15 +84,9 @@ private:
         FieldAssignment parse_value();
         std::vector<FieldAssignment> parse_field_assignments();
         FieldAssignment parse_field_assignment();
-        std::string parse_expression();
-        std::string parse_ternary();
-        std::string parse_or();
-        std::string parse_and();
-        std::string parse_comparison();
-        std::string parse_additive();
-        std::string parse_multiplicative();
-        std::string parse_power();
-        std::string parse_term();
+        std::optional<ExpressionDescriptor::ScalarSyntax> parse_expression();
+        std::shared_ptr<ExpressionDescriptor> compile_expression();
+        std::string consume_string(std::string const& message);
 
         bool match(Token::Type type);
         bool check(Token::Type type);
