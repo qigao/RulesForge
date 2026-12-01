@@ -248,16 +248,14 @@ LhsArgumentPlan lower_lhs_argument(
         bindings, scalar_fields, candidate_bindings);
 }
 
-Fact const* resolve_lhs_fact(Fact const* candidate, Token const* token, int depth) noexcept {
-    if (!token) return depth == 0 ? candidate : nullptr;
-    if (depth == token->get_depth()) return candidate;
-    return token->get_fact_at_depth(depth);
+Fact const* resolve_lhs_fact(Token const* token, int depth) noexcept {
+    return token ? token->get_fact_at_depth(depth) : nullptr;
 }
 
 std::optional<ConstraintValue> read_lhs_field(
     LhsFieldAccess const& access, Fact const* candidate, Token const* token) {
     auto const* fact = access.token_depth
-        ? resolve_lhs_fact(candidate, token, *access.token_depth) : candidate;
+        ? resolve_lhs_fact(token, *access.token_depth) : candidate;
     if (!fact) return std::nullopt;
     if (access.path.empty()) return ConstraintValue{fact->id};
     return fact->get_field(access.path);
