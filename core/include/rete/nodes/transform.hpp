@@ -38,7 +38,8 @@ private:
 
   // Immutable config
   IAccumulator const *accumulator_prototype = nullptr;
-  ParsedAccumulate info;
+  std::string function_;
+  std::optional<rulesforge::LhsArgumentPlan> value_argument_;
   std::string result_fact_type;
   std::string source_fact_type_;
   std::map<std::string, int> binding_to_token_idx;
@@ -94,18 +95,10 @@ public:
   void print_node(std::ostream &os) const override;
 
 private:
-  struct EvalResolvedVar {
-    int token_depth = -1;
-    std::string field_name;
-    bool use_fact_id = false;
-  };
-
-  // Immutable config
-  rulesforge::ParsedEval eval_;
-  std::map<std::string, int> binding_to_token_idx;
-  std::map<std::string, std::string> scalar_binding_to_field;
-  // The entry at an argument index is used only for a reference argument.
-  std::vector<EvalResolvedVar> resolved_vars_;
+  // Only lowered operands survive node construction.
+  std::string source_;
+  std::optional<rulesforge::LhsExpressionPlan> expression_;
+  std::vector<rulesforge::LhsArgumentPlan> arguments_;
   std::optional<rulesforge::RuntimePredicateRef> eval_runtime_predicate_;
 };
 

@@ -202,13 +202,13 @@ class Parser {
             throw std::invalid_argument("Indexing requires an explicit scalar field");
         access.field = bound ? (dot == std::string::npos ? "this" : access.name.substr(dot + 1)) : access.name;
         access.path = parse_field_path(access.field);
-        if (bound) access.unqualified_path = parse_field_path(access.binding.substr(1));
         size_t ordinal = 0;
         for (; ordinal < syntax_.names.size(); ++ordinal)
             if (syntax_.names[ordinal] == access.name) break;
         if (ordinal == syntax_.names.size()) {
             if (ordinal == Descriptor::max_variables)
                 throw std::length_error("Scalar expression variable limit exceeded");
+            access.ordinal = ordinal;
             syntax_.names.push_back(access.name);
             syntax_.variables.push_back(std::move(access));
         }
@@ -748,6 +748,9 @@ std::string const& ExpressionDescriptor::expression_string() const { return impl
 void ExpressionDescriptor::bind_rhs_variable(size_t ordinal, BindingAddress address) {
     impl_->syntax.variables.at(ordinal).rhs_address = address;
 }
+void ExpressionDescriptor::bind_lhs_candidate(size_t ordinal, std::string field) {
+    impl_->syntax.variables.at(ordinal).lhs_candidate_field = std::move(field);
+}
 ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
     ScalarAstView view;
     view.variables = &impl_->syntax.variables;
@@ -768,7 +771,12 @@ size_t ExpressionDescriptor::structural_hash() const {
     auto const& syntax = impl_->syntax;
     size_t h = syntax.root;
     auto combine = [&](size_t value) { h ^= value + 0x9e3779b9 + (h << 6) + (h >> 2); };
-    for (auto const& name : syntax.names) combine(std::hash<std::string>{}(name));
+    for (auto const& variable : syntax.variables) {
+        combine(std::hash<std::string>{}(variable.name));
+        combine(variable.lhs_candidate_field.has_value());
+        if (variable.lhs_candidate_field)
+            combine(std::hash<std::string>{}(*variable.lhs_candidate_field));
+    }
     for (auto const& node : syntax.nodes) {
         combine(static_cast<size_t>(node.operation));
         combine(node.left);
@@ -790,6 +798,9 @@ bool ExpressionDescriptor::structurally_equal(ExpressionDescriptor const& other)
     auto const& b = other.impl_->syntax;
     if (a.root != b.root || a.names != b.names || a.nodes.size() != b.nodes.size())
         return false;
+    for (size_t i = 0; i < a.variables.size(); ++i)
+        if (a.variables[i].lhs_candidate_field != b.variables[i].lhs_candidate_field)
+            return false;
     for (size_t i = 0; i < a.nodes.size(); ++i) {
         auto const& x = a.nodes[i];
         auto const& y = b.nodes[i];

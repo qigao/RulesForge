@@ -147,6 +147,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             path + "' not found on fact type '" + info.pattern->fact_type + "'.");
       }
+      return path;
     };
     auto report_unbound = [&](std::string const& binding) {
       analyzer.add_error(pos, "In rule '" + rule.name +
@@ -171,9 +172,13 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
       auto ast = constraint.right_arith_program->inspect_ast();
       for (auto const& variable : *ast.variables) {
         if (auto const* info = symbol_for(variable.binding)) {
-          validate_bound_path(*info, variable.field);
-        } else if (variable.name != variable.binding ||
-                   !analyzer.resolve_field_path(fact_type, variable.binding.substr(1), rule)) {
+          auto path = validate_bound_path(*info, variable.field);
+          if (info->pattern == &pattern)
+            constraint.right_arith_program->bind_lhs_candidate(variable.ordinal, std::move(path));
+        } else if (variable.name == variable.binding &&
+                   analyzer.resolve_field_path(fact_type, variable.binding.substr(1), rule)) {
+          constraint.right_arith_program->bind_lhs_candidate(variable.ordinal, variable.binding.substr(1));
+        } else {
           report_unbound(variable.binding);
         }
       }
@@ -732,13 +737,15 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
               auto const& info = symbol->second;
               source_local = info.pattern == arg.source_pattern.get();
               type = info.pattern->fact_type;
-              if (info.source_field_of_binding && field == "this")
+              if (info.source_field_of_binding) {
                 resolved_field = info.source_field_of_binding->second;
+                if (field != "this") resolved_field += "." + field;
+              }
               if (source_local) {
                 arg.source_bindings[binding] = info.source_field_of_binding
                     ? info.source_field_of_binding->second : "this";
-              } else if (info.source_field_of_binding && field == "this") {
-                arg.inline_binding_to_field[binding] = resolved_field;
+              } else if (info.source_field_of_binding) {
+                arg.inline_binding_to_field[binding] = info.source_field_of_binding->second;
               }
             }
             if (resolved_field != "this") {

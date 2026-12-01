@@ -323,6 +323,14 @@ not the spelling of the path. Explicitly dynamic Object and unparameterized
 container values retain their runtime field contracts. Missing values in an
 actual fact are distinct from invalid declared paths.
 
+Computed LHS predicates, Eval arguments and aggregate values lower their scalar
+variable ordinals to immutable candidate/token-slot access plans during network
+construction. The semantic analyzer marks candidate-local references, including
+inside NOT/EXISTS and aggregate sources. The executor reads pre-parsed field
+paths, not binding-name maps. The same lowered access rule is used by native
+MIR predicate helpers; absent earlier token slots never select the candidate.
+Direct comparison/index optimizations remain native.
+
 ### 4.4 Comparison Operators
 
 - `==`, `!=`, `>`, `<`, `>=`, `<=`

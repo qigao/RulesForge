@@ -4,6 +4,7 @@
 #include "model/constraint_types.hpp"
 #include "model/fact.hpp"
 #include "model/token.hpp"
+#include "rete/compiler/lhs_access_plan.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -345,7 +346,7 @@ struct CompiledAlphaRouter {
     std::deque<ConstraintValue> owned_literals;
     std::deque<std::vector<ConstraintValue>> owned_value_lists;
     std::deque<ReteCompiledRegex> compiled_regexes;
-    std::vector<std::shared_ptr<ExpressionDescriptor>> arith_exprs;
+    std::vector<LhsExpressionPlan> arith_exprs;
 };
 
 struct RetePredicateProgram {
@@ -358,11 +359,8 @@ struct RetePredicateProgram {
     std::deque<ConstraintValue> owned_literals;
     std::deque<std::vector<ConstraintValue>> owned_value_lists;
     std::deque<ReteCompiledRegex> compiled_regexes;
-    std::vector<std::shared_ptr<ExpressionDescriptor>> arith_exprs;
+    std::vector<LhsExpressionPlan> arith_exprs;
 
-    // Borrowed immutable node binding maps (non-null for beta/accumulate/unnest nodes).
-    std::map<std::string, int> const* bindings = nullptr;
-    std::map<std::string, std::string> const* scalar_fields = nullptr;
 };
 
 class ReteMirPlan {
