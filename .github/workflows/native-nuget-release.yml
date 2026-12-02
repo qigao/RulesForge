@@ -19,7 +19,6 @@ env:
   CMETA_VERSION: ${{ vars.CMETA_VERSION }}
   SALTS_UTILS_VERSION: ${{ vars.SALTS_UTILS_VERSION }}
   SALTS_CORE_VERSION: ${{ vars.SALTS_CORE_VERSION }}
-  TOAD_VERSION: ${{ vars.TOAD_VERSION }}
   # Exact release selected by .env.example; no unconfigured repository variable.
   CHTTP_VERSION: '0.1.0'
 jobs:
@@ -28,6 +27,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
+      toad_version: ${{ steps.version.outputs.toad_version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +40,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          toad_version="$(awk -F= '$1 == "TOAD_VERSION" { print $2 }' .env.example)"
+          [[ "$toad_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "toad_version=$toad_version" >> "$GITHUB_OUTPUT"
+
           version="$(awk '/^[[:space:]]*VERSION [0-9]/{print $2; exit}' CMakeLists.txt)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           vcpkg_version="$(python3 -c 'import json; print(json.load(open("vcpkg.json", encoding="utf-8"))["version-semver"])')"
@@ -97,6 +101,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       VCPKG_CACHE_REPOSITORY_ROOT: ${{ github.workspace }}/build/infrastructure
       LLVM_NATIVE_TARGET_TRIPLET: ${{ matrix.triplet }}
+      TOAD_VERSION: ${{ needs.metadata.outputs.toad_version }}
       PRESET: ${{ matrix.preset }}
       RID: ${{ matrix.rid }}
       SDK_VERSION: ${{ needs.metadata.outputs.version }}

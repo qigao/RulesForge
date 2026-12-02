@@ -8,7 +8,7 @@ schema、RFL 规则、Toad 计算模块、宿主适配器，以及可选的 CMet
 文件名为 `libRulesForge.dll`，导入库为 `libRulesForge.dll.a`。文件名按 SDK 的
 编译器/profile 选择，应用不手工拼接或重命名导入库。
 
-本文依据当前 checkout 的公开头文件、可运行示例和已选用的 Toad 0.1.3 发布 SDK。
+本文依据当前 checkout 的公开头文件、可运行示例和已选用的 Toad 0.1.4 发布 SDK。
 消费 SDK 时，应核对其源提交、公开头文件、provider 和上游版本是否与需要的能力
 一致；项目版本字符串不能代替这项匹配。
 

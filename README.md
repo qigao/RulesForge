@@ -22,7 +22,7 @@ The build selects exact stable releases in the parent environment or local `.env
 [CMeta 0.1.7](https://github.com/qigao/cmeta/releases/tag/v0.1.7),
 [SaltsUtils 0.1.4](https://github.com/qigao/salts-utils/releases/tag/v0.1.4),
 [CNet 0.1.12](https://github.com/qigao/salts-cnet/releases/tag/v0.1.12), and
-[Toad 0.1.3](https://github.com/qigao/TurboScript/releases/tag/v0.1.3), plus
+[Toad 0.1.4](https://github.com/qigao/ToadScript/releases/tag/v0.1.4), plus
 [vcpkg-cache 0.1.3](https://github.com/qigao/vcpkg-cache/releases/tag/v0.1.3).
 
 Base owns system services, logging, memory and UUIDs. CMeta owns reflection and
@@ -48,6 +48,13 @@ match. Existing installations are never overwritten or used after a receipt
 mismatch. Without explicit roots, restoration creates versioned directories
 under ignored `build/dependencies`. Keep SDKs and cache from one compatible
 compiler/triplet composition. CMake neither reads `.env` nor downloads packages.
+
+Toad 0.1.4 publishes Slate SDK metadata and uses `toad_script.dll` on Windows.
+RulesForge imports its runtime and plugin headers through the existing CMake
+targets. CI reads the selected Toad version from the checkout's `.env.example`.
+The published Toad manifest qualifies the exact Base, CMeta, Utils, CNet, CHttp
+and vcpkg-cache versions selected for the build. To roll back, restore the
+earlier RulesForge checkout and its matching SDK roots, then configure fresh.
 
 Splitting dependency owners preserves the public C API and DataBind ABI 10.
 UUID values in the internal C++ variant now own a 16-byte `std::array` and use

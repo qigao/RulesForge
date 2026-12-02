@@ -152,6 +152,7 @@ def main():
                            for key, dependency in (
                                ('SaltsBase', 'salts-base'), ('CMeta', 'cmeta'),
                                ('SaltsUtils', 'salts-utils'), ('CNet', 'salts-cnet'),
+                               ('CHttp', 'chttp'),
                                ('vcpkg_cache', 'vcpkg-cache')))):
                 raise ValueError('Toad manifest does not qualify the selected SDK/dependency set')
         environment[prefix + '_ROOT'] = target.as_posix()
@@ -164,7 +165,7 @@ def main():
                     'linux-clang-x64': 'linux-x64', 'linux-clang-arm64': 'linux-arm64',
                     'macos-clang-arm64': 'macos-arm64'}.get(profile, profile)
     sdk('salts-cnet', 'SALTS_CORE', 'lib/cmake/SaltsCNet/SaltsCNetConfig.cmake', cnet_profile)
-    sdk('TurboScript', 'TOAD', 'lib/cmake/Toad/ToadConfig.cmake', profile,
+    sdk('TurboScript', 'TOAD', 'share/Toad/module.json', profile,
         archive_name=f'toad-{versions["TurboScript"]}-{profile}.tar.gz', payload=args.rid)
     sdk('chttp', 'CHTTP', 'lib/cmake/Chttp/ChttpConfig.cmake', profile)
     if host_rid != args.rid:

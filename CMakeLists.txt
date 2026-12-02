@@ -41,8 +41,8 @@ find_package(SaltsCNet CONFIG REQUIRED PATHS "$ENV{SALTS_CORE_ROOT}"
              NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 find_package(SaltsUtils CONFIG REQUIRED PATHS "$ENV{SALTS_UTILS_ROOT}"
              NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-find_package(Toad 0.1.3 CONFIG REQUIRED PATHS "$ENV{TOAD_ROOT}"
-             NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+include(RulesForgeToadSDK)
+rulesforge_import_toad("$ENV{TOAD_VERSION}")
 find_package(Chttp CONFIG REQUIRED PATHS "$ENV{CHTTP_ROOT}"
              NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 include(FindTools)
@@ -65,5 +65,6 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/RulesForgeConfigVe
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/RulesForgeConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/RulesForgeConfigVersion.cmake"
+              "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RulesForgeToadSDK.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/RulesForge)
 install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/RulesForge)

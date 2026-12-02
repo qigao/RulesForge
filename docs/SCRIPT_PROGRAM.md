@@ -11,9 +11,9 @@ bindings, admission, ownership and generations.
 ## Deployment
 
 Use the same exact SDK restoration entry as the rest of RulesForge, selecting
-Toad 0.1.3 or a compatible newer released SDK through `TOAD_VERSION` and its
-qualified `TOAD_ROOT`. Base, CMeta, Utils and cache versions must match the Toad
-manifest. Configuration fails for an older Toad API. Never patch restored SDKs.
+Toad 0.1.4 through `TOAD_VERSION` and its qualified `TOAD_ROOT`. Base, CMeta,
+Utils, CNet, CHttp and cache versions must match the Toad manifest. CMake
+imports the Slate-published SDK files. Windows uses `toad_script.dll`.
 
 Install `rulesforge_toad` with the normal RulesForge install target. A deployment
 directory contains its provider DLL/so/dylib, the JSON bundle, RFL, signature
@@ -134,7 +134,7 @@ must support concurrent calls. Native code must not retain borrowed arguments,
 throw across the C ABI or perform undeclared external side effects. It is trusted
 host code: RulesForge cannot enforce purity or roll back its native side effects.
 
-The scalar boundary and conversion rules are those of Toad 0.1.3. Only passive
+The scalar boundary and conversion rules use the selected Toad SDK. Only passive
 scalar Function manifests are admitted; interfaces/aggregates and managed module
 lifecycles are rejected. Failed native calls propagate as script/RHS failures,
 with existing fact rollback. There is no automatic retry, replacement loader or

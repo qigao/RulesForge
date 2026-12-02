@@ -63,7 +63,7 @@ policy cap. `decision.toad` calls `maintenance_expected_loss()` before selecting
 an action. Neither script uses ambient `ts.*` builtins.
 
 The native producer uses `TOAD_PLUGIN_FUNCTION`, `CMETA_PLUGIN_DECLARE` and the
-header-only `Toad::PluginABI` target from **released Toad 0.1.3**. It links neither
+header-only `Toad::PluginABI` target from the released Toad SDK. It links neither
 the Engine nor Script runtime. The bundle grants exactly this native DSO through
 `native_modules`; export IDs become direct script function names. This is the
 full **RulesForge CALL → Toad → CMeta Function → C++ → typed RHS result** chain.
