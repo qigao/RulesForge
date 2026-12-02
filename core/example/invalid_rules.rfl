@@ -8,7 +8,7 @@ end
 rule "Invalid Field Rule"
 when
     // 'location' is not a declared field in Person
-    $p : Person( age > 25, location == "New York" )
+    $p : Person( age > 25 && location == "New York" )
 then
     -- does not matter
 end

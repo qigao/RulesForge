@@ -24,12 +24,13 @@
 #include <cctype>
 #include <charconv>
 
-// Helper: strip surrounding quotes from a string_view
-static std::string strip_quotes(std::string_view sv) {
-    if (sv.size() >= 2 && (sv.front() == '"' || sv.front() == '\'')) {
-        return std::string(sv.substr(1, sv.size() - 2));
+static std::string decode_rfl_string(RflParserContext* ctx, RflLemonToken const& token) {
+    try {
+        return rulesforge::scalar::decode_string(token.as_sv());
+    } catch (std::logic_error const& error) {
+        ctx->add_error(token.line, token.column, error.what());
+        return {};
     }
-    return std::string(sv);
 }
 
 static bool has_schema_extension(std::string const& path) {
@@ -42,16 +43,11 @@ static bool has_schema_extension(std::string const& path) {
 }
 
 static bool is_schema_import_qualifier(std::string const& qualifier) {
-    std::string lower;
-    lower.reserve(qualifier.size());
-    for (char ch : qualifier) {
-        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    }
-    return lower == "schema";
+    return qualifier == "schema";
 }
 
 static void append_schema_import(RflParserContext* ctx, RflLemonToken const& path_token) {
-    std::string path = strip_quotes(path_token.as_sv());
+    std::string path = decode_rfl_string(ctx, path_token);
     if (has_schema_extension(path)) {
         ctx->state.schema_imports.push_back(
             {.path = std::move(path),
@@ -159,14 +155,6 @@ static void set_value_list(ParsedConstraint& c, std::vector<ParsedConstraint::Li
         values.push_back(std::get<ConstraintValue>(std::move(value)));
 }
 
-static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const& token) {
-    try {
-        return rulesforge::scalar::decode_string(token.as_sv());
-    } catch (std::logic_error const& error) {
-        ctx->add_error(token.line, token.column, error.what());
-        return NilValue{};
-    }
-}
 } // end %include
 
 // Lemon token type — must be trivially constructible for C union compatibility
@@ -187,7 +175,7 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
 %type value_list         { std::vector<ParsedConstraint::LiteralSyntax>* }
 %type list_value         { ParsedConstraint::LiteralSyntax* }
 %type opt_binding        { std::string* }
-%type accumulate_src_pat { ParsedPattern* }
+%type aggregate_source_pattern { ParsedPattern* }
 %type generic_type       { TypeParameter* }
 
 // Destructors for heap-allocated non-terminals
@@ -204,7 +192,7 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
 %destructor value_list         { delete $$; }
 %destructor list_value         { delete $$; }
 %destructor opt_binding        { delete $$; }
-%destructor accumulate_src_pat { delete $$; }
+%destructor aggregate_source_pattern { delete $$; }
 %destructor generic_type       { delete $$; }
 
 // Error handling
@@ -292,18 +280,13 @@ qualified_name_part(A) ::= LENGTH(T). { A = new std::string(T.as_string()); }
 qualified_name_part(A) ::= WINDOW(T). { A = new std::string(T.as_string()); }
 
 // --- Declare ---
-declare_stmt ::= DECLARE IDENTIFIER(N) decl_opt_annotations decl_body END. {
+declare_stmt ::= DECLARE IDENTIFIER(N) decl_body END. {
     ctx->current_decl.type_name = N.as_string();
     ctx->current_decl.source_package = ctx->state.package_name;
     ctx->current_decl.source_imports = ctx->state.parsed_imports;
-    ctx->current_decl.annotations = std::move(ctx->pending_annotations);
-    ctx->pending_annotations.clear();
     ctx->state.parsed_declarations.push_back(std::move(ctx->current_decl));
     ctx->current_decl = ParsedDeclaration{};
 }
-
-decl_opt_annotations ::= .
-decl_opt_annotations ::= annotation_list.
 
 decl_body ::= .
 decl_body ::= decl_body field_def.
@@ -376,11 +359,9 @@ enum_body ::= enum_body IDENTIFIER(V) COMMA. {
     ctx->current_enum.values.push_back({V.as_string()});
 }
 
-rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN END. {
-    ctx->current_rule.name = strip_quotes(N.as_sv());
+rule_stmt ::= RULE STRING(N) opt_attrs when_block THEN END. {
+    ctx->current_rule.name = decode_rfl_string(ctx, N);
     ctx->current_rule.pos = {ctx->source_name, N.line, N.column};
-    ctx->current_rule.annotations = std::move(ctx->pending_annotations);
-    ctx->pending_annotations.clear();
     ctx->current_rule.condition_groups = std::move(ctx->current_condition_groups);
     if (ctx->current_rule.condition_groups.empty()) {
         ctx->current_rule.condition_groups.emplace_back();
@@ -392,40 +373,29 @@ rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN END. {
     ctx->current_condition_groups.clear();
 }
 
-// --- Annotations ---
-opt_annotations ::= .
-opt_annotations ::= annotation_list.
-
-annotation_list ::= annotation.
-annotation_list ::= annotation_list annotation.
-
-annotation ::= AT IDENTIFIER(N). {
-    ctx->pending_annotations[N.as_string()] = "true";
-}
-annotation ::= AT IDENTIFIER(N) LPAREN STRING(V) RPAREN. {
-    ctx->pending_annotations[N.as_string()] = strip_quotes(V.as_sv());
-}
-annotation ::= AT IDENTIFIER(N) LPAREN IDENTIFIER(V) RPAREN. {
-    ctx->pending_annotations[N.as_string()] = V.as_string();
-}
-
-// --- Attributes ---
+// --- Rule attributes ---
 opt_attrs ::= .
 opt_attrs ::= opt_attrs attribute.
 
-attribute ::= SALIENCE INTEGER(V). {
-    long long parsed = parse_int(ctx, V);
+%type signed_integer { long long }
+signed_integer(A) ::= INTEGER(T). { A = parse_int(ctx, T); }
+signed_integer(A) ::= MINUS(M) INTEGER(T). {
+    auto value = "-" + T.as_string();
+    A = parse_int(ctx, {value.data(), value.size(), M.line, M.column});
+}
+
+attribute ::= SALIENCE(S) signed_integer(parsed). {
     if (parsed < std::numeric_limits<int>::min() || parsed > std::numeric_limits<int>::max()) {
-        ctx->add_error(V.line, V.column, "Salience out of 32-bit int range: '" + V.as_string() + "'");
+        ctx->add_error(S.line, S.column, "Salience out of 32-bit int range.");
     } else {
         ctx->current_rule.salience = static_cast<int>(parsed);
     }
 }
 attribute ::= AGENDA_GROUP STRING(V). {
-    ctx->current_rule.agenda_group = strip_quotes(V.as_sv());
+    ctx->current_rule.agenda_group = decode_rfl_string(ctx, V);
 }
 attribute ::= ACTIVATION_GROUP STRING(V). {
-    ctx->current_rule.activation_group = strip_quotes(V.as_sv());
+    ctx->current_rule.activation_group = decode_rfl_string(ctx, V);
 }
 attribute ::= NO_LOOP. {
     ctx->current_rule.no_loop = true;
@@ -502,7 +472,7 @@ pattern_body(A) ::= query_call_pattern(P). { A = P; }
 %type standard_pattern { ParsedPattern* }
 %destructor standard_pattern { delete $$; }
 
-standard_pattern(A) ::= qualified_name(N) opt_pattern_constraints(C) opt_window_decl(W) opt_from_clause(F). {
+standard_pattern(A) ::= qualified_name(N) pattern_constraints(C) opt_window_decl(W) opt_from_clause(F). {
     A = new ParsedPattern();
     A->type = PatternType::STANDARD;
     A->fact_type = *N;
@@ -510,6 +480,25 @@ standard_pattern(A) ::= qualified_name(N) opt_pattern_constraints(C) opt_window_
     if (W) { A->window_info = *W; delete W; }
     if (F) { A->source = std::move(*F); delete F; }
     delete N;
+}
+
+standard_pattern(A) ::= qualified_name(N) LT(L) qualified_name(T) GT pattern_constraints(C)
+                       FROM COLLECT LPAREN aggregate_source_pattern(P) RPAREN. {
+    auto container = std::unique_ptr<std::string>(N);
+    auto element = std::unique_ptr<std::string>(T);
+    A = new ParsedPattern();
+    A->pos = {ctx->source_name, L.line, L.column};
+    A->fact_type = std::move(*container);
+    A->constraint_root.reset(C);
+    ParsedAccumulate collect;
+    collect.function = "collect";
+    collect.collect_element_type = std::move(*element);
+    collect.source_pattern.reset(P);
+    A->source = std::move(collect);
+    if (A->fact_type != "List") {
+        ctx->add_error(L.line, L.column, "A collect pattern requires List<T>");
+        ctx->failed = true;
+    }
 }
 
 // --- Optional Sliding Window ---
@@ -527,12 +516,19 @@ opt_window_decl(A) ::= OVER WINDOW COLON LENGTH LPAREN INTEGER(L) RPAREN. {
 }
 
 // --- Optional pattern constraints ---
-%type opt_pattern_constraints { ConstraintNode* }
-%destructor opt_pattern_constraints { delete $$; }
+%type pattern_constraints { ConstraintNode* }
+%destructor pattern_constraints { delete $$; }
 
-opt_pattern_constraints(A) ::= . { A = nullptr; }
-opt_pattern_constraints(A) ::= LPAREN RPAREN. { A = nullptr; }
-opt_pattern_constraints(A) ::= LPAREN constraint_expr(E) RPAREN. { A = E; }
+// The token driver reads expression operands only inside these delimiters.
+constraint_open ::= LPAREN. { ctx->in_pattern_constraints = true; }
+pattern_constraints(A) ::= constraint_open RPAREN. {
+    ctx->in_pattern_constraints = false;
+    A = nullptr;
+}
+pattern_constraints(A) ::= constraint_open constraint_expr(E) RPAREN. {
+    ctx->in_pattern_constraints = false;
+    A = E;
+}
 
 // --- Not pattern ---
 %type not_pattern { ParsedPattern* }
@@ -652,12 +648,7 @@ or_expr(A) ::= or_expr(L) OR_OR and_expr(R). {
         A->children.push_back(std::unique_ptr<ConstraintNode>(R));
     }
 }
-or_expr(A) ::= or_expr(L) OR and_expr(R). {
-    if (L->type == NodeType::OR) { A = L; A->children.emplace_back(R); }
-    else { A = new ConstraintNode(NodeType::OR); A->children.emplace_back(L); A->children.emplace_back(R); }
-}
-
-// and_expr = constraint_item ((&&|,) constraint_item)*
+// and_expr = constraint_item (&& constraint_item)*
 and_expr(A) ::= constraint_item(E). { A = E; }
 and_expr(A) ::= and_expr(L) AND_AND constraint_item(R). {
     if (L->type == NodeType::AND) {
@@ -669,18 +660,23 @@ and_expr(A) ::= and_expr(L) AND_AND constraint_item(R). {
         A->children.push_back(std::unique_ptr<ConstraintNode>(R));
     }
 }
-and_expr(A) ::= and_expr(L) COMMA constraint_item(R). {
-    if (L->type == NodeType::AND) {
-        A = L;
-        A->children.push_back(std::unique_ptr<ConstraintNode>(R));
-    } else {
-        A = new ConstraintNode(NodeType::AND);
-        A->children.push_back(std::unique_ptr<ConstraintNode>(L));
-        A->children.push_back(std::unique_ptr<ConstraintNode>(R));
-    }
-}
 
 // --- Constraint items ---
+constraint_item(A) ::= BANG(B) LPAREN or_expr(E) RPAREN. {
+    auto negate = [&](auto const& self, ConstraintNode& node) -> void {
+        if (node.type == NodeType::LEAF) {
+            if (node.constraint.field_binding) {
+                ctx->add_error(B.line, B.column, "Negated predicates cannot declare field bindings.");
+            }
+            node.constraint.negated = !node.constraint.negated;
+            return;
+        }
+        node.type = node.type == NodeType::AND ? NodeType::OR : NodeType::AND;
+        for (auto& child : node.children) self(self, *child);
+    };
+    negate(negate, *E);
+    A = E;
+}
 constraint_item(A) ::= LPAREN or_expr(E) RPAREN. { A = E; }
 constraint_item(A) ::= BANG field_ref(F). {
     A = new ConstraintNode(NodeType::LEAF);
@@ -701,7 +697,7 @@ constraint_item(A) ::= WITHIN DURATION(D) OF VARIABLE(V). {
     A->constraint.temporal_constraint = tc;
 }
 
-// Temporal sequence: field after/before/coincides/during $binding.field
+// Temporal sequence: field after/before/coincides $binding.field
 constraint_item(A) ::= field_ref(F) temporal_op(OP) field_ref(R). {
     A = new ConstraintNode(NodeType::LEAF);
     ParsedTemporalConstraint tc;
@@ -723,7 +719,6 @@ constraint_item(A) ::= field_ref(F) temporal_op(OP) field_ref(R). {
 temporal_op(A) ::= AFTER. { A = new TemporalOp(TemporalOp::After); }
 temporal_op(A) ::= BEFORE. { A = new TemporalOp(TemporalOp::Before); }
 temporal_op(A) ::= COINCIDES. { A = new TemporalOp(TemporalOp::Coincides); }
-temporal_op(A) ::= DURING. { A = new TemporalOp(TemporalOp::During); }
 
 // Exact non-negative integer bit-mask predicate.
 constraint_item(A) ::= HAS_FLAG LPAREN field_ref(F) COMMA primary_expr_val(V) RPAREN. {
@@ -762,6 +757,16 @@ constraint_item(A) ::= field_ref(F) cmp_op(OP) COMPARISON_OPERAND(V). {
     A->constraint = std::move(ctx->comparison_operands[V.payload_index]);
     A->constraint.left_field = std::move(*F);
     A->constraint.op = *OP;
+    auto& predicate = A->constraint;
+    if (predicate.op == CompareOp::Contains && predicate.left_field.starts_with('$') &&
+        predicate.right_bound_field && predicate.right_bound_field->binding.empty()) {
+        auto collection = std::move(predicate.left_field);
+        auto dot = collection.find('.');
+        predicate.left_field = std::move(predicate.right_bound_field->field);
+        predicate.right_bound_field = rulesforge::ScalarReference{
+            collection.substr(0, dot), dot == std::string::npos ? "this" : collection.substr(dot + 1)};
+        predicate.op = CompareOp::MemberOf;
+    }
     delete F; delete OP;
 }
 
@@ -772,14 +777,6 @@ constraint_item(A) ::= field_ref(F) IN LPAREN value_list(VL) RPAREN. {
     set_value_list(A->constraint, std::move(*VL));
     delete F; delete VL;
 }
-constraint_item(A) ::= field_ref(F) NOT IN LPAREN value_list(VL) RPAREN. {
-    A = new ConstraintNode(NodeType::LEAF);
-    A->constraint.left_field = *F;
-    A->constraint.op = CompareOp::NotIn;
-    set_value_list(A->constraint, std::move(*VL));
-    delete F; delete VL;
-}
-
 // Bare field (boolean check): field  →  field == true
 constraint_item(A) ::= field_ref(F). {
     A = new ConstraintNode(NodeType::LEAF);
@@ -811,16 +808,11 @@ cmp_op(A) ::= LT. { A = new CompareOp(CompareOp::LT); }
 cmp_op(A) ::= GE. { A = new CompareOp(CompareOp::GE); }
 cmp_op(A) ::= LE. { A = new CompareOp(CompareOp::LE); }
 cmp_op(A) ::= CONTAINS. { A = new CompareOp(CompareOp::Contains); }
-cmp_op(A) ::= NOT CONTAINS. { A = new CompareOp(CompareOp::NotContains); }
 cmp_op(A) ::= CONTAINS_KEY. { A = new CompareOp(CompareOp::ContainsKey); }
-cmp_op(A) ::= NOT CONTAINS_KEY. { A = new CompareOp(CompareOp::NotContainsKey); }
 cmp_op(A) ::= MATCHES. { A = new CompareOp(CompareOp::Matches); }
-cmp_op(A) ::= NOT MATCHES. { A = new CompareOp(CompareOp::NotMatches); }
 cmp_op(A) ::= STARTS_WITH. { A = new CompareOp(CompareOp::StartsWith); }
 cmp_op(A) ::= ENDS_WITH. { A = new CompareOp(CompareOp::EndsWith); }
 cmp_op(A) ::= LENGTH_IS. { A = new CompareOp(CompareOp::LengthIs); }
-cmp_op(A) ::= MEMBER_OF. { A = new CompareOp(CompareOp::MemberOf); }
-cmp_op(A) ::= NOT MEMBER_OF. { A = new CompareOp(CompareOp::NotMemberOf); }
 
 // --- Field reference (dotted path with optional $var prefix, null-safe, index) ---
 %type field_ref { std::string* }
@@ -838,14 +830,23 @@ field_ref(A) ::= field_ref(B) OPTIONAL_DOT IDENTIFIER(N). {
 field_ref(A) ::= field_ref(B) LBRACKET INTEGER(I) RBRACKET. {
     A = B; A->append("["); A->append(I.as_sv()); A->append("]");
 }
+field_ref(A) ::= field_ref(B) LBRACKET MINUS INTEGER(I) RBRACKET. {
+    A = B; A->append("[-"); A->append(I.as_sv()); A->append("]");
+}
 field_ref(A) ::= field_ref(B) LBRACKET STRING(S) RBRACKET. {
     A = B; A->append("["); A->append(S.as_sv()); A->append("]");
 }
 
 // --- Primary expression value ---
-primary_expr_val(A) ::= INTEGER(T). { A = new ConstraintValue(parse_int(ctx, T)); }
+primary_expr_val(A) ::= signed_integer(N). { A = new ConstraintValue(N); }
+primary_expr_val(A) ::= PLUS INTEGER(T). { A = new ConstraintValue(parse_int(ctx, T)); }
 primary_expr_val(A) ::= DOUBLE(T). { A = new ConstraintValue(parse_dbl(ctx, T)); }
-primary_expr_val(A) ::= STRING(T). { A = new ConstraintValue(decode_literal(ctx, T)); }
+primary_expr_val(A) ::= PLUS DOUBLE(T). { A = new ConstraintValue(parse_dbl(ctx, T)); }
+primary_expr_val(A) ::= MINUS(M) DOUBLE(T). {
+    auto value = "-" + T.as_string();
+    A = new ConstraintValue(parse_dbl(ctx, {value.data(), value.size(), M.line, M.column}));
+}
+primary_expr_val(A) ::= STRING(T). { A = new ConstraintValue(decode_rfl_string(ctx, T)); }
 primary_expr_val(A) ::= TRUE. { A = new ConstraintValue(true); }
 primary_expr_val(A) ::= FALSE. { A = new ConstraintValue(false); }
 primary_expr_val(A) ::= NIL. { A = new ConstraintValue(NilValue{}); }
@@ -881,20 +882,11 @@ opt_from_clause(A) ::= from_clause(F). { A = F; }
 %destructor from_clause { delete $$; }
 
 // Aggregate function and optional argument are parsed from original tokens.
-from_clause(A) ::= FROM ACCUMULATE LPAREN accumulate_src_pat(SP) COMMA
+from_clause(A) ::= FROM ACCUMULATE LPAREN aggregate_source_pattern(SP) COMMA
                     AGGREGATE_CALL(C) RPAREN. {
     auto acc = std::move(ctx->aggregate_calls[C.payload_index]);
     acc.source_pattern = std::unique_ptr<ParsedPattern>(SP);
     A = new PatternSource(std::move(acc));
-}
-
-// from collect(pattern)
-from_clause(A) ::= FROM COLLECT LPAREN pattern(P) RPAREN. {
-    auto* acc = new ParsedAccumulate();
-    acc->function = "collect";
-    acc->source_pattern = std::unique_ptr<ParsedPattern>(P);
-    A = new PatternSource(std::move(*acc));
-    delete acc;
 }
 
 // from unnest($binding.field)
@@ -913,11 +905,11 @@ from_clause(A) ::= FROM UNNEST LPAREN field_ref(F) RPAREN. {
 
 // from entry-point "name"
 from_clause(A) ::= FROM ENTRY_POINT STRING(N). {
-    A = new PatternSource(strip_quotes(N.as_sv()));
+    A = new PatternSource(decode_rfl_string(ctx, N));
 }
 
 // --- Accumulate source pattern ---
-accumulate_src_pat(A) ::= opt_binding(B) qualified_name(N) opt_pattern_constraints(C) opt_window_decl(W) opt_accum_source_clause(S). {
+aggregate_source_pattern(A) ::= opt_binding(B) qualified_name(N) pattern_constraints(C) opt_window_decl(W) opt_accum_source_clause(S). {
     A = new ParsedPattern();
     A->type = PatternType::STANDARD;
     A->fact_type = *N;
@@ -939,7 +931,7 @@ opt_accum_source_clause(A) ::= accum_source_clause(F). { A = F; }
 
 // Allowed source clauses for accumulate input pattern.
 accum_source_clause(A) ::= FROM ENTRY_POINT STRING(N). {
-    A = new PatternSource(strip_quotes(N.as_sv()));
+    A = new PatternSource(decode_rfl_string(ctx, N));
 }
 
 // ===================================================================

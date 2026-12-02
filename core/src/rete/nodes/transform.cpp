@@ -297,7 +297,13 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
     } else if (!item.result_fact) {
         item.result_fact = session.create_fact(result_fact_type);
         modifier(*item.result_fact);
-        session.add_fact(item.result_fact);
+        if (collect && result_fact_type == "List") {
+            // This built-in carrier was typed when the source was compiled.
+            item.result_fact->type = result_fact_type;
+            session.add_fact_impl(item.result_fact, StatefulSession::FactOrigin::Aggregate);
+        } else {
+            session.add_fact(item.result_fact);
+        }
     } else {
         session.update_fact(item.result_fact, modifier);
     }

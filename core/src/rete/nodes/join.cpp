@@ -328,7 +328,7 @@ void CrossProductJoinNode::left_activate(StatefulSession& session, Token const& 
         return;
     }
 
-    bool const unconstrained = join_constraints_.empty();
+    bool const unconstrained = is_unconstrained();
     mem.left[token.wme] = token.wme;
     for (auto const& [fact_id, fact] : mem.right) {
         if (unconstrained || check_join(session, token, *fact)) {
@@ -353,7 +353,7 @@ void CrossProductJoinNode::right_activate(StatefulSession& session, Fact* fact,
         for (auto const& [ptr, wme] : mem.left) { propagate_retract(session, wme, fact, mem.left_to_children); }
     }
 
-    bool const unconstrained = join_constraints_.empty();
+    bool const unconstrained = is_unconstrained();
     mem.right[fact->id] = fact;
     for (auto const& [ptr, wme] : mem.left) {
         Token token{wme, PropagationType::ASSERT};
@@ -372,7 +372,7 @@ void CrossProductJoinNode::right_activate_batch(StatefulSession& session, std::v
         mem.right[fact->id] = fact;
     }
 
-    bool const unconstrained = join_constraints_.empty();
+    bool const unconstrained = is_unconstrained();
     // PHREAK: set-oriented propagation — batch WME creation + batch left_activate
     for (auto const& [ptr, wme] : mem.left) {
         Token token{wme, PropagationType::ASSERT};

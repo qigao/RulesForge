@@ -185,9 +185,9 @@ suite("Accumulate result constraints") {
     input(*session);
     check_equal(matches(*session), size_t{1});
   }
-  it("applies IN and NOT IN literals to source facts when they are modified") {
+  it("applies membership and negated membership to source facts when they are modified") {
     for (bool negate : {false, true}) {
-      auto kb = compile(std::string("Input(value ") + (negate ? "not in" : "in") + " (2, 3))");
+      auto kb = compile(negate ? "Input(!(value in (2, 3)))" : "Input(value in (2, 3))");
       auto session = kb->create_session();
       auto fact = input(*session);
       check_equal(matches(*session), negate ? size_t{1} : size_t{0});
@@ -200,7 +200,7 @@ suite("Accumulate result constraints") {
   it("uses inline bound timestamps in correlated accumulate source arithmetic") {
     auto kb = compile("$threshold: Threshold($now: minimum) "
         "$total: Total(result >= 3) from accumulate("
-        "Input(timestamp > ($now - 1000), timestamp < $now), count())");
+        "Input(timestamp > ($now - 1000) && timestamp < $now), count())");
     auto session = kb->create_session();
     auto threshold = std::make_shared<Fact>();
     threshold->type = "Threshold";

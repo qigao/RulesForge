@@ -350,7 +350,7 @@ static ruleforge_status_t price_order(ruleforge_stateful_session_t session,
 状态、读取诊断并负责 session 生命周期；失败输出不能当成有效金额使用。
 
 对多个派生结果，应定义命名查询，例如质量示例中的
-`query "Decisions" $row: Decision() end`。公开调用顺序为：
+`query Decisions() returns ($row: Decision) $row: Decision() end`。公开调用顺序为：
 
 | 步骤 | 公开 API | 所有权 |
 |---|---|---|

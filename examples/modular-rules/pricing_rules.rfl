@@ -8,7 +8,7 @@ salience 10
 when
     $c : Customer(tier == "Bronze")
     $o : Order(customerId == $c.id)
-    $v : ValidationResult(orderId == $o.id, valid == true)
+    $v : ValidationResult(orderId == $o.id && valid == true)
     not PricingResult(orderId == $o.id)
 then
     insert PricingResult {
@@ -24,7 +24,7 @@ salience 10
 when
     $c : Customer(tier == "Silver")
     $o : Order(customerId == $c.id)
-    $v : ValidationResult(orderId == $o.id, valid == true)
+    $v : ValidationResult(orderId == $o.id && valid == true)
     not PricingResult(orderId == $o.id)
 then
     insert PricingResult {
@@ -40,7 +40,7 @@ salience 10
 when
     $c : Customer(tier == "Gold")
     $o : Order(customerId == $c.id)
-    $v : ValidationResult(orderId == $o.id, valid == true)
+    $v : ValidationResult(orderId == $o.id && valid == true)
     not PricingResult(orderId == $o.id)
 then
     insert PricingResult {
@@ -56,7 +56,7 @@ salience 10
 when
     $c : Customer(tier == "Platinum")
     $o : Order(customerId == $c.id)
-    $v : ValidationResult(orderId == $o.id, valid == true)
+    $v : ValidationResult(orderId == $o.id && valid == true)
     not PricingResult(orderId == $o.id)
 then
     insert PricingResult {

@@ -119,7 +119,6 @@ TemporalOp parse_temporal_op(std::string_view s) {
         "before" { return accept(TemporalOp::Before); }
         "within" { return accept(TemporalOp::Within); }
         "coincides" { return accept(TemporalOp::Coincides); }
-        "during" { return accept(TemporalOp::During); }
         * { throw std::invalid_argument("Unknown parse_temporal_op: " + std::string(s)); }
         $ { return TemporalOp::None; }
     */

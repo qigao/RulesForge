@@ -17,11 +17,11 @@ suite("MIR expressions in the rule engine") {
             declare Marker value: long end
             declare Output direct: long computed: long owner: long end
             rule "BranchSlots" when
-                $a: Item(mode == 1, $v: leftValue)
+                $a: Item(mode == 1 && $v: leftValue)
                 $b: Marker()
             or
                 $b: Marker()
-                $a: Item(mode == 2, $v: rightValue)
+                $a: Item(mode == 2 && $v: rightValue)
             then
                 insert Output { direct = $v, computed = $v + 1, owner = $a.mode }
             end

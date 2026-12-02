@@ -284,7 +284,8 @@ public:
 
 private:
   void add_rhs_fact(Fact *fact) override;
-  void add_fact_impl(Fact *fact, bool from_rule);
+  enum class FactOrigin { Host, Rule, Aggregate };
+  void add_fact_impl(Fact *fact, FactOrigin origin);
   void prepare_rhs_update(Fact const &fact, std::string_view field_name,
                           ConstraintValue &value) const override;
   void retain_shared_fact(std::shared_ptr<Fact> const &fact);

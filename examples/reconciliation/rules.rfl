@@ -6,7 +6,7 @@ salience 100
 when
     $request: CheckRequest()
     $first: SourceRecord(key == $request.key)
-    SourceRecord(key == $request.key, value != $first.value)
+    SourceRecord(key == $request.key && value != $first.value)
     not Decision(id == $request.id)
 then
     insert Decision { id = $request.id, action = "CONFLICT", reason = "conflicting-source-values", target = $request.key, metric = 0.0 }
@@ -16,7 +16,7 @@ salience 100
 when
     $request: CheckRequest()
     $first: ExternalRecord(key == $request.key)
-    ExternalRecord(key == $request.key, value != $first.value)
+    ExternalRecord(key == $request.key && value != $first.value)
     not Decision(id == $request.id)
 then
     insert Decision { id = $request.id, action = "CONFLICT", reason = "conflicting-external-values", target = $request.key, metric = 0.0 }

@@ -76,7 +76,7 @@ end
 rule "Driver Profile - Young Driver Clean Record"
     salience 100
     when
-        $app: InsuranceApplication(age < 25, $id: applicationId, dui == false, accidentCount == 0, violationCount < 2, licenseYears >= 3)
+        $app: InsuranceApplication(age < 25 && $id: applicationId && dui == false && accidentCount == 0 && violationCount < 2 && licenseYears >= 3)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -91,7 +91,7 @@ end
 rule "Driver Profile - Young Driver Minor Issues"
     salience 100
     when
-        $app: InsuranceApplication(age < 25, $id: applicationId, dui == false, accidentCount < 2, violationCount >= 2, violationCount < 4)
+        $app: InsuranceApplication(age < 25 && $id: applicationId && dui == false && accidentCount < 2 && violationCount >= 2 && violationCount < 4)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -106,7 +106,7 @@ end
 rule "Driver Profile - Young Driver Major Issues"
     salience 100
     when
-        $app: InsuranceApplication(age < 25, $id: applicationId, dui == false)
+        $app: InsuranceApplication(age < 25 && $id: applicationId && dui == false)
         eval($app.accidentCount >= 2 || $app.violationCount >= 4)
         not DriverRiskProfile(applicationId == $id)
     then
@@ -122,7 +122,7 @@ end
 rule "Driver Profile - Adult Clean Record"
     salience 100
     when
-        $app: InsuranceApplication(age >= 25, age <= 65, $id: applicationId, dui == false, accidentCount == 0, violationCount == 0)
+        $app: InsuranceApplication(age >= 25 && age <= 65 && $id: applicationId && dui == false && accidentCount == 0 && violationCount == 0)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -137,7 +137,7 @@ end
 rule "Driver Profile - Adult Minor Issues"
     salience 99
     when
-        $app: InsuranceApplication(age >= 25, age <= 65, $id: applicationId, dui == false)
+        $app: InsuranceApplication(age >= 25 && age <= 65 && $id: applicationId && dui == false)
         eval($app.accidentCount >= 1 || $app.violationCount >= 1)
         eval($app.accidentCount < 2 && $app.violationCount < 4)
         not DriverRiskProfile(applicationId == $id)
@@ -154,7 +154,7 @@ end
 rule "Driver Profile - Adult Major Issues"
     salience 98
     when
-        $app: InsuranceApplication(age >= 25, age <= 65, $id: applicationId, dui == false)
+        $app: InsuranceApplication(age >= 25 && age <= 65 && $id: applicationId && dui == false)
         eval($app.accidentCount >= 2 || $app.violationCount >= 4)
         not DriverRiskProfile(applicationId == $id)
     then
@@ -170,7 +170,7 @@ end
 rule "Driver Profile - Senior Clean Record"
     salience 100
     when
-        $app: InsuranceApplication(age > 65, age <= 80, $id: applicationId, dui == false, accidentCount == 0, violationCount < 2)
+        $app: InsuranceApplication(age > 65 && age <= 80 && $id: applicationId && dui == false && accidentCount == 0 && violationCount < 2)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -185,7 +185,7 @@ end
 rule "Driver Profile - Senior Minor Issues"
     salience 99
     when
-        $app: InsuranceApplication(age > 65, age <= 80, $id: applicationId, dui == false)
+        $app: InsuranceApplication(age > 65 && age <= 80 && $id: applicationId && dui == false)
         eval($app.accidentCount >= 1 || $app.violationCount >= 2)
         eval($app.accidentCount < 2)
         not DriverRiskProfile(applicationId == $id)
@@ -202,7 +202,7 @@ end
 rule "Driver Profile - Senior Major Issues"
     salience 98
     when
-        $app: InsuranceApplication(age > 65, $id: applicationId, dui == false, accidentCount >= 2)
+        $app: InsuranceApplication(age > 65 && $id: applicationId && dui == false && accidentCount >= 2)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -217,7 +217,7 @@ end
 rule "Driver Profile - Very Elderly"
     salience 100
     when
-        $app: InsuranceApplication(age > 80, $id: applicationId, dui == false, accidentCount < 2)
+        $app: InsuranceApplication(age > 80 && $id: applicationId && dui == false && accidentCount < 2)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -232,7 +232,7 @@ end
 rule "Driver Profile - DUI History"
     salience 110
     when
-        $app: InsuranceApplication($id: applicationId, dui == true)
+        $app: InsuranceApplication($id: applicationId && dui == true)
         not DriverRiskProfile(applicationId == $id)
     then
         insert DriverRiskProfile {
@@ -251,7 +251,7 @@ end
 rule "Vehicle Profile - Sports Car"
     salience 90
     when
-        $app: InsuranceApplication($id: applicationId, vehicleType == "sports")
+        $app: InsuranceApplication($id: applicationId && vehicleType == "sports")
         not VehicleRiskProfile(applicationId == $id)
     then
         insert VehicleRiskProfile {
@@ -265,7 +265,7 @@ end
 rule "Vehicle Profile - Motorcycle"
     salience 90
     when
-        $app: InsuranceApplication($id: applicationId, vehicleType == "motorcycle")
+        $app: InsuranceApplication($id: applicationId && vehicleType == "motorcycle")
         not VehicleRiskProfile(applicationId == $id)
     then
         insert VehicleRiskProfile {
@@ -279,7 +279,7 @@ end
 rule "Vehicle Profile - SUV or Truck"
     salience 90
     when
-        $app: InsuranceApplication($id: applicationId, vehicleType in ("suv", "truck"))
+        $app: InsuranceApplication($id: applicationId && vehicleType in ("suv", "truck"))
         not VehicleRiskProfile(applicationId == $id)
     then
         insert VehicleRiskProfile {
@@ -293,7 +293,7 @@ end
 rule "Vehicle Profile - Sedan or Minivan with Full Safety"
     salience 90
     when
-        $app: InsuranceApplication($id: applicationId, vehicleType in ("sedan", "minivan"), antiTheft == true, airbags == true, absSystem == true)
+        $app: InsuranceApplication($id: applicationId && vehicleType in ("sedan", "minivan") && antiTheft == true && airbags == true && absSystem == true)
         not VehicleRiskProfile(applicationId == $id)
     then
         insert VehicleRiskProfile {
@@ -307,7 +307,7 @@ end
 rule "Vehicle Profile - Sedan or Minivan Standard"
     salience 89
     when
-        $app: InsuranceApplication($id: applicationId, vehicleType in ("sedan", "minivan"))
+        $app: InsuranceApplication($id: applicationId && vehicleType in ("sedan", "minivan"))
         not VehicleRiskProfile(applicationId == $id)
     then
         insert VehicleRiskProfile {
@@ -339,7 +339,7 @@ end
 rule "Decline - DUI History"
     salience 85
     when
-        $app: InsuranceApplication($id: applicationId, dui == true)
+        $app: InsuranceApplication($id: applicationId && dui == true)
         not DeclineReason(applicationId == $id)
     then
         insert DeclineReason {
@@ -352,7 +352,7 @@ end
 rule "Decline - Too Many Accidents"
     salience 85
     when
-        $app: InsuranceApplication($id: applicationId, accidentCount >= 3)
+        $app: InsuranceApplication($id: applicationId && accidentCount >= 3)
         not DeclineReason(applicationId == $id)
     then
         insert DeclineReason {
@@ -365,7 +365,7 @@ end
 rule "Decline - Too Many Violations"
     salience 85
     when
-        $app: InsuranceApplication($id: applicationId, violationCount >= 5)
+        $app: InsuranceApplication($id: applicationId && violationCount >= 5)
         not DeclineReason(applicationId == $id)
     then
         insert DeclineReason {
@@ -378,7 +378,7 @@ end
 rule "Decline - Very Young With Accidents"
     salience 85
     when
-        $app: InsuranceApplication($id: applicationId, age < 21, accidentCount >= 2)
+        $app: InsuranceApplication($id: applicationId && age < 21 && accidentCount >= 2)
         not DeclineReason(applicationId == $id)
     then
         insert DeclineReason {
@@ -395,9 +395,9 @@ end
 rule "Calculate Premium - Low Risk Driver Low Risk Vehicle"
     salience 70
     when
-        $app: InsuranceApplication($id: applicationId, multiPolicy == true, accidentCount == 0, violationCount == 0, antiTheft == true, airbags == true, absSystem == true, annualMileage < 7500, garageParked == true, existingCustomer == true)
-        $driver: DriverRiskProfile(applicationId == $id, riskScore <= 30)
-        $vehicle: VehicleRiskProfile(applicationId == $id, vehicleCategory == "Low Risk")
+        $app: InsuranceApplication($id: applicationId && multiPolicy == true && accidentCount == 0 && violationCount == 0 && antiTheft == true && airbags == true && absSystem == true && annualMileage < 7500 && garageParked == true && existingCustomer == true)
+        $driver: DriverRiskProfile(applicationId == $id && riskScore <= 30)
+        $vehicle: VehicleRiskProfile(applicationId == $id && vehicleCategory == "Low Risk")
         not DeclineReason(applicationId == $id)
         not PremiumCalculation(applicationId == $id)
     then
@@ -416,7 +416,7 @@ rule "Calculate Premium - Low Risk Driver"
     salience 69
     when
         $app: InsuranceApplication($id: applicationId)
-        $driver: DriverRiskProfile(applicationId == $id, riskScore <= 30)
+        $driver: DriverRiskProfile(applicationId == $id && riskScore <= 30)
         $vehicle: VehicleRiskProfile(applicationId == $id)
         not DeclineReason(applicationId == $id)
         not PremiumCalculation(applicationId == $id)
@@ -436,7 +436,7 @@ rule "Calculate Premium - Medium Risk Driver"
     salience 68
     when
         $app: InsuranceApplication($id: applicationId)
-        $driver: DriverRiskProfile(applicationId == $id, riskScore > 30, riskScore <= 50)
+        $driver: DriverRiskProfile(applicationId == $id && riskScore > 30 && riskScore <= 50)
         $vehicle: VehicleRiskProfile(applicationId == $id)
         not DeclineReason(applicationId == $id)
         not PremiumCalculation(applicationId == $id)
@@ -456,7 +456,7 @@ rule "Calculate Premium - High Risk Driver"
     salience 67
     when
         $app: InsuranceApplication($id: applicationId)
-        $driver: DriverRiskProfile(applicationId == $id, riskScore > 50, riskScore <= 70)
+        $driver: DriverRiskProfile(applicationId == $id && riskScore > 50 && riskScore <= 70)
         $vehicle: VehicleRiskProfile(applicationId == $id)
         not DeclineReason(applicationId == $id)
         not PremiumCalculation(applicationId == $id)
@@ -476,7 +476,7 @@ rule "Calculate Premium - Very High Risk Driver"
     salience 66
     when
         $app: InsuranceApplication($id: applicationId)
-        $driver: DriverRiskProfile(applicationId == $id, riskScore > 70, riskScore < 100)
+        $driver: DriverRiskProfile(applicationId == $id && riskScore > 70 && riskScore < 100)
         $vehicle: VehicleRiskProfile(applicationId == $id)
         not DeclineReason(applicationId == $id)
         not PremiumCalculation(applicationId == $id)

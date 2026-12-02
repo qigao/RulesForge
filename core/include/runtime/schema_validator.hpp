@@ -192,26 +192,29 @@ private:
         }
     }
 
+    enum class CollectionTypes { NamedEnums, All };
+
     void prepare_assignment(std::string const& fact_type, ParsedField const& field,
-                            ConstraintValue& value) const {
+                            ConstraintValue& value, CollectionTypes types = CollectionTypes::NamedEnums) const {
         coerce_numeric(field.type, value);
-        if (auto error = validate_field_value(field, value)) {
+        if (auto error = validate_field_value(field, value, types)) {
             throw SchemaValidationException({{fact_type, field.name, std::move(*error)}});
         }
     }
 
-    std::optional<std::string> validate_field_value(ParsedField const& field, ConstraintValue const& value) const {
-        if (!validate_field_type(value, field.type)) {
-            return "Type mismatch - expected '" + field_type_name(field.type) +
-                   "', got '" + get_value_type_name(value) + "'";
-        }
-        return validate_enum_field(field, value);
+    static std::string type_mismatch(ConstraintValue const& value, std::string_view expected) {
+        return "Type mismatch - expected '" + std::string(expected) +
+               "', got '" + get_value_type_name(value) + "'";
     }
 
-    std::optional<std::string> validate_enum_field(ParsedField const& field, ConstraintValue const& value) const {
+    std::optional<std::string> validate_field_value(
+        ParsedField const& field, ConstraintValue const& value,
+        CollectionTypes types = CollectionTypes::NamedEnums) const {
+        if (!validate_field_type(value, field.type))
+            return type_mismatch(value, field_type_name(field.type));
         if (field.type_params.empty()) return std::nullopt;
         if (field.type == FT_Enum) return validate_named_enum(value, field.type_params.front().custom_type);
-        return validate_enum_collection(value, field.type, field.type_params);
+        return validate_collection(value, field.type, field.type_params, types);
     }
 
     std::optional<std::string> validate_named_enum(ConstraintValue const& value,
@@ -234,31 +237,40 @@ private:
         return std::nullopt;
     }
 
-    std::optional<std::string> validate_enum_parameter(ConstraintValue const& value,
-                                                        TypeParameter const& parameter) const {
+    std::optional<std::string> validate_collection_parameter(ConstraintValue const& value,
+        TypeParameter const& parameter, CollectionTypes types) const {
         if (parameter.base_type == FT_Enum) return validate_named_enum(value, parameter.custom_type);
-        return validate_enum_collection(value, parameter.base_type, parameter.arguments);
+        if (types == CollectionTypes::All) {
+            if (parameter.base_type == FT_Unknown) return std::nullopt;
+            if (parameter.base_type == FT_Object) {
+                if (parameter.custom_type.empty() || parse_field_type(parameter.custom_type) == FT_Object ||
+                    std::holds_alternative<NilValue>(value)) return std::nullopt;
+                return type_mismatch(value, parameter.custom_type);
+            }
+            if (!validate_field_type(value, parameter.base_type))
+                return type_mismatch(value, field_type_name(parameter.base_type));
+        }
+        return validate_collection(value, parameter.base_type, parameter.arguments, types);
     }
 
-    // Follow only collection arguments that lead to a named enum. Each recursive
-    // step consumes a declared argument, so nesting is bounded by the schema.
-    std::optional<std::string> validate_enum_collection(ConstraintValue const& value, FieldType kind,
-                                                         std::span<TypeParameter const> arguments) const {
+    // Walk borrowed values against the declared type tree. Query bindings
+    // check all leaves. Fact admission also uses this walk for named enums.
+    std::optional<std::string> validate_collection(ConstraintValue const& value, FieldType kind,
+        std::span<TypeParameter const> arguments, CollectionTypes types) const {
         if (arguments.empty() || std::holds_alternative<NilValue>(value)) return std::nullopt;
-        auto type_mismatch = [&value](std::string_view expected) {
-            return "Type mismatch - expected '" + std::string(expected) +
-                   "', got '" + get_value_type_name(value) + "'";
+        auto requires_validation = [types](TypeParameter const& argument) {
+            return types == CollectionTypes::All || argument.contains_named_enum();
         };
 
         if (kind == FT_List || kind == FT_Set) {
             auto const& element = arguments.front();
-            if (!element.contains_named_enum()) return std::nullopt;
+            if (!requires_validation(element)) return std::nullopt;
             auto validate_elements = [&](auto const* container, std::string_view name) -> std::optional<std::string> {
-                if (!container) return type_mismatch(name);
+                if (!container) return type_mismatch(value, name);
                 if (!*container) return std::nullopt;
                 std::size_t index = 0;
                 for (auto const& item : (*container)->values) {
-                    if (auto error = validate_enum_parameter(item, element)) {
+                    if (auto error = validate_collection_parameter(item, element, types)) {
                         return std::string(name) + " element [" + std::to_string(index) + "] - " + *error;
                     }
                     ++index;
@@ -270,27 +282,43 @@ private:
             }
             if (auto const* facts = std::get_if<FactList>(&value)) {
                 if (facts->facts.empty()) return std::nullopt;
-                return "List of fact references cannot supply declared enum elements";
+                if (types == CollectionTypes::NamedEnums) {
+                    return "List of fact references cannot supply declared enum elements";
+                }
+                if (element.base_type == FT_Unknown) return std::nullopt;
+                if (element.base_type != FT_Object)
+                    return "List of fact references cannot supply elements of type '" +
+                           field_type_name(element.base_type) + "'";
+                if (element.custom_type.empty() || parse_field_type(element.custom_type) == FT_Object)
+                    return std::nullopt;
+                for (std::size_t i = 0; i < facts->facts.size(); ++i) {
+                    auto const* fact = facts->facts[i];
+                    if (!fact || fact->type != element.custom_type) {
+                        return "List element [" + std::to_string(i) + "] - expected fact '" +
+                               element.custom_type + "', got '" + (fact ? fact->type : "nil") + "'";
+                    }
+                }
+                return std::nullopt;
             }
             return validate_elements(std::get_if<std::shared_ptr<TypedList>>(&value), "List");
         }
 
         if (kind != FT_Map || arguments.size() != 2) return std::nullopt;
-        bool const check_keys = arguments[0].contains_named_enum();
-        bool const check_values = arguments[1].contains_named_enum();
+        bool const check_keys = requires_validation(arguments[0]);
+        bool const check_values = requires_validation(arguments[1]);
         if (!check_keys && !check_values) return std::nullopt;
         auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&value);
-        if (!map) return type_mismatch("Map");
+        if (!map) return type_mismatch(value, "Map");
         if (!*map) return std::nullopt;
         std::size_t index = 0;
         for (auto const& [key, mapped] : (*map)->entries) {
             if (check_keys) {
-                if (auto error = validate_enum_parameter(key, arguments[0])) {
+                if (auto error = validate_collection_parameter(key, arguments[0], types)) {
                     return "Map key [" + std::to_string(index) + "] - " + *error;
                 }
             }
             if (check_values) {
-                if (auto error = validate_enum_parameter(mapped, arguments[1])) {
+                if (auto error = validate_collection_parameter(mapped, arguments[1], types)) {
                     return "Map value [" + std::to_string(index) + "] - " + *error;
                 }
             }

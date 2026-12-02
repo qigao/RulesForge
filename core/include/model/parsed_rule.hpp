@@ -25,6 +25,7 @@ struct ParsedAccumulate {
   std::unique_ptr<ParsedPattern> source_pattern;
   std::string function;
   std::optional<rulesforge::ScalarArgument> argument;
+  std::string collect_element_type;
   ParsedAccumulate();
   ParsedAccumulate(ParsedAccumulate const &other);
   ParsedAccumulate(ParsedAccumulate &&) = default;
@@ -116,7 +117,6 @@ struct ParsedQuery {
 struct ParsedRule {
   SourcePosition pos;
   std::string name;
-  std::map<std::string, std::string> annotations;
   int salience = 0;
   bool no_loop = false;
   bool lock_on_active = false; // P1 FIX: lock-on-active attribute

@@ -60,11 +60,11 @@ suite("Collection predicates") {
             query ListContains() returns ($b: Bag) $b: Bag(names contains "a") end
             query SetContains() returns ($b: Bag) $b: Bag(counts contains 3) end
             query MapKey() returns ($b: Bag) $b: Bag(lookup containsKey "a") end
-            query ListAbsent() returns ($b: Bag) $b: Bag(names not contains "a") end
-            query SetAbsent() returns ($b: Bag) $b: Bag(counts not contains 3) end
-            query KeyAbsent() returns ($b: Bag) $b: Bag(lookup not containsKey "a") end
-            query Member() returns ($b: Bag, $p: Probe) $b: Bag(id == 1) $p: Probe(label memberOf $b.names) end
-            query NotMember() returns ($b: Bag, $p: Probe) $b: Bag(id == 1) $p: Probe(amount not memberOf $b.counts) end
+            query ListAbsent() returns ($b: Bag) $b: Bag(!(names contains "a")) end
+            query SetAbsent() returns ($b: Bag) $b: Bag(!(counts contains 3)) end
+            query KeyAbsent() returns ($b: Bag) $b: Bag(!(lookup containsKey "a")) end
+            query Member() returns ($b: Bag, $p: Probe) $b: Bag(id == 1) $p: Probe($b.names contains label) end
+            query NotMember() returns ($b: Bag, $p: Probe) $b: Bag(id == 1) $p: Probe(!($b.counts contains amount)) end
             query BoundKey() returns ($p: Probe, $b: Bag) $p: Probe(amount == 3) $b: Bag(lookup containsKey $p.label) end
         )");
 

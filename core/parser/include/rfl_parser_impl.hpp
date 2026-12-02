@@ -23,6 +23,7 @@ struct RflParserContext {
 
   // Temporaries for pattern construction
   ParsedPattern current_pattern;
+  bool in_pattern_constraints = false;
   // Typed expression bodies, indexed by synthetic Lemon body tokens.
   std::vector<rulesforge::ParsedEval> eval_bodies;
   std::vector<ParsedConstraint> comparison_operands;
@@ -39,7 +40,6 @@ struct RflParserContext {
   ParsedQuery current_query;
 
   // Pending annotations — moved to current_rule or current_decl on reduction
-  std::map<std::string, std::string> pending_annotations;
 
   // Signals the driver to stop feeding tokens after a fatal parser error.
   bool failed = false;

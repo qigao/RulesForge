@@ -122,13 +122,13 @@ end
 rule "Validate - Check Item Inventory"
     salience 100
     when
-        $item: OrderItem($orderId: orderId, $prodId: productId, $qty: quantity)
+        $item: OrderItem($orderId: orderId && $prodId: productId && $qty: quantity)
         $totalAvailable: Number() from accumulate(
-            Inventory(productId == $prodId, $avail: quantityAvailable, $reserved: quantityReserved),
+            Inventory(productId == $prodId && $avail: quantityAvailable && $reserved: quantityReserved),
             sum($avail - $reserved)
         )
         eval($totalAvailable.intValue < $qty)
-        not OrderValidation(orderId == $orderId, isValid == false)
+        not OrderValidation(orderId == $orderId && isValid == false)
     then
         insert OrderValidation {
             orderId = $item.orderId,
@@ -143,8 +143,8 @@ rule "Validate - Order Passes"
     when
         OrderItem($orderId: orderId)
         $order: Order(orderId == $orderId)
-        not OrderValidation(orderId == $orderId, isValid == false)
-        not OrderValidation(orderId == $orderId, isValid == true)
+        not OrderValidation(orderId == $orderId && isValid == false)
+        not OrderValidation(orderId == $orderId && isValid == true)
     then
         insert OrderValidation {
             orderId = $order.orderId,
@@ -160,9 +160,9 @@ end
 rule "Discount - Bulk Order Item"
     salience 80
     when
-        $item: OrderItem($itemId: itemId, $orderId: orderId, quantity >= 10, $price: unitPrice, $qty: quantity)
-        OrderValidation(orderId == $orderId, isValid == true)
-        not ItemDiscount(itemId == $itemId, discountType == "BULK")
+        $item: OrderItem($itemId: itemId && $orderId: orderId && quantity >= 10 && $price: unitPrice && $qty: quantity)
+        OrderValidation(orderId == $orderId && isValid == true)
+        not ItemDiscount(itemId == $itemId && discountType == "BULK")
     then
         insert ItemDiscount {
             itemId = $item.itemId,
@@ -176,10 +176,10 @@ end
 rule "Discount - Category Promotion"
     salience 80
     when
-        $item: OrderItem($itemId: itemId, $orderId: orderId, $cat: category, $price: unitPrice, $qty: quantity)
-        $promo: Promotion(validCategory == $cat, active == true, discountType == "percent")
-        OrderValidation(orderId == $orderId, isValid == true)
-        not ItemDiscount(itemId == $itemId, discountType == "PROMO")
+        $item: OrderItem($itemId: itemId && $orderId: orderId && $cat: category && $price: unitPrice && $qty: quantity)
+        $promo: Promotion(validCategory == $cat && active == true && discountType == "percent")
+        OrderValidation(orderId == $orderId && isValid == true)
+        not ItemDiscount(itemId == $itemId && discountType == "PROMO")
     then
         insert ItemDiscount {
             itemId = $item.itemId,
@@ -199,13 +199,13 @@ end
 rule "Discount - Platinum Customer"
     salience 75
     when
-        $order: Order($orderId: orderId, customerTier == "platinum")
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && customerTier == "platinum")
+        OrderValidation(orderId == $orderId && isValid == true)
         $subtotal: Number() from accumulate(
-            OrderItem(orderId == $orderId, $price: unitPrice, $qty: quantity),
+            OrderItem(orderId == $orderId && $price: unitPrice && $qty: quantity),
             sum($price * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "LOYALTY")
+        not OrderDiscount(orderId == $orderId && discountType == "LOYALTY")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -218,13 +218,13 @@ end
 rule "Discount - Gold Customer"
     salience 75
     when
-        $order: Order($orderId: orderId, customerTier == "gold")
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && customerTier == "gold")
+        OrderValidation(orderId == $orderId && isValid == true)
         $subtotal: Number() from accumulate(
-            OrderItem(orderId == $orderId, $price: unitPrice, $qty: quantity),
+            OrderItem(orderId == $orderId && $price: unitPrice && $qty: quantity),
             sum($price * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "LOYALTY")
+        not OrderDiscount(orderId == $orderId && discountType == "LOYALTY")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -237,13 +237,13 @@ end
 rule "Discount - Silver Customer"
     salience 75
     when
-        $order: Order($orderId: orderId, customerTier == "silver")
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && customerTier == "silver")
+        OrderValidation(orderId == $orderId && isValid == true)
         $subtotal: Number() from accumulate(
-            OrderItem(orderId == $orderId, $price: unitPrice, $qty: quantity),
+            OrderItem(orderId == $orderId && $price: unitPrice && $qty: quantity),
             sum($price * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "LOYALTY")
+        not OrderDiscount(orderId == $orderId && discountType == "LOYALTY")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -261,13 +261,13 @@ rule "Shipping - Free Ground Over $75"
     salience 70
     activation-group "shipping-cost"
     when
-        $order: Order($orderId: orderId, shippingCountry == "US", expressShipping == false)
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && shippingCountry == "US" && expressShipping == false)
+        OrderValidation(orderId == $orderId && isValid == true)
         $subtotal: Number(doubleValue >= 75) from accumulate(
-            OrderItem(orderId == $orderId, $price: unitPrice, $qty: quantity),
+            OrderItem(orderId == $orderId && $price: unitPrice && $qty: quantity),
             sum($price * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "FREE_SHIPPING")
+        not OrderDiscount(orderId == $orderId && discountType == "FREE_SHIPPING")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -281,13 +281,13 @@ rule "Shipping - Express Domestic"
     salience 70
     activation-group "shipping-cost"
     when
-        $order: Order($orderId: orderId, shippingCountry == "US", expressShipping == true)
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && shippingCountry == "US" && expressShipping == true)
+        OrderValidation(orderId == $orderId && isValid == true)
         $totalWeight: Number() from accumulate(
-            OrderItem(orderId == $orderId, $w: weight, $qty: quantity),
+            OrderItem(orderId == $orderId && $w: weight && $qty: quantity),
             sum($w * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "SHIPPING_CALC")
+        not OrderDiscount(orderId == $orderId && discountType == "SHIPPING_CALC")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -301,14 +301,14 @@ rule "Shipping - Standard Domestic"
     salience 65
     activation-group "shipping-cost"
     when
-        $order: Order($orderId: orderId, shippingCountry == "US")
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && shippingCountry == "US")
+        OrderValidation(orderId == $orderId && isValid == true)
         $totalWeight: Number() from accumulate(
-            OrderItem(orderId == $orderId, $w: weight, $qty: quantity),
+            OrderItem(orderId == $orderId && $w: weight && $qty: quantity),
             sum($w * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "FREE_SHIPPING")
-        not OrderDiscount(orderId == $orderId, discountType == "SHIPPING_CALC")
+        not OrderDiscount(orderId == $orderId && discountType == "FREE_SHIPPING")
+        not OrderDiscount(orderId == $orderId && discountType == "SHIPPING_CALC")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -322,13 +322,13 @@ rule "Shipping - International"
     salience 70
     activation-group "shipping-cost"
     when
-        $order: Order($orderId: orderId, shippingCountry != "US")
-        OrderValidation(orderId == $orderId, isValid == true)
+        $order: Order($orderId: orderId && shippingCountry != "US")
+        OrderValidation(orderId == $orderId && isValid == true)
         $totalWeight: Number() from accumulate(
-            OrderItem(orderId == $orderId, $w: weight, $qty: quantity),
+            OrderItem(orderId == $orderId && $w: weight && $qty: quantity),
             sum($w * $qty)
         )
-        not OrderDiscount(orderId == $orderId, discountType == "SHIPPING_CALC")
+        not OrderDiscount(orderId == $orderId && discountType == "SHIPPING_CALC")
     then
         insert OrderDiscount {
             orderId = $order.orderId,
@@ -346,21 +346,21 @@ rule "Calculate Final Pricing"
     salience 60
     when
         $order: Order($orderId: orderId)
-        OrderValidation(orderId == $orderId, isValid == true)
+        OrderValidation(orderId == $orderId && isValid == true)
         $subtotal: Number() from accumulate(
-            OrderItem(orderId == $orderId, $price: unitPrice, $qty: quantity),
+            OrderItem(orderId == $orderId && $price: unitPrice && $qty: quantity),
             sum($price * $qty)
         )
         $itemDiscounts: Number() from accumulate(
-            ItemDiscount(orderId == $orderId, $amt: discountAmount),
+            ItemDiscount(orderId == $orderId && $amt: discountAmount),
             sum($amt)
         )
         $orderDiscounts: Number() from accumulate(
-            OrderDiscount(orderId == $orderId, discountType != "SHIPPING_CALC", $amt: discountAmount),
+            OrderDiscount(orderId == $orderId && discountType != "SHIPPING_CALC" && $amt: discountAmount),
             sum($amt)
         )
         $shippingCost: Number() from accumulate(
-            OrderDiscount(orderId == $orderId, discountType == "SHIPPING_CALC", $amt: discountAmount),
+            OrderDiscount(orderId == $orderId && discountType == "SHIPPING_CALC" && $amt: discountAmount),
             sum($amt)
         )
         not PricingResult(orderId == $orderId)
@@ -383,12 +383,12 @@ end
 rule "Fulfillment - Same State Warehouse"
     salience 50
     when
-        $order: Order($orderId: orderId, $state: shippingState, expressShipping == false)
-        $item: OrderItem(orderId == $orderId, $itemId: itemId, $prodId: productId, $qty: quantity)
-        OrderValidation(orderId == $orderId, isValid == true)
-        $warehouse: Warehouse($whId: warehouseId, state == $state)
-        $inv: Inventory(warehouseId == $whId, productId == $prodId, quantityAvailable >= $qty)
-        not FulfillmentPlan(orderId == $orderId, itemId == $itemId)
+        $order: Order($orderId: orderId && $state: shippingState && expressShipping == false)
+        $item: OrderItem(orderId == $orderId && $itemId: itemId && $prodId: productId && $qty: quantity)
+        OrderValidation(orderId == $orderId && isValid == true)
+        $warehouse: Warehouse($whId: warehouseId && state == $state)
+        $inv: Inventory(warehouseId == $whId && productId == $prodId && quantityAvailable >= $qty)
+        not FulfillmentPlan(orderId == $orderId && itemId == $itemId)
     then
         insert FulfillmentPlan {
             orderId = $order.orderId,
@@ -404,11 +404,11 @@ rule "Fulfillment - Any Available Warehouse"
     salience 40
     when
         $order: Order($orderId: orderId)
-        $item: OrderItem(orderId == $orderId, $itemId: itemId, $prodId: productId, $qty: quantity)
-        OrderValidation(orderId == $orderId, isValid == true)
+        $item: OrderItem(orderId == $orderId && $itemId: itemId && $prodId: productId && $qty: quantity)
+        OrderValidation(orderId == $orderId && isValid == true)
         $warehouse: Warehouse($whId: warehouseId)
-        $inv: Inventory(warehouseId == $whId, productId == $prodId, quantityAvailable >= $qty)
-        not FulfillmentPlan(orderId == $orderId, itemId == $itemId)
+        $inv: Inventory(warehouseId == $whId && productId == $prodId && quantityAvailable >= $qty)
+        not FulfillmentPlan(orderId == $orderId && itemId == $itemId)
     then
         insert FulfillmentPlan {
             orderId = $order.orderId,
@@ -427,9 +427,9 @@ end
 rule "Alert - Low Stock"
     salience 30
     when
-        $inv: Inventory($whId: warehouseId, $prodId: productId, $avail: quantityAvailable, $reorder: reorderPoint)
+        $inv: Inventory($whId: warehouseId && $prodId: productId && $avail: quantityAvailable && $reorder: reorderPoint)
         eval($avail <= $reorder && $avail > 0)
-        not InventoryAlert(warehouseId == $whId, productId == $prodId, alertType == "LOW_STOCK")
+        not InventoryAlert(warehouseId == $whId && productId == $prodId && alertType == "LOW_STOCK")
     then
         insert InventoryAlert {
             warehouseId = $inv.warehouseId,
@@ -443,8 +443,8 @@ end
 rule "Alert - Out of Stock"
     salience 30
     when
-        $inv: Inventory($whId: warehouseId, $prodId: productId, quantityAvailable == 0)
-        not InventoryAlert(warehouseId == $whId, productId == $prodId, alertType == "OUT_OF_STOCK")
+        $inv: Inventory($whId: warehouseId && $prodId: productId && quantityAvailable == 0)
+        not InventoryAlert(warehouseId == $whId && productId == $prodId && alertType == "OUT_OF_STOCK")
     then
         insert InventoryAlert {
             warehouseId = $inv.warehouseId,
@@ -463,11 +463,11 @@ rule "Status - Order Confirmed"
     salience 20
     when
         $order: Order($orderId: orderId)
-        OrderValidation(orderId == $orderId, isValid == true)
+        OrderValidation(orderId == $orderId && isValid == true)
         PricingResult(orderId == $orderId)
         forall(
             $item: OrderItem(orderId == $orderId)
-            FulfillmentPlan(orderId == $orderId, itemId == $item.itemId)
+            FulfillmentPlan(orderId == $orderId && itemId == $item.itemId)
         )
         not OrderStatus(orderId == $orderId)
     then
@@ -482,7 +482,7 @@ rule "Status - Order Failed Validation"
     salience 20
     when
         $order: Order($orderId: orderId)
-        $validation: OrderValidation(orderId == $orderId, isValid == false)
+        $validation: OrderValidation(orderId == $orderId && isValid == false)
         not OrderStatus(orderId == $orderId)
     then
         insert OrderStatus {

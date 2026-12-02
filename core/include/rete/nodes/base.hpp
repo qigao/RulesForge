@@ -175,6 +175,11 @@ public:
                                      PropagationType p_type) override;
   bool flush_pending(StatefulSession& session) override;
   void set_fact_type(std::string const& right_type) { right_fact_type_ = right_type; }
+  void set_predicate_tree(ConstraintNode const& tree) {
+    if (!predicate_tree_) predicate_tree_ = std::make_unique<ConstraintNode>(tree);
+    left_hash_key_.reset();
+    pure_single_eq_hash_ = false;
+  }
 
 protected:
   virtual bool condition_passes(size_t match_count) const = 0;
@@ -182,6 +187,7 @@ protected:
 
   // Immutable config (set at build time)
   std::vector<ParsedConstraint> join_constraints;
+  std::unique_ptr<ConstraintNode> predicate_tree_;
   rulesforge::LhsBindingLayout binding_layout_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates;
   std::optional<rulesforge::LhsFieldAccess> left_hash_key_;
@@ -232,7 +238,10 @@ public:
                       Fact* fact,
                       PropagationType p_type) override = 0;
   void set_fact_type(std::string const& right_type) { right_fact_type_ = right_type; }
-  bool is_unconstrained() const noexcept { return join_constraints_.empty(); }
+  void set_predicate_tree(ConstraintNode const& tree) {
+    if (!predicate_tree_) predicate_tree_ = std::make_unique<ConstraintNode>(tree);
+  }
+  bool is_unconstrained() const noexcept { return !predicate_tree_ && join_constraints_.empty(); }
 
 protected:
   using ChildMap = std::unordered_map<TokenWME const*,
@@ -251,6 +260,7 @@ protected:
 
   // Immutable config
   std::vector<ParsedConstraint> join_constraints_;
+  std::unique_ptr<ConstraintNode> predicate_tree_;
   rulesforge::LhsBindingLayout binding_layout_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
   std::string right_fact_type_;

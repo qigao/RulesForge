@@ -50,7 +50,7 @@ suite("Parser") {
             declare Item value: long name: String end
             rule "Operands" when
                 $a: Item()
-                $b: Item(value > $a.value-1, name == "$literal", value <= 9-2*3)
+                $b: Item(value > $a.value-1 && name == "$literal" && value <= 9-2*3)
             then halt end
         )");
         check(state.parsed_rules.size() == 1u);
@@ -145,7 +145,7 @@ suite("Parser") {
                 end
                 rule "Round Down Payment"
                 when
-                    $order : Order(quantity > 2, finalPrice > 0.01)
+                    $order : Order(quantity > 2 && finalPrice > 0.01)
                 then
                 end
             )";
@@ -541,6 +541,26 @@ suite("Parser") {
     }
 
     // ------------------------------------------------------------------
+    group("Canonical syntax") {
+        it("rejects legacy pattern, logical, temporal, and quoting aliases") {
+            for (auto const* condition : {
+                "Item", "Item(value > 1, value < 5)", "Item(value > 1 and value < 5)",
+                "Item(value > 1 or value < 5)", "Item(value not in (1, 2))",
+                "Item(value memberOf $items.values)", "Item(timestamp during $e.timestamp)",
+                "Item(name CONTAINS \"old\")", "Item(name == 'old')", "Item(name == \"bad\\'escape\")"
+            }) {
+                auto errors = parse_expect_errors(std::string("rule \"canonical\" when ") +
+                    condition + " then end", "canonical.rfl");
+                check(!errors.empty(), "%s", condition);
+            }
+            for (auto const* prefix : {"# legacy comment\n", "-- legacy comment\n", "@rule_hint "}) {
+                auto errors = parse_expect_errors(std::string(prefix) + "rule \"canonical\" when then end",
+                                                   "canonical.rfl");
+                check(!errors.empty(), "%s", prefix);
+            }
+        }
+    }
+
     group("Parameterized Query") {
         it("parses parameterized queries") {
             std::string drl = R"(
@@ -577,7 +597,7 @@ suite("Parser") {
                 when
                     $e1: LoginEvent()
                     $e2: LoginEvent(
-                        timestamp after $e1.timestamp,
+                        timestamp after $e1.timestamp &&
                         within 60s of $e1
                     )
                 then

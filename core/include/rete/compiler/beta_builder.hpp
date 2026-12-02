@@ -22,8 +22,8 @@ public:
   rulesforge::RhsBindingLayout get_rhs_bindings(std::vector<rulesforge::BindingId> const& declarations) const;
 
 private:
-  std::shared_ptr<ReteNode> create_node_for_pattern(ParsedPattern &pattern, int &pattern_depth);
-  std::shared_ptr<ReteNode> create_standard_node(int pattern_depth, std::string const &fact_type,
+  std::shared_ptr<ReteNode> create_node_for_pattern(ParsedPattern &pattern);
+  std::shared_ptr<ReteNode> create_standard_node(ConstraintNode const* predicate_tree, std::string const &fact_type,
                                                  std::vector<std::shared_ptr<ReteNode>> const &,
                                                  std::vector<ParsedConstraint> const &);
   std::shared_ptr<ReteNode> create_eval_node(ParsedPattern &);
@@ -32,10 +32,10 @@ private:
                                                    std::vector<std::shared_ptr<ReteNode>> const &,
                                                    std::vector<ParsedConstraint> const &);
   std::shared_ptr<ReteNode> create_unnest_node(ParsedPattern &, ParsedUnnest &);
-  std::shared_ptr<ReteNode> create_negative_node(ParsedPattern &, std::string const &fact_type,
+  std::shared_ptr<ReteNode> create_negative_node(ConstraintNode const*, std::string const &fact_type,
                                                  std::vector<std::shared_ptr<ReteNode>> const &,
                                                  std::vector<ParsedConstraint> const &);
-  std::shared_ptr<ReteNode> create_existential_node(ParsedPattern &, std::string const &fact_type,
+  std::shared_ptr<ReteNode> create_existential_node(ConstraintNode const*, std::string const &fact_type,
                                                     std::vector<std::shared_ptr<ReteNode>> const &,
                                                     std::vector<ParsedConstraint> const &);
 

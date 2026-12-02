@@ -365,7 +365,7 @@ suite("CAPI") {
                 "Side side; Code32 code; Code64 serial; }");
             std::string rfl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + "\"\nquery SellOrders() returns ($o: Order)\n$o : Order(side == Side.Sell, code == Code32.Max32,"
+                + "\"\nquery SellOrders() returns ($o: Order)\n$o : Order(side == Side.Sell && code == Code32.Max32 &&"
                   " serial == Code64.Max64)\nend\n"
                   "query BuyOrders() returns ($o: Order)\n$o : Order(side == Side.Buy)\nend\n";
 
@@ -460,7 +460,7 @@ suite("CAPI") {
                 "message Order { list<Side> history; set<Code> codes; map<string, Side> regions; }");
             std::string const rfl = std::string("import schema \"") + schema_path.generic_string()
                 + "\"\nquery MatchingOrders() returns ($o: Order)\n"
-                  "$o: Order(history[1] == Side.Sell, codes contains Code.Max64, regions[\"west\"] == Side.Sell)\n"
+                  "$o: Order(history[1] == Side.Sell && codes contains Code.Max64 && regions[\"west\"] == Side.Sell)\n"
                   "end\n";
 
             ruleforge_knowledge_base_t kb = nullptr;
@@ -639,7 +639,7 @@ end
                 + schema_path.generic_string()
                 + R"("
                     query FindCustomer() returns ($c: Customer)
-                        $c : Customer(age == 30, name == "Alice")
+                        $c : Customer(age == 30 && name == "Alice")
                     end
                 )";
             check_equal(ruleforge_kb_load_drl(kb, drl.c_str()), RULES_FORGE_OK);
@@ -698,7 +698,7 @@ end
                 "message Customer { int32 age; double score; string name; }");
             std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 query FindStreamCustomer() returns ($c: Customer)
-    $c : Customer(age == 30, name == "Alice")
+    $c : Customer(age == 30 && name == "Alice")
 end
 )";
             check_equal(ruleforge_kb_load_drl(kb, drl.c_str()), RULES_FORGE_OK);
@@ -965,13 +965,13 @@ end
                 + R"("
                     query FindScalar() returns ($s: ScalarFact)
                         $s : ScalarFact(
-                            trade_date == "2026-06-28",
-                            trade_time == "09:30:05.123",
-                            observed_at == "2026-06-28T09:30:05.123Z",
-                            latency == 5405250,
-                            price == "123.45",
-                            sequence == "123456789012345678901234567890",
-                            total == "USD 123.45",
+                            trade_date == "2026-06-28" &&
+                            trade_time == "09:30:05.123" &&
+                            observed_at == "2026-06-28T09:30:05.123Z" &&
+                            latency == 5405250 &&
+                            price == "123.45" &&
+                            sequence == "123456789012345678901234567890" &&
+                            total == "USD 123.45" &&
                             active == true
                         )
                     end
@@ -1212,7 +1212,7 @@ end
                 + schema_path.generic_string()
                 + R"("
                     query FindBinary() returns ($f: BinaryFact)
-                        $f : BinaryFact(a == 100, b == 200, c == 300)
+                        $f : BinaryFact(a == 100 && b == 200 && c == 300)
                     end
                 )";
             check_equal(ruleforge_kb_load_drl(kb, drl.c_str()), RULES_FORGE_OK);
@@ -1500,7 +1500,7 @@ end
                 + schema_path.generic_string()
                 + R"("
                     query FindOrder() returns ($o: Order)
-                        $o : Order(id == 2, side == Side.Sell, symbol == "WXYZ")
+                        $o : Order(id == 2 && side == Side.Sell && symbol == "WXYZ")
                     end
                 )";
             check_equal(ruleforge_kb_load_drl(kb, drl.c_str()), RULES_FORGE_OK);
@@ -1730,6 +1730,8 @@ end
             char const rfl[] = R"(
                 query Echo($n: long, $tags: List<String>) returns ($tags: List<String>, $n: long)
                 end
+                query Integers($items: List<int>) returns ($items: List<int>)
+                end
             )";
             check_equal(ruleforge_kb_load_drl(kb, rfl), RULES_FORGE_OK);
             ruleforge_stateful_session_t session = nullptr;
@@ -1746,6 +1748,9 @@ end
                 {nullptr, data_bind_value_get(input, "tags"), nullptr}
             };
             ruleforge_query_result_t result = nullptr;
+            check_equal(ruleforge_session_query(session, "Integers", arguments + 1, 1, &result),
+                        RULES_FORGE_ERROR_QUERY_FAILED);
+            check(result == nullptr);
             check_equal(ruleforge_session_query(session, "Echo", arguments, 2, &result), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(result), 1);
             check_equal(ruleforge_query_result_get_column_count(result), 2);

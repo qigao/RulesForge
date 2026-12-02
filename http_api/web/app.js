@@ -25,7 +25,7 @@ salience 20
 agenda-group "pricing"
 no-loop
 when
-    $o: Order(total >= 1000.0, status == OrderStatus.PAID)
+    $o: Order(total >= 1000.0 && status == OrderStatus.PAID)
 then
     if $o.total >= 5000.0 {
         update $o { tier = "PLATINUM" }
@@ -143,7 +143,7 @@ end
         'offers.csv': `PACKAGE,com.example.offers
 DECLARE,Customer,"name: String, balance: double"
 DECLARE,Offer,"message: String"
-,CONDITION: Customer(balance > $1),"ACTION: insert Offer { message = '$1' }"
+,CONDITION: Customer(balance > $1),"ACTION: insert Offer { message = ""$1"" }"
 Gold Offer,5000,GoldTierApproved
 Silver Offer,1000,SilverTierApproved
 `
@@ -650,7 +650,7 @@ Silver Offer,1000,SilverTierApproved
     addFile('.schema', 'schema NewSchema [id(2), version(1), byte_order(little)];\n\nmessage Record {\n    int64 id;\n    string name;\n}\n')
   );
   els.addCsvBtn.addEventListener('click', () =>
-    addFile('.csv', 'PACKAGE,com.example.dt\nDECLARE,Item,"value: int"\nDECLARE,Alert,"msg: String"\n,CONDITION: Item(value > $1),"ACTION: insert Alert { msg = \'$1\' }"\nRule1,10,Triggered\n')
+    addFile('.csv', 'PACKAGE,com.example.dt\nDECLARE,Item,"value: int"\nDECLARE,Alert,"msg: String"\n,CONDITION: Item(value > $1),"ACTION: insert Alert { msg = ""$1"" }"\nRule1,10,Triggered\n')
   );
 
   window.addEventListener('keydown', (ev) => {

@@ -29,7 +29,7 @@ salience 100
 when
     $reading: Reading(processed == false)
     $asset: Asset(cell == $reading.cell)
-    $plan: MaintenancePlan(cell == $reading.cell, pending == false)
+    $plan: MaintenancePlan(cell == $reading.cell && pending == false)
 then
     update $plan { pending = true }
     call "signal.analyze"($reading.waveform, $asset.model) into $metrics
@@ -44,8 +44,8 @@ end
 // This is one explicit cell window, not an implicit per-key partitioned window.
 rule "Warm up press-7"
 when
-    $request: ReviewRequest(cell == "press-7", done == false)
-    $plan: MaintenancePlan(cell == "press-7", pending == false)
+    $request: ReviewRequest(cell == "press-7" && done == false)
+    $plan: MaintenancePlan(cell == "press-7" && pending == false)
     $count: WindowCount(result < 3) from accumulate(
         Observation(cell == "press-7") over window:length(4), count()
     )
@@ -60,9 +60,9 @@ end
 
 rule "Optimize maintenance for press-7"
 when
-    $request: ReviewRequest(cell == "press-7", done == false)
+    $request: ReviewRequest(cell == "press-7" && done == false)
     $asset: Asset(cell == "press-7")
-    $plan: MaintenancePlan(cell == "press-7", pending == false)
+    $plan: MaintenancePlan(cell == "press-7" && pending == false)
     $permit: InspectionPermit(cell == "press-7")
     $count: WindowCount(result >= 3) from accumulate(
         Observation(cell == "press-7") over window:length(4), count()

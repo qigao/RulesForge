@@ -21,10 +21,9 @@ Token Lexer::next() {
             digits = [0-9]+;
             num = (digits ("." [0-9]*)? | "." digits) ([eE] [+-]? digits)?;
             dq = "\"" ([^"\\\x00] | "\\" [^\x00])* "\"";
-            sq = "'" ([^'\\\x00] | "\\" [^\x00])* "'";
             [ \t\r\n]+ { emit(Lexeme::End); continue; }
             num { return emit(Lexeme::Number); }
-            dq | sq { return emit(Lexeme::String); }
+            dq { return emit(Lexeme::String); }
             "$" id { return emit(Lexeme::Variable); }
             id { return emit(Lexeme::Identifier); }
             "+" { return emit(Lexeme::Plus); }

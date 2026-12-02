@@ -66,13 +66,11 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_CONTAINS:         return TOK_CONTAINS;
         case TokenType::TK_HAS_FLAG:         return TOK_HAS_FLAG;
         case TokenType::TK_MATCHES:          return TOK_MATCHES;
-        case TokenType::TK_MEMBER_OF:        return TOK_MEMBER_OF;
         case TokenType::TK_AFTER:            return TOK_AFTER;
         case TokenType::TK_BEFORE:           return TOK_BEFORE;
         case TokenType::TK_WITHIN:           return TOK_WITHIN;
         case TokenType::TK_OF:               return TOK_OF;
         case TokenType::TK_COINCIDES:        return TOK_COINCIDES;
-        case TokenType::TK_DURING:           return TOK_DURING;
         case TokenType::TK_OVER:             return TOK_OVER;
         case TokenType::TK_WINDOW:           return TOK_WINDOW;
         case TokenType::TK_TIME:             return TOK_TIME;
@@ -92,16 +90,12 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_LBRACKET:         return TOK_LBRACKET;
         case TokenType::TK_RBRACKET:         return TOK_RBRACKET;
         case TokenType::TK_COLON:            return TOK_COLON;
-        case TokenType::TK_COLON_EQ:         return TOK_COLON; // not used in grammar
         case TokenType::TK_COMMA:            return TOK_COMMA;
         case TokenType::TK_DOT:              return TOK_DOT;
         case TokenType::TK_DOTSTAR:          return TOK_DOTSTAR;
-        case TokenType::TK_AT:               return TOK_AT;
-        case TokenType::TK_DOLLAR:           return TOK_VARIABLE; // not used directly in grammar
-        case TokenType::TK_HASH:             return TOK_IDENTIFIER; // not used directly in grammar
-        // Action-only tokens have no Lemon terminal after removing modify.
-        case TokenType::TK_PLUS:
-        case TokenType::TK_MINUS:
+        case TokenType::TK_PLUS:            return TOK_PLUS;
+        case TokenType::TK_MINUS:           return TOK_MINUS;
+        // Operators parsed by the scalar or action grammar.
         case TokenType::TK_STAR:
         case TokenType::TK_SLASH:
         case TokenType::TK_LBRACE:
@@ -130,7 +124,7 @@ bool is_comparison(TokenType type) {
         case TokenType::TK_CONTAINS: case TokenType::TK_CONTAINS_KEY:
         case TokenType::TK_MATCHES: case TokenType::TK_STARTS_WITH:
         case TokenType::TK_ENDS_WITH: case TokenType::TK_LENGTH_IS:
-        case TokenType::TK_MEMBER_OF: return true;
+        return true;
         default: return false;
     }
 }
@@ -147,7 +141,7 @@ bool ends_operand(TokenType type) {
 
 ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size_t& position) {
     ParsedConstraint operand;
-    auto syntax = Descriptor::parse_tokens(tokens, position);
+    auto syntax = Descriptor::parse_tokens(tokens, position, Descriptor::Scope::PredicateOperand);
     if (tokens[position].type != TokenType::TK_EOF)
         throw std::invalid_argument("Unexpected token after comparison operand");
     auto& root = syntax.nodes[syntax.root];
@@ -198,8 +192,7 @@ parser_state rfl_parse_lemon(std::string_view input,
     RflLexer lexer(input, source_name);
     void* parser = RflParseAlloc(malloc, &ctx);
 
-    // Only rule/query conditions admit comparison operands. In declarations,
-    // LT/GT remain generic-type delimiters owned by the Lemon grammar.
+    // Distinguish query declarations from calls in the LHS.
     bool in_conditions = false;
     bool reading_query_returns = false;
     bool reading_query_arguments = false;
@@ -297,7 +290,7 @@ parser_state rfl_parse_lemon(std::string_view input,
         RflLemonToken ltok{tok.text.data(), tok.text.size(), tok.line, tok.column, 0};
         RflParse(parser, lemon_id, ltok);
 
-        if (in_conditions && is_comparison(tok.type) && !ctx.failed) {
+        if (ctx.in_pattern_constraints && is_comparison(tok.type) && !ctx.failed) {
             std::vector<RflToken> operand;
             std::vector<TokenType> closing;
             size_t bytes = 0;

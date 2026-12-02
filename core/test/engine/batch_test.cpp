@@ -20,7 +20,7 @@ std::unique_ptr<StatefulSession> create_test_session() {
         end
         rule "Find High Earners"
         when
-            $p : Person(age > 25, salary > 50000.0)
+            $p : Person(age > 25 && salary > 50000.0)
         then
             insert HighEarner { name = $p.name }
         end
@@ -157,7 +157,7 @@ std::unique_ptr<StatefulSession> staged_plan_session(double margin) {
         when Request() $plan: Plan(stage == "NEW")
         then update $plan { stage = "SCORED" } end
         rule "Reject" salience 600
-        when $plan: Plan(stage == "SCORED", margin < 0.0)
+        when $plan: Plan(stage == "SCORED" && margin < 0.0)
         then update $plan { stage = "REJECTED" } end
         rule "Accept" salience 500
         when $plan: Plan(stage == "SCORED")
@@ -219,7 +219,7 @@ suite("Agenda selection after each RHS commit") {
         std::string drl = "declare Item value: int end\ndeclare Hit bucket: int end\n";
         for (int i = 0; i < 20; ++i) {
             drl += "rule \"Bucket_" + std::to_string(i) + "\" when Item(value >= "
-                + std::to_string(i * 10) + ", value < " + std::to_string((i + 1) * 10)
+                + std::to_string(i * 10) + " && value < " + std::to_string((i + 1) * 10)
                 + ") then insert Hit { bucket = " + std::to_string(i) + " } end\n";
         }
         drl += "query Hits() returns ($h: Hit) $h: Hit() end\n";
@@ -290,7 +290,7 @@ suite("Agenda selection after each RHS commit") {
             drl += "rule \"Eq_" + std::to_string(i) + "\" when Evt(code == " + std::to_string(i * 10)
                 + ") then insert Out { tag = \"eq_" + std::to_string(i) + "\" } end\n";
             drl += "rule \"Rng_" + std::to_string(i) + "\" when Evt(score >= " + std::to_string(i * 5)
-                + ", score < " + std::to_string(i * 5 + 10)
+                + " && score < " + std::to_string(i * 5 + 10)
                 + ") then insert Out { tag = \"rng_" + std::to_string(i) + "\" } end\n";
         }
         drl += "query Outs() returns ($o: Out) $o: Out() end\n";

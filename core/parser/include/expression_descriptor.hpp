@@ -69,7 +69,7 @@ public:
     // Parse one expression prefix from the original RFL tokens. consumed is the
     // raw token index of the first unconsumed token, including on syntax failure.
     // The caller owns the surrounding grammar and requires its delimiter.
-    enum class Scope { Lexical, CandidateFields };
+    enum class Scope { Lexical, CandidateFields, PredicateOperand };
     static ScalarSyntax parse_tokens(std::span<RflToken const> tokens, size_t& consumed,
                                      Scope scope = Scope::Lexical);
     static ScalarArgument lower_argument(ScalarSyntax syntax);

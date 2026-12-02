@@ -19,7 +19,7 @@ salience 100
 when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
-    SecurityReport(build == $review.build, critical > 0)
+    SecurityReport(build == $review.build && critical > 0)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "BLOCK", reason = "critical-vulnerability", target = $review.environment, metric = $assessment.risk }
@@ -31,7 +31,7 @@ when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
     $env: Environment(id == $review.environment)
-    SecurityReport(build == $review.build, high > $env.maxHigh)
+    SecurityReport(build == $review.build && high > $env.maxHigh)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "BLOCK", reason = "high-vulnerability-budget", target = $review.environment, metric = $assessment.risk }
@@ -42,7 +42,7 @@ salience 80
 when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
-    TestReport(build == $review.build, passed == false)
+    TestReport(build == $review.build && passed == false)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "BLOCK", reason = "tests-failed", target = $review.environment, metric = $assessment.risk }
@@ -54,7 +54,7 @@ when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
     $env: Environment(id == $review.environment)
-    TestReport(build == $review.build, coverage < $env.minCoverage)
+    TestReport(build == $review.build && coverage < $env.minCoverage)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "BLOCK", reason = "coverage-below-policy", target = $review.environment, metric = $assessment.risk }
@@ -65,7 +65,7 @@ salience 60
 when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
-    Environment(id == $review.environment, frozen == true)
+    Environment(id == $review.environment && frozen == true)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "DEFER", reason = "deployment-freeze", target = $review.environment, metric = $assessment.risk }
@@ -88,7 +88,7 @@ salience 40
 when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
-    Approval(build == $review.build, environment == $review.environment, approved == false)
+    Approval(build == $review.build && environment == $review.environment && approved == false)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "WAIT", reason = "approval-pending", target = $review.environment, metric = $assessment.risk }
@@ -99,7 +99,7 @@ salience 30
 when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
-    not Approval(build == $review.build, environment == $review.environment)
+    not Approval(build == $review.build && environment == $review.environment)
     not Decision(id == $review.id)
 then
     insert Decision { id = $review.id, action = "WAIT", reason = "approval-missing", target = $review.environment, metric = $assessment.risk }
@@ -109,10 +109,10 @@ rule "Approve a qualified release"
 when
     $review: Review(assessed == true)
     $assessment: Assessment(review == $review.id)
-    $env: Environment(id == $review.environment, frozen == false)
-    TestReport(build == $review.build, passed == true, coverage >= $env.minCoverage)
-    SecurityReport(build == $review.build, critical == 0, high <= $env.maxHigh)
-    Approval(build == $review.build, environment == $review.environment, approved == true)
+    $env: Environment(id == $review.environment && frozen == false)
+    TestReport(build == $review.build && passed == true && coverage >= $env.minCoverage)
+    SecurityReport(build == $review.build && critical == 0 && high <= $env.maxHigh)
+    Approval(build == $review.build && environment == $review.environment && approved == true)
     eval($assessment.risk <= $env.maxRisk)
     not Decision(id == $review.id)
 then

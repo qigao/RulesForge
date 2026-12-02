@@ -56,8 +56,8 @@ suite("RflFrontend") {
         )";
         auto valid = rulesforge::compile_rfl_frontend(declarations + R"(
             rule "Valid" when
-                $e: Event($ts: timestamp, $batch: batch)
-                Event(timestamp after $ts, within 1s of $e)
+                $e: Event($ts: timestamp && $batch: batch)
+                Event(timestamp after $ts && within 1s of $e)
                 $i: Item() from unnest($batch.rows)
             then halt end
         )", "access.rfl");
@@ -88,7 +88,7 @@ suite("RflFrontend") {
         )";
         auto valid = rulesforge::compile_rfl_frontend(declarations + R"(
             rule "Paths" when
-                $a: Item(detail.amount > 0, rows[0].amount > 0, scores["priority"] > 0)
+                $a: Item(detail.amount > 0 && rows[0].amount > 0 && scores["priority"] > 0)
                 $b: Item(detail.amount > $a.rows[-1].amount)
                 eval($a.detail.amount > $b.detail.amount - 1)
                 $total: Number() from accumulate($p: Item(), sum($p.rows[0].amount))
@@ -402,7 +402,7 @@ end
 
 rule "HighValuePaid"
 when
-    $o: Order(total > 500.0, status == OrderStatus.PAID)
+    $o: Order(total > 500.0 && status == OrderStatus.PAID)
 then
     insert Alert { message = "vip" }
 end
@@ -554,7 +554,7 @@ end
             "PACKAGE,com.example.dt\n"
             "DECLARE,Customer,\"name: String, balance: double\"\n"
             "DECLARE,Offer,\"message: String\"\n"
-            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "High Balance Offer,5000,Approved\n";
 
         auto res = rulesforge::compile_decision_table_frontend(csv, "offers.csv");

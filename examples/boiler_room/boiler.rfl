@@ -83,17 +83,17 @@ salience 100
 when
     $request: ReviewStats() $state: PumpState() $window: WindowEvidence()
     $clock: Clock() $policy: WindowPolicy()
-    $count: CountResult(result > 0) from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch), count())
-    $high: CountResult() from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch, risk >= $policy.elevatedRisk), count())
-    $recentCount: CountResult() from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch, tick > $clock.split), count())
-    $priorCount: CountResult() from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch, tick <= $clock.split), count())
-    $total: Number() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), sum($sample.risk))
-    $peak: PeakResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), max($sample.risk))
-    $recent: Number() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch, tick > $clock.split), sum($sample.risk))
-    $prior: Number() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch, tick <= $clock.split), sum($sample.risk))
+    $count: CountResult(result > 0) from accumulate(RiskSample(valid == true && epoch == $state.lastEpoch), count())
+    $high: CountResult() from accumulate(RiskSample(valid == true && epoch == $state.lastEpoch && risk >= $policy.elevatedRisk), count())
+    $recentCount: CountResult() from accumulate(RiskSample(valid == true && epoch == $state.lastEpoch && tick > $clock.split), count())
+    $priorCount: CountResult() from accumulate(RiskSample(valid == true && epoch == $state.lastEpoch && tick <= $clock.split), count())
+    $total: Number() from accumulate($sample: RiskSample(valid == true && epoch == $state.lastEpoch), sum($sample.risk))
+    $peak: PeakResult() from accumulate($sample: RiskSample(valid == true && epoch == $state.lastEpoch), max($sample.risk))
+    $recent: Number() from accumulate($sample: RiskSample(valid == true && epoch == $state.lastEpoch && tick > $clock.split), sum($sample.risk))
+    $prior: Number() from accumulate($sample: RiskSample(valid == true && epoch == $state.lastEpoch && tick <= $clock.split), sum($sample.risk))
     $break: TickResult() from accumulate($sample: RiskSample(epoch == $state.lastEpoch), max($sample.breakTick))
     $oldest: TickResult() from accumulate($sample: RiskSample(epoch == $state.lastEpoch), min($sample.tick))
-    $last: TickResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), max($sample.tick))
+    $last: TickResult() from accumulate($sample: RiskSample(valid == true && epoch == $state.lastEpoch), max($sample.tick))
 then
     call "window.summarize"($clock.tick, $count.result, $high.result, $recentCount.result, $priorCount.result,
         $total.doubleValue, $peak.result, $recent.doubleValue, $prior.doubleValue,
@@ -114,7 +114,7 @@ salience 90
 when
     $request: ReviewStats() $state: PumpState() $window: WindowEvidence()
     $clock: Clock() $policy: WindowPolicy()
-    not RiskSample(valid == true, epoch == $state.lastEpoch)
+    not RiskSample(valid == true && epoch == $state.lastEpoch)
 then
     call "window.summarize"($clock.tick, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, false, $policy.model) into $summary
     update $window { tick = $summary.tick, samples = $summary.samples, elevated = $summary.elevated,
@@ -203,51 +203,51 @@ salience 1100
 when
     $request: DispatchRequest() not DrainDispatch()
     $pump: PumpSnapshot(tick == $request.tick)
-    not WindowSnapshot(pump == $pump.pump, metrics.tick == $request.tick, metrics.ready == true)
-    not WindowAssessment(tick == $request.tick, pump == $pump.pump)
+    not WindowSnapshot(pump == $pump.pump && metrics.tick == $request.tick && metrics.ready == true)
+    not WindowAssessment(tick == $request.tick && pump == $pump.pump)
 then insert WindowAssessment { tick = $request.tick, pump = $pump.pump, level = "UNKNOWN" } end
 
 rule "Confirm continuous abnormal exposure"
 salience 1090
 when
     $request: DispatchRequest() not DrainDispatch() $policy: WindowPolicy()
-    $window: WindowSnapshot(metrics.tick == $request.tick, metrics.ready == true,
+    $window: WindowSnapshot(metrics.tick == $request.tick && metrics.ready == true &&
         metrics.continuousSeconds >= $policy.confirmedSeconds)
-    not WindowAssessment(tick == $request.tick, pump == $window.pump)
+    not WindowAssessment(tick == $request.tick && pump == $window.pump)
 then insert WindowAssessment { tick = $request.tick, pump = $window.pump, level = "CONFIRMED" } end
 
 rule "Retain substantial repeated abnormal exposure during recovery"
 salience 1089
 when
     $request: DispatchRequest() not DrainDispatch() $policy: WindowPolicy()
-    $window: WindowSnapshot(metrics.tick == $request.tick, metrics.ready == true,
-        metrics.elevated >= $policy.majoritySamples, metrics.mean >= $policy.confirmedMean)
-    not WindowAssessment(tick == $request.tick, pump == $window.pump)
+    $window: WindowSnapshot(metrics.tick == $request.tick && metrics.ready == true &&
+        metrics.elevated >= $policy.majoritySamples && metrics.mean >= $policy.confirmedMean)
+    not WindowAssessment(tick == $request.tick && pump == $window.pump)
 then insert WindowAssessment { tick = $request.tick, pump = $window.pump, level = "CONFIRMED" } end
 
 rule "Recognize a covered worsening trend before sustained exposure"
 salience 1080
 when
     $request: DispatchRequest() not DrainDispatch() $policy: WindowPolicy()
-    $window: WindowSnapshot(metrics.tick == $request.tick, metrics.ready == true, metrics.trendReady == true,
-        metrics.trendDelta >= $policy.trendDelta, metrics.recentMean >= $policy.trendMean)
-    not WindowAssessment(tick == $request.tick, pump == $window.pump)
+    $window: WindowSnapshot(metrics.tick == $request.tick && metrics.ready == true && metrics.trendReady == true &&
+        metrics.trendDelta >= $policy.trendDelta && metrics.recentMean >= $policy.trendMean)
+    not WindowAssessment(tick == $request.tick && pump == $window.pump)
 then insert WindowAssessment { tick = $request.tick, pump = $window.pump, level = "DEGRADING" } end
 
 rule "Observe an isolated peak without treating it as sustained failure"
 salience 1070
 when
     $request: DispatchRequest() not DrainDispatch() $policy: WindowPolicy()
-    $window: WindowSnapshot(metrics.tick == $request.tick, metrics.ready == true, metrics.peak >= $policy.watchPeak)
-    not WindowAssessment(tick == $request.tick, pump == $window.pump)
+    $window: WindowSnapshot(metrics.tick == $request.tick && metrics.ready == true && metrics.peak >= $policy.watchPeak)
+    not WindowAssessment(tick == $request.tick && pump == $window.pump)
 then insert WindowAssessment { tick = $request.tick, pump = $window.pump, level = "TRANSIENT" } end
 
 rule "Classify a complete quiet window"
 salience 1060
 when
     $request: DispatchRequest() not DrainDispatch()
-    $window: WindowSnapshot(metrics.tick == $request.tick, metrics.ready == true)
-    not WindowAssessment(tick == $request.tick, pump == $window.pump)
+    $window: WindowSnapshot(metrics.tick == $request.tick && metrics.ready == true)
+    not WindowAssessment(tick == $request.tick && pump == $window.pump)
 then insert WindowAssessment { tick = $request.tick, pump = $window.pump, level = "NORMAL" } end
 
 rule "Diagnose a running pump from independent measurements and its route"
@@ -255,11 +255,11 @@ salience 950
 when
     $request: DispatchRequest(valid == true)
     not DrainDispatch()
-    $route: PumpRoute(loop == $request.loop, primary == true)
-    $pump: PumpSnapshot(tick == $request.tick, pump == $route.pump, fresh == true,
-        running == true, risk >= $request.warningRisk,
-        flow < $route.warningFlow, pressure < $route.warningPressure)
-    not DispatchIncident(tick == $request.tick, pump == $pump.pump)
+    $route: PumpRoute(loop == $request.loop && primary == true)
+    $pump: PumpSnapshot(tick == $request.tick && pump == $route.pump && fresh == true &&
+        running == true && risk >= $request.warningRisk &&
+        flow < $route.warningFlow && pressure < $route.warningPressure)
+    not DispatchIncident(tick == $request.tick && pump == $pump.pump)
 then
     insert DispatchIncident { tick = $request.tick, pump = $pump.pump, loop = $route.loop,
         risk = $pump.risk, flow = $pump.flow, pressure = $pump.pressure }
@@ -285,9 +285,9 @@ rule "Require the primary running pump observation"
 salience 795
 when
     $request: DispatchRequest()
-    $route: PumpRoute(loop == $request.loop, primary == true)
+    $route: PumpRoute(loop == $request.loop && primary == true)
     $candidate: PlanCandidate(status == "NEW")
-    not PumpSnapshot(tick == $request.tick, pump == $route.pump, fresh == true, running == true)
+    not PumpSnapshot(tick == $request.tick && pump == $route.pump && fresh == true && running == true)
 then update $candidate { status = "REJECTED", reason = "PRIMARY_UNAVAILABLE" }
 end
 
@@ -296,18 +296,18 @@ salience 794
 when
     $request: DispatchRequest()
     $candidate: PlanCandidate(status == "NEW")
-    not PumpSnapshot(tick == $request.tick, pump == "P2", fresh == true, running == true,
-        maintenance == false, available == true, risk <= $request.maxRisk)
+    not PumpSnapshot(tick == $request.tick && pump == "P2" && fresh == true && running == true &&
+        maintenance == false && available == true && risk <= $request.maxRisk)
 then update $candidate { status = "REJECTED", reason = "SECONDARY_UNAVAILABLE" }
 end
 
 rule "Do not continue operating a locked primary pump"
 salience 793
 when
-    $request: DispatchRequest() $route: PumpRoute(loop == $request.loop, primary == true)
+    $request: DispatchRequest() $route: PumpRoute(loop == $request.loop && primary == true)
     $plan: PlanSpec(action in ("KEEP", "DERATE"))
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    not PumpSnapshot(tick == $request.tick, pump == $route.pump, maintenance == false, available == true)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    not PumpSnapshot(tick == $request.tick && pump == $route.pump && maintenance == false && available == true)
 then update $candidate { status = "REJECTED", reason = "PRIMARY_LOCKED" }
 end
 
@@ -316,8 +316,8 @@ salience 790
 when
     $request: DispatchRequest()
     $plan: PlanSpec(needsStandby == true)
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    not PumpRoute(pump == $plan.standby, loop == $request.loop, primary == false)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    not PumpRoute(pump == $plan.standby && loop == $request.loop && primary == false)
 then update $candidate { status = "REJECTED", reason = "TOPOLOGY_MISMATCH" }
 end
 
@@ -325,8 +325,8 @@ rule "Respect the maintenance lock"
 salience 780
 when
     $request: DispatchRequest() $plan: PlanSpec(needsStandby == true)
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    PumpSnapshot(tick == $request.tick, pump == $plan.standby, maintenance == true)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    PumpSnapshot(tick == $request.tick && pump == $plan.standby && maintenance == true)
 then update $candidate { status = "REJECTED", reason = "MAINTENANCE_LOCK" }
 end
 
@@ -334,8 +334,8 @@ rule "Require fresh standby evidence"
 salience 770
 when
     $request: DispatchRequest() $plan: PlanSpec(needsStandby == true)
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    not PumpSnapshot(tick == $request.tick, pump == $plan.standby, fresh == true)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    not PumpSnapshot(tick == $request.tick && pump == $plan.standby && fresh == true)
 then update $candidate { status = "REJECTED", reason = "STANDBY_STALE" }
 end
 
@@ -343,42 +343,42 @@ rule "Require an available stopped standby"
 salience 760
 when
     $request: DispatchRequest() $plan: PlanSpec(needsStandby == true)
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    not PumpSnapshot(tick == $request.tick, pump == $plan.standby,
-        available == true, running == false)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    not PumpSnapshot(tick == $request.tick && pump == $plan.standby &&
+        available == true && running == false)
 then update $candidate { status = "REJECTED", reason = "STANDBY_UNAVAILABLE" }
 end
 
 rule "Require a current covered primary window"
 salience 750
 when
-    $request: DispatchRequest() $route: PumpRoute(loop == $request.loop, primary == true)
+    $request: DispatchRequest() $route: PumpRoute(loop == $request.loop && primary == true)
     $candidate: PlanCandidate(status == "NEW")
-    not WindowSnapshot(pump == $route.pump, metrics.tick == $request.tick, metrics.ready == true)
+    not WindowSnapshot(pump == $route.pump && metrics.tick == $request.tick && metrics.ready == true)
 then update $candidate { status = "REJECTED", reason = "PRIMARY_WINDOW_INCOMPLETE" } end
 
 rule "Require a current covered secondary window"
 salience 749
 when
     $request: DispatchRequest() $candidate: PlanCandidate(status == "NEW")
-    not WindowSnapshot(pump == "P2", metrics.tick == $request.tick, metrics.ready == true, metrics.mean <= $request.maxRisk)
+    not WindowSnapshot(pump == "P2" && metrics.tick == $request.tick && metrics.ready == true && metrics.mean <= $request.maxRisk)
 then update $candidate { status = "REJECTED", reason = "SECONDARY_WINDOW_UNSAFE" } end
 
 rule "Require a covered standby window before recommending a start"
 salience 748
 when
     $request: DispatchRequest() $plan: PlanSpec(needsStandby == true)
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    not WindowSnapshot(pump == $plan.standby, metrics.tick == $request.tick, metrics.ready == true)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    not WindowSnapshot(pump == $plan.standby && metrics.tick == $request.tick && metrics.ready == true)
 then update $candidate { status = "REJECTED", reason = "STANDBY_WINDOW_INCOMPLETE" } end
 
 rule "Require confirmed or worsening evidence before operational changes"
 salience 740
 when
-    $request: DispatchRequest() $route: PumpRoute(loop == $request.loop, primary == true)
+    $request: DispatchRequest() $route: PumpRoute(loop == $request.loop && primary == true)
     $plan: PlanSpec(action in ("DERATE", "SWITCH"))
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    not WindowAssessment(tick == $request.tick, pump == $route.pump, level in ("CONFIRMED", "DEGRADING"))
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    not WindowAssessment(tick == $request.tick && pump == $route.pump && level in ("CONFIRMED", "DEGRADING"))
 then update $candidate { status = "REJECTED", reason = "WINDOW_NOT_CONFIRMED" } end
 
 rule "Calculate keep derate and stop proposals"
@@ -388,10 +388,10 @@ when
     $fluid: BoilerModel()
     $plan: PlanSpec(needsStandby == false)
     $policy: WindowPolicy()
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    $route: PumpRoute(loop == $request.loop, primary == true)
-    $pump: PumpSnapshot(tick == $request.tick, pump == $route.pump, fresh == true, running == true)
-    $evidence: WindowSnapshot(pump == $route.pump, metrics.tick == $request.tick, metrics.ready == true)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    $route: PumpRoute(loop == $request.loop && primary == true)
+    $pump: PumpSnapshot(tick == $request.tick && pump == $route.pump && fresh == true && running == true)
+    $evidence: WindowSnapshot(pump == $route.pump && metrics.tick == $request.tick && metrics.ready == true)
 then
     call "dispatch.assess"($request.thermal, $plan.parameters, $route.nominalKw,
         $pump.flow, $pump.risk, $fluid.parameters, $evidence.metrics, $policy.lookaheadSeconds) into $metrics
@@ -408,11 +408,11 @@ when
     $fluid: BoilerModel()
     $plan: PlanSpec(needsStandby == true)
     $policy: WindowPolicy()
-    $candidate: PlanCandidate(status == "NEW", planId == $plan.id)
-    $route: PumpRoute(loop == $request.loop, pump == $plan.standby, primary == false)
-    $evidence: WindowSnapshot(pump == $plan.standby, metrics.tick == $request.tick, metrics.ready == true)
-    $pump: PumpSnapshot(tick == $request.tick, pump == $plan.standby, fresh == true,
-        available == true, maintenance == false, running == false)
+    $candidate: PlanCandidate(status == "NEW" && planId == $plan.id)
+    $route: PumpRoute(loop == $request.loop && pump == $plan.standby && primary == false)
+    $evidence: WindowSnapshot(pump == $plan.standby && metrics.tick == $request.tick && metrics.ready == true)
+    $pump: PumpSnapshot(tick == $request.tick && pump == $plan.standby && fresh == true &&
+        available == true && maintenance == false && running == false)
 then
     call "dispatch.assess"($request.thermal, $plan.parameters, $route.nominalKw,
         $route.designFlow, $pump.risk, $fluid.parameters, $evidence.metrics, $policy.lookaheadSeconds) into $metrics
@@ -424,12 +424,12 @@ end
 
 rule "Reject supply below demand plus reserve"
 salience 600
-when $candidate: PlanCandidate(status == "SCORED", marginKw < 0.0)
+when $candidate: PlanCandidate(status == "SCORED" && marginKw < 0.0)
 then update $candidate { status = "REJECTED", reason = "INSUFFICIENT_HEAT" }
 end
 rule "Reject residual risk beyond policy"
 salience 590
-when $request: DispatchRequest() $candidate: PlanCandidate(status == "SCORED", residualRisk > $request.maxRisk)
+when $request: DispatchRequest() $candidate: PlanCandidate(status == "SCORED" && residualRisk > $request.maxRisk)
 then update $candidate { status = "REJECTED", reason = "RISK_LIMIT" }
 end
 rule "Admit feasible scored plans"
@@ -442,11 +442,11 @@ rule "Keep operating under observation after an isolated peak"
 salience 401
 when
     $request: DispatchRequest() not DrainDispatch()
-    $route: PumpRoute(loop == $request.loop, primary == true)
-    WindowAssessment(tick == $request.tick, pump == $route.pump, level == "TRANSIENT")
-    $candidate: PlanCandidate(status == "ACCEPTED", action == "KEEP")
-    not PlanCandidate(status == "ACCEPTED", score < $candidate.score)
-    not PlanCandidate(status == "ACCEPTED", score == $candidate.score, planId < $candidate.planId)
+    $route: PumpRoute(loop == $request.loop && primary == true)
+    WindowAssessment(tick == $request.tick && pump == $route.pump && level == "TRANSIENT")
+    $candidate: PlanCandidate(status == "ACCEPTED" && action == "KEEP")
+    not PlanCandidate(status == "ACCEPTED" && score < $candidate.score)
+    not PlanCandidate(status == "ACCEPTED" && score == $candidate.score && planId < $candidate.planId)
     not DispatchDecision(tick == $request.tick)
 then
     insert DispatchDecision { tick = $request.tick, planId = $candidate.planId, feasible = true,
@@ -460,8 +460,8 @@ when
     $request: DispatchRequest()
     not DrainDispatch()
     $candidate: PlanCandidate(status == "ACCEPTED")
-    not PlanCandidate(status == "ACCEPTED", score < $candidate.score)
-    not PlanCandidate(status == "ACCEPTED", score == $candidate.score, planId < $candidate.planId)
+    not PlanCandidate(status == "ACCEPTED" && score < $candidate.score)
+    not PlanCandidate(status == "ACCEPTED" && score == $candidate.score && planId < $candidate.planId)
     not DispatchDecision(tick == $request.tick)
 then
     insert DispatchDecision { tick = $request.tick, planId = $candidate.planId, feasible = true,

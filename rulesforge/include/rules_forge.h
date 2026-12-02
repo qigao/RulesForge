@@ -60,7 +60,7 @@ typedef enum {
 // --- Opaque Types (Handles) ---
 // These are opaque handles to internal C++ objects.
 // Users of the C API must never dereference them directly.
-// Fact handles are owned by the session or query result that produced them.
+// Fact handles borrow facts owned by their session.
 typedef struct ruleforge_fact_handle_s *ruleforge_fact_t;
 typedef struct ruleforge_knowledge_base_handle_s *ruleforge_knowledge_base_t;
 typedef struct ruleforge_program_handle_s *ruleforge_program_t;
@@ -543,9 +543,8 @@ RULES_FORGE_C_API int ruleforge_query_result_get_size(ruleforge_query_result_t q
 // query_result: The query result handle.
 // row_index: The 0-based index of the result row.
 // binding_name: The name of the binding (e.g., "$customer", "$order").
-// out_fact: On success, set to a handle for the fact. This fact handle is owned by the query_result
-//           and becomes invalid when query_result is destroyed. Do NOT destroy this fact handle
-//           directly.
+// out_fact: On success, set to a borrowed fact handle. It remains valid while
+//           the fact stays in the originating live session.
 // Returns RULES_FORGE_OK on success.
 RULES_FORGE_C_API ruleforge_status_t
 ruleforge_query_result_get_fact_at_index(ruleforge_query_result_t query_result, int row_index,

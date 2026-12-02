@@ -16,9 +16,9 @@
     'unnest', 'over', 'window', 'time', 'length',
     // Word comparison operators
     'contains', 'containsKey', 'matches', 'startsWith', 'endsWith',
-    'lengthIs', 'memberOf', 'in', 'has_flag',
+    'lengthIs', 'in', 'has_flag',
     // Temporal operators
-    'after', 'before', 'coincides', 'during', 'within', 'of',
+    'after', 'before', 'coincides', 'within', 'of',
     // RHS actions & control flow
     'insert', 'insertLogical', 'update', 'retract', 'halt',
     'setFocus', 'call', 'into', 'returns', 'if', 'else',
@@ -145,19 +145,16 @@
       functions: RFL_FUNCTIONS,
       operators: [
         '==', '!=', '>=', '<=', '>', '<',
-        '&&', '||', '!', '?.', ':=', '.*',
+        '&&', '||', '!', '?.', '.*',
         '+', '-', '*', '/', '='
       ],
       symbols: /[=><!~?:&|+\-*\/\^%\.]+/,
-      escapes: /\\(?:[abfnrtv\\"']|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})/,
+      escapes: /\\[\\"nrt]/,
 
       tokenizer: {
         root: [
           // Whitespace
           { include: '@whitespace' },
-
-          // Annotations (@role, @expires, etc.)
-          [/@[a-zA-Z_][\w-]*/, 'annotation'],
 
           // Hyphenated RFL keywords (must precede identifier/minus)
           [/\b(?:agenda-group|activation-group|no-loop|lock-on-active|auto-focus|entry-point)\b/, 'keyword'],
@@ -170,14 +167,11 @@
 
           // Floating point & integer numbers
           [/\b\d+\.\d+(?:[eE][+-]?\d+)?\b/, 'number.float'],
-          [/\b0[xX][0-9a-fA-F]+\b/, 'number.hex'],
           [/\b\d+\b/, 'number'],
 
-          // Strings (double and single quoted)
+          // Strings
           [/"([^"\\]|\\.)*$/, 'string.invalid'],
           [/"/, { token: 'string.quote', bracket: '@open', next: '@string_double' }],
-          [/'([^'\\]|\\.)*$/, 'string.invalid'],
-          [/'/, { token: 'string.quote', bracket: '@open', next: '@string_single' }],
 
           // Identifiers & keywords
           [/[a-zA-Z_]\w*/, {
@@ -207,8 +201,6 @@
           [/[ \t\r\n]+/, 'white'],
           [/\/\*/, 'comment', '@comment'],
           [/\/\/.*$/, 'comment'],
-          [/--.*$/, 'comment'],
-          [/#.*$/, 'comment']
         ],
 
         comment: [
@@ -224,12 +216,7 @@
           [/"/, { token: 'string.quote', bracket: '@close', next: '@pop' }]
         ],
 
-        string_single: [
-          [/[^\\']+/, 'string'],
-          [/@escapes/, 'string.escape'],
-          [/\\./, 'string.escape.invalid'],
-          [/'/, { token: 'string.quote', bracket: '@close', next: '@pop' }]
-        ]
+
       }
     });
 
@@ -410,7 +397,7 @@
           {
             label: 'from collect',
             detail: 'Collect matching facts',
-            insertText: '\\$${1:items}: List() from collect(\\$${2:o}: ${3:Order}())'
+            insertText: '\\$${1:items}: List<${2:Order}>() from collect(${2:Order}())'
           },
           {
             label: 'from unnest',

@@ -49,15 +49,15 @@ suite("Declared nested scalar constraint admission") {
         declare Snapshot metrics: Metrics expected: long deadline: long end
         query Direct() returns ($row: Snapshot)
             Request($m: metrics)
-            $row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick)
+            $row: Snapshot(metrics.tick == $m.tick && expected == $row.metrics.tick)
         end
         query Temporal() returns ($row: Snapshot)
             Request($m: metrics)
-            $row: Snapshot(metrics.tick after $m.tick, metrics.tick before $row.deadline)
+            $row: Snapshot(metrics.tick after $m.tick && metrics.tick before $row.deadline)
         end
         query Missing() returns ($request: Request)
             $request: Request($m: metrics)
-            not ($row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick))
+            not ($row: Snapshot(metrics.tick == $m.tick && expected == $row.metrics.tick))
         end
     )", parsed);
     if (!parsed.success) throw_parse_failure(parsed);
@@ -127,7 +127,7 @@ suite("Declared nested scalar constraint admission") {
         declare Batch rows: List<Item> end
         declare Container batch: Batch threshold: long end
         query Elements() returns ($v: int)
-            $c: Container($b: batch, $min: threshold)
+            $c: Container($b: batch && $min: threshold)
             $i: Item($v: value && value > $min+1) from unnest($b.rows)
         end
     )", parsed);
@@ -234,7 +234,7 @@ suite("Declared nested scalar constraint admission") {
         declare Snapshot metrics: Metrics readings: List<long> attrs: Map<String,long> end
         declare Output value: long end
         rule "TypedPaths" when
-            $row: Snapshot(metrics.ready == true, readings[-1] > 10, attrs["key"] > 0)
+            $row: Snapshot(metrics.ready == true && readings[-1] > 10 && attrs["key"] > 0)
             eval($row.metrics.tick == 123)
         then
             insert Output {value = $row.readings[0] + $row.attrs["key"]}
@@ -323,12 +323,12 @@ suite("Declared nested scalar constraint admission") {
     check_equal(session->execute_query("Matches").size(), 1u);
   }
   it("joins a nested timestamp to a bound scalar without comparing the containing object") {
-    auto session = nested_session("metrics.tick == $request.tick, metrics.ready == true");
+    auto session = nested_session("metrics.tick == $request.tick && metrics.ready == true");
     snapshot(*session);
     check_equal(session->execute_query("Matches").size(), 1u);
   }
   it("retracts and recreates nested matches after UPDATE replaces the record") {
-    auto session = nested_session("metrics.ready == true, metrics.load >= 40.0");
+    auto session = nested_session("metrics.ready == true && metrics.load >= 40.0");
     auto fact = snapshot(*session);
     check_equal(session->execute_query("Matches").size(), 1u);
     session->update_fact(fact.get(),

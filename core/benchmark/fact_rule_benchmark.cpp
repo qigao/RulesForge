@@ -31,7 +31,7 @@ static std::string generate_rules(int count, std::string const& fact_type = "Tes
 
     for (int i = 0; i < count; ++i) {
         oss << "rule \"Rule_" << i << "\" when $f : " << fact_type
-            << "(value >= " << (i % 100) << ", value < " << ((i % 100) + 10) << ") then end\n";
+            << "(value >= " << (i % 100) << " && value < " << ((i % 100) + 10) << ") then end\n";
     }
     return oss.str();
 }
@@ -139,7 +139,7 @@ static std::string decision_table_csv() {
 DECLARE,Customer,"name: String, balance: double, status: String"
 DECLARE,Offer,"message: String"
 QUERY,find_offers() returns ($o: Offer),$o: Offer()
-,CONDITION: Customer(balance > $1),"CONDITION: Customer(status == ""$1"")","ACTION: insert Offer { message = '$1' }",Salience
+,CONDITION: Customer(balance > $1),"CONDITION: Customer(status == ""$1"")","ACTION: insert Offer { message = ""$1"" }",Salience
 High Balance Offer,5000,*,High balance,10
 Gold Status Offer,*,GOLD,Gold status,20
 )CSV";
@@ -267,7 +267,7 @@ rule "Simple" when $f : TestFact(value > 50) then end
             std::string drl_medium = R"(
 package benchmark
 declare TestFact id: int, value: int, category: String end
-rule "Medium" when $f : TestFact(value > 20, value < 80, category == "A") then end
+rule "Medium" when $f : TestFact(value > 20 && value < 80 && category == "A") then end
 )";
             // Complex: cross-fact join with not pattern
             std::string drl_complex = R"(

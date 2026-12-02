@@ -98,15 +98,14 @@ suite("AccumulateNode") {
             AccumulateTestFixture fixture;
             fixture.build_session(R"(
                 declare Order orderId: int end
-                declare OrderList result: FactList end
                 rule "Collect Orders"
                 when
-                    $orders: OrderList() from collect(Order())
+                    $orders: List<Order>() from collect(Order(orderId > 0))
                 then
                 end
             )");
 
-            auto result_fact = fixture.get_result_fact("OrderList");
+            auto result_fact = fixture.get_result_fact("List");
             check(result_fact != nullptr);
 
             auto result_opt = result_fact->get_field("result");
@@ -119,7 +118,7 @@ suite("AccumulateNode") {
             order1->fields["orderId"] = (int64_t)100;
             fixture.session->add_fact(order1);
 
-            result_fact = fixture.get_result_fact("OrderList");
+            result_fact = fixture.get_result_fact("List");
             check(result_fact != nullptr);
             result_opt = result_fact->get_field("result");
             check(result_opt.has_value());
@@ -131,10 +130,17 @@ suite("AccumulateNode") {
             order2->fields["orderId"] = (int64_t)200;
             fixture.session->add_fact(order2);
 
-            result_fact = fixture.get_result_fact("OrderList");
+            result_fact = fixture.get_result_fact("List");
             result_opt = result_fact->get_field("result");
             check(std::holds_alternative<FactList>(*result_opt));
-            check(std::get<FactList>(*result_opt).facts.size() == 2);
+            auto const& collected = std::get<FactList>(*result_opt).facts;
+            check_equal(collected.size(), 2u);
+            check(collected.at(0) == order1.get());
+            check(collected.at(1) == order2.get());
+            fixture.session->retract_fact(order1);
+            auto remaining = get_field<FactList>(*result_fact, "result");
+            check_equal(remaining.facts.size(), 1u);
+            check(remaining.facts.front() == order2.get());
         }
     }
 }
