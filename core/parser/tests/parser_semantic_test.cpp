@@ -412,7 +412,7 @@ suite("Semantic Analysis") {
             declare Item amount: long rate: double label: String active: boolean payload: Object end
             rule "Valid" when
                 $i: Item(amount in (1, 2) && label >= "a" && active == true)
-                Item(rate > $i.amount + 1 && label == null)
+                Item(rate > $i.amount + 1 && label == nil)
                 eval($i.amount < $i.rate && $i.label != "none")
                 eval($i.payload > 0)
             then

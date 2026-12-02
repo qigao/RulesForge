@@ -554,7 +554,7 @@ end
             "PACKAGE,com.example.dt\n"
             "DECLARE,Customer,\"name: String, balance: double\"\n"
             "DECLARE,Offer,\"message: String\"\n"
-            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "High Balance Offer,5000,Approved\n";
 
         auto res = rulesforge::compile_decision_table_frontend(csv, "offers.csv");

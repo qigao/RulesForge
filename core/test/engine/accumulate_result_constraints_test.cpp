@@ -200,7 +200,7 @@ suite("Accumulate result constraints") {
   it("uses inline bound timestamps in correlated accumulate source arithmetic") {
     auto kb = compile("$threshold: Threshold($now: minimum) "
         "$total: Total(result >= 3) from accumulate("
-        "Input(timestamp > ($now - 1000), timestamp < $now), count())");
+        "Input(timestamp > ($now - 1000) && timestamp < $now), count())");
     auto session = kb->create_session();
     auto threshold = std::make_shared<Fact>();
     threshold->type = "Threshold";

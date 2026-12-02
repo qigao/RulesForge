@@ -323,12 +323,12 @@ suite("Declared nested scalar constraint admission") {
     check_equal(session->execute_query("Matches").size(), 1u);
   }
   it("joins a nested timestamp to a bound scalar without comparing the containing object") {
-    auto session = nested_session("metrics.tick == $request.tick, metrics.ready == true");
+    auto session = nested_session("metrics.tick == $request.tick && metrics.ready == true");
     snapshot(*session);
     check_equal(session->execute_query("Matches").size(), 1u);
   }
   it("retracts and recreates nested matches after UPDATE replaces the record") {
-    auto session = nested_session("metrics.ready == true, metrics.load >= 40.0");
+    auto session = nested_session("metrics.ready == true && metrics.load >= 40.0");
     auto fact = snapshot(*session);
     check_equal(session->execute_query("Matches").size(), 1u);
     session->update_fact(fact.get(),

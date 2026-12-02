@@ -138,7 +138,7 @@ suite("MIR scalar programs") {
         Input input;
         auto result = run("\"a long escaped string with owning storage\\nend\"", input);
         check_equal(scalar<std::string>(result), std::string("a long escaped string with owning storage\nend"));
-        check_true(scalar<bool>(run("\"alpha\" < \"beta\" && null == nil", input)));
+        check_true(scalar<bool>(run("\"alpha\" < \"beta\" && nil == nil", input)));
     }
     it("prepares canonical field access paths and ignores variables inside string literals") {
         auto program = Program::compile_required("$order. items[1].value + $tax . rate");

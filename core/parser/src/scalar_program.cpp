@@ -38,7 +38,7 @@ std::string scalar::decode_string(std::string_view token) {
             case 'n': value = '\n'; break;
             case 'r': value = '\r'; break;
             case 't': value = '\t'; break;
-            case '\\': case '\'': case '"': break;
+            case '\\': case '"': break;
             default: throw std::invalid_argument("Unsupported scalar string escape");
         }
         owner.append(std::string_view(&value, 1));

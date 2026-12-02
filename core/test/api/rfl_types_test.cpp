@@ -31,7 +31,7 @@ suite("Engine API") {
                 when
                     $p : Person(age >= 18)
                 then
-                    -- No action needed, just need the rule to fire.
+                    // No action needed, just need the rule to fire.
                 end
             )";
 

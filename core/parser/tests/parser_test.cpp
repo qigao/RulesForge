@@ -547,7 +547,7 @@ suite("Parser") {
                 "Item", "Item(value > 1, value < 5)", "Item(value > 1 and value < 5)",
                 "Item(value > 1 or value < 5)", "Item(value not in (1, 2))",
                 "Item(value memberOf $items.values)", "Item(timestamp during $e.timestamp)",
-                "Item(name CONTAINS \"old\")", "Item(name == 'old')"
+                "Item(name CONTAINS \"old\")", "Item(name == 'old')", "Item(name == \"bad\\'escape\")"
             }) {
                 auto errors = parse_expect_errors(std::string("rule \"canonical\" when ") +
                     condition + " then end", "canonical.rfl");

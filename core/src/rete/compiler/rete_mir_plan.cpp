@@ -979,16 +979,16 @@ private:
     // Emits test for one AlphaNode constraint: falls through if TRUE, jumps to fail_label if FALSE.
     void emit_alpha_constraint(ParsedConstraint const& c, MIR_label_t fail_label) {
         if (!c.negated) {
-            emit_alpha_positive(c, fail_label);
+            emit_alpha_positive(c, fail_label, fail_label);
             return;
         }
         auto pass_label = MIR_new_label(ctx_);
-        emit_alpha_positive(c, pass_label);
+        emit_alpha_positive(c, pass_label, fail_label);
         jump(fail_label);
         mark(pass_label);
     }
 
-    void emit_alpha_positive(ParsedConstraint const& c, MIR_label_t fail_label) {
+    void emit_alpha_positive(ParsedConstraint const& c, MIR_label_t fail_label, MIR_label_t missing_label) {
         if (c.op == CompareOp::None) {
             if (!c.right_literal.has_value()) {
                 return; // pure binding always passes
@@ -1022,7 +1022,7 @@ private:
 
         if (direct_slot >= 0) {
             emit(MIR_MOV, reg(r0_), slot_kind_op(ctx_, slots_, direct_slot));
-            emit(MIR_BEQ, label(fail_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Missing)));
+            emit(MIR_BEQ, label(missing_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Missing)));
             if (need_lhs_frame) {
                 emit_copy_slot_to_lhs(direct_slot);
             }
@@ -1031,7 +1031,7 @@ private:
             emit(MIR_ADD, reg(r1_), reg(frame_), imm(static_cast<int64_t>(offsetof(ReteRouterFrame, lhs))));
             if (c.left_field == "this") {
                 call(helpers_.load_fact_id, r0_, reg(fact_), reg(r1_));
-                emit(MIR_BF, label(fail_label), reg(r0_));
+                emit(MIR_BF, label(missing_label), reg(r0_));
             } else if (!c.cached_left_field_path.empty() || is_complex_field_path(c.left_field)) {
                 router_.uses_scratch = true;
                 if (!c.cached_left_field_path.empty()) {
@@ -1042,12 +1042,12 @@ private:
                 void const* path_ptr = &router_.owned_paths.back();
                 emit(MIR_MOV, reg(r2_), scratch_ptr());
                 call(helpers_.load_path, r0_, reg(fact_), ptr_op(path_ptr), reg(r2_), imm(0), reg(r1_));
-                emit(MIR_BF, label(fail_label), reg(r0_));
+                emit(MIR_BF, label(missing_label), reg(r0_));
             } else {
                 std::string_view interned = StringInterner::instance().intern(c.left_field);
                 call(helpers_.load_simple, r0_, reg(fact_),
                      ptr_op(interned.data()), imm(static_cast<int64_t>(interned.size())), reg(r1_));
-                emit(MIR_BF, label(fail_label), reg(r0_));
+                emit(MIR_BF, label(missing_label), reg(r0_));
             }
         }
 
@@ -1108,7 +1108,7 @@ private:
             if (inline_f64_ast.has_value()) {
                 auto error_label = MIR_new_label(ctx_);
                 auto pass_here = MIR_new_label(ctx_);
-                emit_inline_f64_expr(*inline_f64_ast, inline_f64_ast->root, d1_, fail_label, error_label);
+                emit_inline_f64_expr(*inline_f64_ast, inline_f64_ast->root, d1_, missing_label, error_label);
                 // IEEE-754 finiteness check: (d1 - d1) == 0.0 iff finite (false for +/-Inf and NaN).
                 emit(MIR_DSUB, reg(d0_), reg(d1_), reg(d1_));
                 emit(MIR_DBNE, label(error_label), reg(d0_), real(0.0));
@@ -1154,7 +1154,7 @@ private:
 
             emit_host_request(ReteHostRequest::EvalArithRhs, expr_idx);
             emit(MIR_MOV, reg(r0_), rhs_kind());
-            emit(MIR_BEQ, label(fail_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Missing)));
+            emit(MIR_BEQ, label(missing_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Missing)));
 
             if (c.op == CompareOp::Matches || c.op == CompareOp::NotMatches) {
                 emit_host_request(ReteHostRequest::MatchDynamicRegex, c.op == CompareOp::NotMatches ? 1 : 0);
@@ -1758,18 +1758,19 @@ private:
 
     void emit_temporal(ParsedTemporalConstraint const& tc,
                        MIR_label_t pass_label,
-                       MIR_label_t fail_label) {
+                       MIR_label_t fail_label,
+                       MIR_label_t invalid_label) {
         if (tc.op == TemporalOp::None || (tc.op == TemporalOp::Within && tc.window_ms < 0)) {
-            jump(fail_label);
+            jump(invalid_label);
             return;
         }
-        emit_direct_field(rete_detail::make_lhs_field_access(std::nullopt, tc.lhs_field), 0, fail_label);
-        emit_direct_field(rete_detail::lower_lhs_field(tc.rhs, bindings_), 1, fail_label);
+        emit_direct_field(rete_detail::make_lhs_field_access(std::nullopt, tc.lhs_field), 0, invalid_label);
+        emit_direct_field(rete_detail::lower_lhs_field(tc.rhs, bindings_), 1, invalid_label);
 
         emit(MIR_MOV, reg(r0_), lhs_kind());
-        emit(MIR_BNE, label(fail_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Int64)));
+        emit(MIR_BNE, label(invalid_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Int64)));
         emit(MIR_MOV, reg(r0_), rhs_kind());
-        emit(MIR_BNE, label(fail_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Int64)));
+        emit(MIR_BNE, label(invalid_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Int64)));
 
         emit(MIR_MOV, reg(r0_), lhs_payload());
         emit(MIR_MOV, reg(r1_), rhs_payload());
@@ -1989,9 +1990,10 @@ private:
     }
 
     void emit_constraint(ParsedConstraint const& c, MIR_label_t pass_label, MIR_label_t fail_label) {
+        auto const missing_label = fail_label;
         if (c.negated) std::swap(pass_label, fail_label);
         if (c.temporal_constraint) {
-            emit_temporal(*c.temporal_constraint, pass_label, fail_label);
+            emit_temporal(*c.temporal_constraint, pass_label, fail_label, missing_label);
             return;
         }
         if (c.op == CompareOp::None) {
@@ -2004,7 +2006,7 @@ private:
         }
 
         emit_load_field_into_frame(
-            fact_, fact_slots_, right_layout_, c.left_field, c.cached_left_field_path, 0, fail_label);
+            fact_, fact_slots_, right_layout_, c.left_field, c.cached_left_field_path, 0, missing_label);
 
         if (c.op == CompareOp::In || c.op == CompareOp::NotIn) {
             emit_in_list(c, pass_label, fail_label);
@@ -2012,7 +2014,7 @@ private:
         }
 
         if (c.right_bound_field) {
-            emit_direct_field(rete_detail::lower_lhs_field(*c.right_bound_field, bindings_), 1, fail_label);
+            emit_direct_field(rete_detail::lower_lhs_field(*c.right_bound_field, bindings_), 1, missing_label);
             emit_compare_slots(c.op, pass_label, fail_label);
             return;
         }
@@ -2028,7 +2030,7 @@ private:
                 bool root_double = false;
                 if (can_inline_f64_expr(ast, ast.root, root_double) && root_double) {
                     auto error_label = MIR_new_label(ctx_);
-                    emit_inline_f64_expr(ast, ast.root, d1_, fail_label, error_label);
+                    emit_inline_f64_expr(ast, ast.root, d1_, missing_label, error_label);
                     emit(MIR_DSUB, reg(d0_), reg(d1_), reg(d1_));
                     emit(MIR_DBNE, label(error_label), reg(d0_), real(0.0));
 
@@ -2070,7 +2072,7 @@ private:
 
             emit_host_request(ReteHostRequest::EvalArithRhs, expr_idx);
             emit(MIR_MOV, reg(r0_), rhs_kind());
-            emit(MIR_BEQ, label(fail_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Missing)));
+            emit(MIR_BEQ, label(missing_label), reg(r0_), imm(static_cast<int64_t>(ReteSlotKind::Missing)));
             emit_compare_slots(c.op, pass_label, fail_label);
             return;
         }

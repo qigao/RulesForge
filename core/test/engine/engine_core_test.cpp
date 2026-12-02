@@ -128,7 +128,7 @@ suite("RFL Engine") {
                 + R"("
                     rule "adult customer"
                     when
-                        $c : Customer(age >= 18, name == "Ada")
+                        $c : Customer(age >= 18 && name == "Ada")
                     then
                     end
                 )";
@@ -1278,6 +1278,7 @@ suite("RFL Engine") {
                 pair->fields["right"] = static_cast<int64_t>(right);
                 session->add_fact(pair);
             }
+            session->add_fact(session->create_fact("Pair"));
             check_equal(session->execute_query("selected").size(), 3u);
             check_equal(session->execute_query("overlapping").size(), 3u);
             check(session->execute_query("absent").empty());

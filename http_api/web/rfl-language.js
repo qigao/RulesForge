@@ -149,7 +149,7 @@
         '+', '-', '*', '/', '='
       ],
       symbols: /[=><!~?:&|+\-*\/\^%\.]+/,
-      escapes: /\\(?:[abfnrtv\\"']|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})/,
+      escapes: /\\[\\"nrt]/,
 
       tokenizer: {
         root: [
@@ -167,7 +167,6 @@
 
           // Floating point & integer numbers
           [/\b\d+\.\d+(?:[eE][+-]?\d+)?\b/, 'number.float'],
-          [/\b0[xX][0-9a-fA-F]+\b/, 'number.hex'],
           [/\b\d+\b/, 'number'],
 
           // Strings

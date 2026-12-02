@@ -293,6 +293,15 @@ duplicate constraint and typing semantics. If retirement fails, the
 session retains its scratch storage until reset. Roll back the query
 syntax and its native callers together.
 
+Logical predicates keep their tree shape when the compiler cannot partition
+the condition into an alpha chain and indexed joins. MIR evaluates a
+disjunction once per tuple and preserves short-circuiting. The beta cache
+includes the tree shape and physical operands so distinct predicates cannot
+share a node accidentally. Unary negation reverses comparison outcomes
+after operand resolution, which keeps a missing ordinary field from producing
+a match. Pair a rollback of the syntax with the matching sources and generated
+decision tables.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |
