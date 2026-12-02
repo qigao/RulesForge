@@ -46,7 +46,7 @@ RhsParser::Token RhsParser::TokenStream::next() {
         case TokenType::TK_OR_OR:
         case TokenType::TK_LBRACKET:
         case TokenType::TK_RBRACKET:
-        case TokenType::TK_BANG_DOT: return emit(Token::TOK_EXPRESSION);
+        case TokenType::TK_OPTIONAL_DOT: return emit(Token::TOK_EXPRESSION);
         case TokenType::TK_EOF: return emit(Token::TOK_END);
         case TokenType::TK_AND_AND:
             return emit(raw.text == "&&" ? Token::TOK_EXPRESSION : Token::TOK_IDENTIFIER);

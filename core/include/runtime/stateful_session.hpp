@@ -209,8 +209,6 @@ public:
   Fact *logical_insert(Fact const &fact) override;
 
   Fact *create_fact(std::string const &type) override;
-  std::optional<FieldType> get_declared_field_type(std::string const &fact_type,
-                                                   std::string_view field_name) const override;
 
   inline TokenWME const *get_or_create_wme(TokenWME const *parent_wme, Fact const *fact) {
     if (!parent_wme) {
@@ -281,14 +279,13 @@ public:
 
 private:
   void add_rhs_fact(Fact *fact) override;
-  void add_fact_impl(Fact *fact, bool require_named_enums);
-  std::optional<FieldType> validate_rhs_update(std::string const &fact_type,
-                                               std::string_view field_name,
-                                               ConstraintValue const &value) const override;
+  void add_fact_impl(Fact *fact, bool from_rule);
+  void prepare_rhs_update(Fact const &fact, std::string_view field_name,
+                          ConstraintValue &value) const override;
   void retain_shared_fact(std::shared_ptr<Fact> const &fact);
   void release_retained_fact(int64_t fact_id);
   void ensure_consistent_for_mutation(char const *operation) const;
-  void validate_fact_for_insert(Fact const &fact, bool require_named_enums = false) const;
+  void validate_fact_for_insert(Fact const &fact) const;
   void prime_network_state();
   void refresh_query_call_nodes();
   int fire_all_rules_impl(int max_rules);

@@ -342,7 +342,7 @@ Supported field forms:
 - `$var`
 - `$var.field`
 - nested: `a.b.c`
-- null-safe segment: `a!.b`
+- null-safe segment: `a?.b`
 - index: `items[0]`, `items[-1]`, `meta["k"]`
 
 Declared record paths are checked through their leaf fields, including indexed
@@ -582,6 +582,8 @@ An `update` evaluates and validates every assignment against the fact state at
 the start of that action. It applies the prepared values and propagates once
 if any field changes. Later actions can read those changes. Each field may
 appear only once in an `update`, `insert`, or `insertLogical` assignment list.
+Declared field types apply to all three actions. Assigning a double to `int`
+or `long` requires an integral value within the signed 64-bit range.
 
 Supported assignment values:
 - string literal

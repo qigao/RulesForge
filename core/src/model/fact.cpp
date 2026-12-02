@@ -69,11 +69,11 @@
                 } else if (path[i] == ']') {
                     if (bracket_depth > 0) bracket_depth--;
                 } else if (bracket_depth == 0) {
-                    if (i + 1 < path.length() && path[i] == '!' && path[i + 1] == '.') {
+                    if (i + 1 < path.length() && path[i] == '?' && path[i + 1] == '.') {
                         sep_pos = i;
                         is_null_safe_sep = true;
                         break;
-                    } else if (path[i] == '.' && (i == 0 || path[i - 1] != '!')) {
+                    } else if (path[i] == '.' && (i == 0 || path[i - 1] != '?')) {
                         sep_pos = i;
                         is_null_safe_sep = false;
                         break;
@@ -209,6 +209,12 @@ std::optional<ConstraintValue> Fact::get_field(std::vector<PathSegment> const& s
 
     for (size_t i = 0; i < segments.size(); ++i) {
         auto const& seg = segments[i];
+        auto missing = [&]() -> std::optional<ConstraintValue> {
+            if (seg.null_safe || (i + 1 < segments.size() && segments[i + 1].null_safe)) {
+                return NilValue{};
+            }
+            return std::nullopt;
+        };
 
         if (!seg.name.empty()) {
             // Handle pseudo-fields for collections: .size, .isEmpty
@@ -235,17 +241,14 @@ std::optional<ConstraintValue> Fact::get_field(std::vector<PathSegment> const& s
                 auto it = current_fact->fields.find(seg.name);
                 if (it != current_fact->fields.end()) next = it->second;
             }
-            if (!next) {
-                if (seg.null_safe) return NilValue{};
-                return std::nullopt;
-            }
+            if (!next) return missing();
             current_value = std::move(next);
         }
 
         for (auto const& idx : seg.indices) {
             if (!current_value) return seg.null_safe ? std::optional(ConstraintValue{NilValue{}}) : std::nullopt;
             auto indexed_result = apply_index(*current_value, idx, seg.null_safe);
-            if (!indexed_result) return std::nullopt;
+            if (!indexed_result) return missing();
             current_value = *indexed_result;
         }
 
@@ -260,28 +263,17 @@ std::optional<ConstraintValue> Fact::get_field(std::vector<PathSegment> const& s
             if (next_seg.name == "size" || next_seg.name == "isEmpty") {
                 continue;
             }
-            if (fl.facts.empty()) {
-                return make_typed_list();
-            }
+            if (fl.facts.empty()) return missing();
             if (fl.facts.size() != 1) {
                 return std::nullopt;
             }
             current_fact = fl.facts[0];
-            if (!current_fact) {
-                 bool next_null_safe = (i + 1 < segments.size()) && segments[i + 1].null_safe;
-                 if (seg.null_safe || next_null_safe) return NilValue{};
-                 return std::nullopt;
-            }
+            if (!current_fact) return missing();
         } else if (auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&*current_value)) {
-            if (!*map) {
-                bool next_null_safe = segments[i + 1].null_safe;
-                return seg.null_safe || next_null_safe ? std::optional(ConstraintValue{NilValue{}}) : std::nullopt;
-            }
+            if (!*map) return missing();
             current_map = map->get();
         } else if (std::holds_alternative<NilValue>(*current_value)) {
-            bool next_null_safe = (i + 1 < segments.size()) && segments[i + 1].null_safe;
-            if (seg.null_safe || next_null_safe) return NilValue{};
-            return std::nullopt;
+            return missing();
         } else {
             return std::nullopt;
         }

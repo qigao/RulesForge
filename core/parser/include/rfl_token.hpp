@@ -94,7 +94,7 @@ enum class TokenType : uint8_t {
     TK_AND_AND,     // &&
     TK_OR_OR,       // ||
     TK_BANG,        // !
-    TK_BANG_DOT,    // !.
+    TK_OPTIONAL_DOT,    // ?.
 
     // --- Delimiters ---
     TK_LPAREN,      // (
@@ -219,7 +219,7 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_AND_AND:          return "&&";
         case TokenType::TK_OR_OR:            return "||";
         case TokenType::TK_BANG:             return "!";
-        case TokenType::TK_BANG_DOT:         return "!.";
+        case TokenType::TK_OPTIONAL_DOT:         return "?.";
         case TokenType::TK_LPAREN:           return "(";
         case TokenType::TK_RPAREN:           return ")";
         case TokenType::TK_LBRACKET:         return "[";

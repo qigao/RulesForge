@@ -46,6 +46,7 @@ public:
 private:
     void execute_command(CompiledAction const& action);
     void execute_update(CompiledAction const& action);
+    ::Fact* build_rhs_fact(CompiledAction const& action);
     void execute_insert(CompiledAction const& action);
     void execute_insert_logical(CompiledAction const& action);
     void execute_retract(CompiledAction const& action);

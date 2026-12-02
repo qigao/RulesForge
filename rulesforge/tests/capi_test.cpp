@@ -1757,23 +1757,18 @@ end
             check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
 
             auto person_schema_path = write_temp_schema(
-                "rulesforge_capi_rollback_person.schema",
-                "schema RollbackPerson [id(24), version(1), byte_order(little)]; "
+                "rulesforge_capi_propagation_person.schema",
+                "schema PropagationPerson [id(24), version(1), byte_order(little)]; "
                 "message Person { int32 age; string name; }");
             std::string failing_drl = std::string(R"(
 import schema ")") + person_schema_path.generic_string() + R"("
 
-declare Audit
-    code: int
-end
-
-rule "RollbackFailure"
+rule "PropagationFailure"
     when
-        $p : Person(name == "Alice")
+        $p : Person()
+        eval(100 / $p.age > 1)
     then
-        update $p { age = $p.age / 7 }
-        retract $p
-        insert Audit { code = $p.age / 7 }
+        halt
 end
 )";
             check_equal(ruleforge_kb_load_drl(kb, failing_drl.c_str()), RULES_FORGE_OK);
@@ -1785,16 +1780,14 @@ end
             check_equal(
                 ruleforge_session_set_validation_mode(session, RULES_FORGE_VALIDATION_STRICT),
                 RULES_FORGE_OK);
-            char const* alice_json = R"({"name":"Alice","age":30})";
-            check_equal(
-                ruleforge_session_add_facts(
-                    session, "Person", RULES_FORGE_FORMAT_JSON,
-                    alice_json, std::strlen(alice_json), nullptr, 0, nullptr, nullptr),
-                RULES_FORGE_OK);
-
-            // First run fails in RHS and leaves session inconsistent due to rollback failure.
-            check_not_equal(ruleforge_session_fire_all_rules(session, -1, nullptr), RULES_FORGE_OK);
-            check_equal(ruleforge_session_get_fact_count(session), 0);
+            char const* alice_json = R"({"name":"Alice","age":0})";
+            auto propagation = ruleforge_session_add_facts(
+                session, "Person", RULES_FORGE_FORMAT_JSON,
+                alice_json, std::strlen(alice_json), nullptr, 0, nullptr, nullptr);
+            if (propagation == RULES_FORGE_OK) {
+                propagation = ruleforge_session_fire_all_rules(session, -1, nullptr);
+            }
+            check_not_equal(propagation, RULES_FORGE_OK);
 
             char const* bob_json = R"({"name":"Bob","age":40})";
             check_equal(

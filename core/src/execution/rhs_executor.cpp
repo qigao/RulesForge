@@ -11,9 +11,7 @@
 
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <variant>
 #include <optional>
@@ -47,97 +45,6 @@ private:
     std::atomic<uint64_t>& target_;
     std::chrono::steady_clock::time_point start_;
 };
-
-ConstraintValue coerce_numeric_assignment_to_existing_type(ConstraintValue const& current_value,
-                                                           ConstraintValue new_value) {
-    if (auto const* current_int = std::get_if<int64_t>(&current_value)) {
-        (void)current_int;
-        if (auto const* new_double = std::get_if<double>(&new_value)) {
-            constexpr double min_i64 = static_cast<double>(std::numeric_limits<int64_t>::min());
-            constexpr double max_i64_exclusive = -min_i64;
-            double integer_part = 0.0;
-            double const fractional_part = std::modf(*new_double, &integer_part);
-            if (std::isfinite(*new_double) &&
-                std::fpclassify(fractional_part) == FP_ZERO &&
-                *new_double >= min_i64 &&
-                *new_double < max_i64_exclusive) {
-                return static_cast<int64_t>(*new_double);
-            }
-        }
-        return new_value;
-    }
-
-    if (auto const* current_double = std::get_if<double>(&current_value)) {
-        (void)current_double;
-        if (auto const* new_int = std::get_if<int64_t>(&new_value)) {
-            return static_cast<double>(*new_int);
-        }
-    }
-
-    if (std::holds_alternative<uint64_t>(current_value)) {
-        if (auto const* new_int = std::get_if<int64_t>(&new_value); new_int && *new_int >= 0) {
-            return static_cast<uint64_t>(*new_int);
-        }
-    }
-
-    if (std::holds_alternative<DurationValue>(current_value)) {
-        if (auto const* new_int = std::get_if<int64_t>(&new_value)) {
-            return DurationValue{*new_int};
-        }
-    }
-
-    return new_value;
-}
-
-ConstraintValue coerce_assignment_to_declared_type(std::optional<FieldType> declared_type,
-                                                   ConstraintValue new_value) {
-    if (!declared_type.has_value()) {
-        return new_value;
-    }
-
-    switch (*declared_type) {
-        case FT_Int:
-        case FT_Long:
-            if (auto const* new_double = std::get_if<double>(&new_value)) {
-                constexpr double min_i64 = static_cast<double>(std::numeric_limits<int64_t>::min());
-                constexpr double max_i64_exclusive = -min_i64;
-                double integer_part = 0.0;
-                double const fractional_part = std::modf(*new_double, &integer_part);
-                if (std::isfinite(*new_double) &&
-                    std::fpclassify(fractional_part) == FP_ZERO &&
-                    *new_double >= min_i64 &&
-                    *new_double < max_i64_exclusive) {
-                    return static_cast<int64_t>(*new_double);
-                }
-            }
-            return new_value;
-
-        case FT_Boolean:
-            return new_value;
-
-        case FT_UInt64:
-            if (auto const* new_int = std::get_if<int64_t>(&new_value); new_int && *new_int >= 0) {
-                return static_cast<uint64_t>(*new_int);
-            }
-            return new_value;
-
-        case FT_Duration:
-            if (auto const* new_int = std::get_if<int64_t>(&new_value)) {
-                return DurationValue{*new_int};
-            }
-            return new_value;
-
-        case FT_Double:
-        case FT_Float:
-            if (auto const* new_int = std::get_if<int64_t>(&new_value)) {
-                return static_cast<double>(*new_int);
-            }
-            return new_value;
-
-        default:
-            return new_value;
-    }
-}
 
 std::optional<ConstraintValue> resolve_global_field(ConstraintValue const& value, std::string const& field_name) {
     if (field_name == "this") return value;
@@ -462,17 +369,8 @@ void RhsExecutor::execute_update(CompiledAction const& action) {
         return assign.field_key.empty() ? std::string_view(assign.field_name) : assign.field_key;
     };
     auto prepare = [&](FieldAssignment const& assign) {
-        auto const key = field_key(assign);
         ConstraintValue value = evaluate_assignment(assign);
-        auto current = fact->fields.find(key);
-        if (assign.has_precomputed_literal && current != fact->fields.end()) {
-            value = coerce_numeric_assignment_to_existing_type(current->second, std::move(value));
-        }
-        auto declared_type = callback_.validate_rhs_update(fact->type, key, value);
-        value = coerce_assignment_to_declared_type(declared_type, std::move(value));
-        if (!assign.has_precomputed_literal && current != fact->fields.end()) {
-            value = coerce_numeric_assignment_to_existing_type(current->second, std::move(value));
-        }
+        callback_.prepare_rhs_update(*fact, field_key(assign), value);
         return value;
     };
 
@@ -517,44 +415,23 @@ void RhsExecutor::execute_update(CompiledAction const& action) {
     }
 }
 
+::Fact* RhsExecutor::build_rhs_fact(CompiledAction const& action) {
+    auto* fact = callback_.create_fact(action.target_type);
+    for (auto const& assignment : action.assignments) {
+        auto const key = assignment.field_key.empty()
+            ? std::string_view(assignment.field_name) : assignment.field_key;
+        fact->fields[rulesforge::InternedString(key)] = evaluate_assignment(assignment);
+    }
+    return fact;
+}
+
 void RhsExecutor::execute_insert(CompiledAction const& action) {
     ScopedUsTimer timer(g_insert_action_us);
-    Fact* fact = callback_.create_fact(action.target_type); // Creates via fact builder or session-managed builder
-    for (auto const& assign : action.assignments) {
-        std::string_view field_key = assign.field_key.empty() ? std::string_view(assign.field_name) : assign.field_key;
-        rulesforge::InternedString interned_key(field_key);
-        if (assign.has_precomputed_literal) {
-            fact->fields[interned_key] = coerce_assignment_to_declared_type(
-                callback_.get_declared_field_type(fact->type, field_key),
-                assign.precomputed_literal);
-        } else {
-            fact->fields[interned_key] = coerce_assignment_to_declared_type(
-                callback_.get_declared_field_type(fact->type, field_key),
-                evaluate_assignment(assign));
-        }
-    }
-    callback_.add_rhs_fact(fact);
+    callback_.add_rhs_fact(build_rhs_fact(action));
 }
 
 void RhsExecutor::execute_insert_logical(CompiledAction const& action) {
-    Fact* new_fact = callback_.create_fact(action.target_type);
-
-
-    for (auto const& assign : action.assignments) {
-        std::string_view field_key = assign.field_key.empty() ? std::string_view(assign.field_name) : assign.field_key;
-        rulesforge::InternedString interned_key(field_key);
-        if (assign.has_precomputed_literal) {
-            new_fact->fields[interned_key] = coerce_assignment_to_declared_type(
-                callback_.get_declared_field_type(new_fact->type, field_key),
-                assign.precomputed_literal);
-        } else {
-            new_fact->fields[interned_key] = coerce_assignment_to_declared_type(
-                callback_.get_declared_field_type(new_fact->type, field_key),
-                evaluate_assignment(assign));
-        }
-    }
-
-    callback_.logical_insert(*current_token_, new_fact);
+    callback_.logical_insert(*current_token_, build_rhs_fact(action));
 }
 
 void RhsExecutor::execute_retract(CompiledAction const& action) {

@@ -284,9 +284,21 @@ suite("Declared nested scalar constraint admission") {
     check_equal(std::get<int64_t>(*indexed), 123);
     fact.fields["metrics"] = std::shared_ptr<ValueMap>{};
     check_false(fact.get_field("metrics.ready").has_value());
-    auto safe = fact.get_field("metrics!.ready");
+    auto safe = fact.get_field("metrics?.ready");
     check_true(safe.has_value());
     check_true(std::holds_alternative<NilValue>(*safe));
+    fact.fields.clear();
+    check_false(fact.get_field("metrics.ready").has_value());
+    safe = fact.get_field("metrics?.ready");
+    check_true(safe.has_value());
+    check_true(std::holds_alternative<NilValue>(*safe));
+  }
+  it("matches nil through optional access when the receiver field is absent") {
+    auto session = nested_session("metrics?.ready == nil");
+    auto* row = session->create_fact("Snapshot");
+    session->add_fact(row);
+    check_equal(session->execute_query("Matches").size(), 1u);
+    check_equal(session->execute_query("Missing").size(), 0u);
   }
   it("resolves nested scalar types and values on both sides of a join") {
     auto session = nested_session("metrics.load > $request.metrics.load");

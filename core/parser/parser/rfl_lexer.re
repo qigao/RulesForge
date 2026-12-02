@@ -181,7 +181,7 @@ RflToken RflLexer::scan_normal() {
         "&&" { return make_token(TokenType::TK_AND_AND, tok_); }
         "||" { return make_token(TokenType::TK_OR_OR, tok_); }
         ":=" { return make_token(TokenType::TK_COLON_EQ, tok_); }
-        "!." { return make_token(TokenType::TK_BANG_DOT, tok_); }
+        "?." { return make_token(TokenType::TK_OPTIONAL_DOT, tok_); }
         ".*" { return make_token(TokenType::TK_DOTSTAR, tok_); }
 
         // --- Single-char operators ---

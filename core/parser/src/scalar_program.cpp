@@ -105,7 +105,7 @@ public:
             case TokenType::TK_RPAREN: return emit(Lexeme::Close);
             case TokenType::TK_COMMA: return emit(Lexeme::Comma);
             case TokenType::TK_DOT: return emit(Lexeme::Dot);
-            case TokenType::TK_BANG_DOT: return emit(Lexeme::SafeDot);
+            case TokenType::TK_OPTIONAL_DOT: return emit(Lexeme::SafeDot);
             case TokenType::TK_LBRACKET: return emit(Lexeme::LeftIndex);
             case TokenType::TK_RBRACKET: return emit(Lexeme::RightIndex);
             default:
@@ -193,7 +193,7 @@ class Parser {
                 next();
                 if (token_.kind != Lexeme::Identifier)
                     throw std::invalid_argument("Expected scalar field name");
-                access.name.append(safe ? "!." : ".").append(token_.text);
+                access.name.append(safe ? "?." : ".").append(token_.text);
                 next();
             } else {
                 next();

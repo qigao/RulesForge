@@ -6,6 +6,8 @@
 #include "model/rfl_parser_state.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <map>
 #include <span>
@@ -30,7 +32,6 @@ struct ValidationError {
     std::string fact_type;
     std::string field_name;
     std::string message;
-    bool named_enum_mismatch = false;
 
     std::string to_string() const {
         if (field_name.empty()) {
@@ -70,8 +71,6 @@ private:
  */
 class SchemaValidator {
 public:
-    enum class Scope { AllFields, NamedEnums };
-
     explicit SchemaValidator(std::vector<ParsedDeclaration> const& declarations,
                              std::span<ParsedEnum const> enums = {}) {
         for (auto const& decl : declarations) {
@@ -86,14 +85,12 @@ public:
     /**
      * @brief Validate a fact against its declared schema
      * @param fact The fact to validate
-     * @param scope Declared fields to validate
      * @return Vector of validation errors (empty if valid)
      */
-    std::vector<ValidationError> validate(Fact const& fact, Scope scope = Scope::AllFields) const {
+    std::vector<ValidationError> validate(Fact const& fact) const {
         std::vector<ValidationError> errors;
 
         auto resolution = resolve_declaration(fact.type);
-        if (scope == Scope::NamedEnums && !resolution.declaration) return errors;
         if (resolution.is_ambiguous()) {
             errors.push_back({fact.type, "", build_ambiguous_type_message(fact.type, resolution.ambiguous_matches)});
             return errors;
@@ -106,24 +103,13 @@ public:
         }
 
         for (auto const& field : decl->fields) {
-            if (scope == Scope::NamedEnums && !has_named_enum(field)) continue;
             auto it = fact.fields.find(field.name);
             if (it == fact.fields.end()) {
                 continue;  // Missing fields allowed
             }
 
-            if (!validate_field_type(it->second, field.type)) {
-                errors.push_back({
-                    fact.type,
-                    field.name,
-                    "Type mismatch - expected '" + field_type_name(field.type) +
-                    "', got '" + get_value_type_name(it->second) + "'",
-                    has_named_enum(field)
-                });
-                continue;
-            }
-            if (auto error = validate_enum_field(field, it->second)) {
-                errors.push_back({fact.type, field.name, std::move(*error), true});
+            if (auto error = validate_field_value(field, it->second)) {
+                errors.push_back({fact.type, field.name, std::move(*error)});
             }
         }
 
@@ -135,21 +121,36 @@ public:
         return resolution.declaration != nullptr && !resolution.is_ambiguous();
     }
 
-    std::optional<FieldType> get_field_type(std::string const& type_name,
-                                            std::string_view field_name) const {
-        auto const* field = find_field(type_name, field_name);
-        return field ? std::optional{field->type} : std::nullopt;
+    // Normalize values before the session admits the rule-created fact.
+    bool prepare_rhs_insert(Fact& fact) const {
+        auto const* declaration = find_declaration(fact.type);
+        if (!declaration) return false;
+        for (auto const& field : declaration->fields) {
+            auto it = fact.fields.find(field.name);
+            if (it != fact.fields.end()) prepare_assignment(fact.type, field, it->second);
+        }
+        return true;
     }
 
-    std::optional<FieldType> validate_rhs_update(std::string const& type_name,
-                                                 std::string_view field_name,
-                                                 ConstraintValue const& value) const {
-        auto const* field = find_field(type_name, field_name);
-        if (!field) return std::nullopt;
-        if (auto error = validate_enum_field(*field, value)) {
-            throw SchemaValidationException({{type_name, field->name, std::move(*error), true}});
+    void prepare_rhs_update(Fact const& fact, std::string_view field_name,
+                            ConstraintValue& value) const {
+        if (auto const* field = find_field(fact.type, field_name)) {
+            prepare_assignment(fact.type, *field, value);
+            return;
         }
-        return field->type;
+
+        // An undeclared field has only its existing value as a numeric type hint.
+        auto current = fact.fields.find(field_name);
+        if (current == fact.fields.end()) return;
+        if (std::holds_alternative<int64_t>(current->second)) {
+            coerce_numeric(FT_Int, value);
+        } else if (std::holds_alternative<double>(current->second)) {
+            coerce_numeric(FT_Double, value);
+        } else if (std::holds_alternative<uint64_t>(current->second)) {
+            coerce_numeric(FT_UInt64, value);
+        } else if (std::holds_alternative<DurationValue>(current->second)) {
+            coerce_numeric(FT_Duration, value);
+        }
     }
 
     std::string canonicalize_type_name(std::string const& type_name) const {
@@ -164,10 +165,45 @@ public:
     }
 
 private:
-    static bool has_named_enum(ParsedField const& field) {
-        return std::any_of(field.type_params.begin(), field.type_params.end(), [](TypeParameter const& parameter) {
-            return parameter.contains_named_enum();
-        });
+    static void coerce_numeric(FieldType target, ConstraintValue& value) {
+        if (auto const* real = std::get_if<double>(&value); real && (target == FT_Int || target == FT_Long)) {
+            constexpr double min_i64 = static_cast<double>(std::numeric_limits<int64_t>::min());
+            constexpr double max_i64_exclusive = -min_i64;
+            if (*real >= min_i64 && *real < max_i64_exclusive && std::trunc(*real) == *real) {
+                value = static_cast<int64_t>(*real);
+            }
+        } else if (auto const* integer = std::get_if<int64_t>(&value)) {
+            switch (target) {
+                case FT_Double:
+                case FT_Float:
+                    value = static_cast<double>(*integer);
+                    break;
+                case FT_UInt64:
+                    if (*integer >= 0) value = static_cast<uint64_t>(*integer);
+                    break;
+                case FT_Duration:
+                    value = DurationValue{*integer};
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    void prepare_assignment(std::string const& fact_type, ParsedField const& field,
+                            ConstraintValue& value) const {
+        coerce_numeric(field.type, value);
+        if (auto error = validate_field_value(field, value)) {
+            throw SchemaValidationException({{fact_type, field.name, std::move(*error)}});
+        }
+    }
+
+    std::optional<std::string> validate_field_value(ParsedField const& field, ConstraintValue const& value) const {
+        if (!validate_field_type(value, field.type)) {
+            return "Type mismatch - expected '" + field_type_name(field.type) +
+                   "', got '" + get_value_type_name(value) + "'";
+        }
+        return validate_enum_field(field, value);
     }
 
     std::optional<std::string> validate_enum_field(ParsedField const& field, ConstraintValue const& value) const {
