@@ -258,13 +258,13 @@ private:
     std::optional<std::string> validate_collection(ConstraintValue const& value, FieldType kind,
         std::span<TypeParameter const> arguments, CollectionTypes types) const {
         if (arguments.empty() || std::holds_alternative<NilValue>(value)) return std::nullopt;
-        auto check = [types](TypeParameter const& argument) {
+        auto requires_validation = [types](TypeParameter const& argument) {
             return types == CollectionTypes::All || argument.contains_named_enum();
         };
 
         if (kind == FT_List || kind == FT_Set) {
             auto const& element = arguments.front();
-            if (!check(element)) return std::nullopt;
+            if (!requires_validation(element)) return std::nullopt;
             auto validate_elements = [&](auto const* container, std::string_view name) -> std::optional<std::string> {
                 if (!container) return type_mismatch(value, name);
                 if (!*container) return std::nullopt;
@@ -304,8 +304,8 @@ private:
         }
 
         if (kind != FT_Map || arguments.size() != 2) return std::nullopt;
-        bool const check_keys = check(arguments[0]);
-        bool const check_values = check(arguments[1]);
+        bool const check_keys = requires_validation(arguments[0]);
+        bool const check_values = requires_validation(arguments[1]);
         if (!check_keys && !check_values) return std::nullopt;
         auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&value);
         if (!map) return type_mismatch(value, "Map");
