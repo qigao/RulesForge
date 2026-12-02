@@ -397,7 +397,7 @@
           {
             label: 'from collect',
             detail: 'Collect matching facts',
-            insertText: '\\$${1:items}: List() from collect(\\$${2:o}: ${3:Order}())'
+            insertText: '\\$${1:items}: List<${2:Order}>() from collect(${2:Order}())'
           },
           {
             label: 'from unnest',

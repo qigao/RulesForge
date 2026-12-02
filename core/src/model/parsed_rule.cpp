@@ -3,7 +3,7 @@
 ParsedAccumulate::ParsedAccumulate() {}
 
 ParsedAccumulate::ParsedAccumulate(ParsedAccumulate const& other) :
-    function(other.function), argument(other.argument) {
+    function(other.function), argument(other.argument), collect_element_type(other.collect_element_type) {
     if (other.source_pattern) { source_pattern = std::make_unique<ParsedPattern>(*other.source_pattern); }
 }
 
@@ -11,6 +11,7 @@ ParsedAccumulate& ParsedAccumulate::operator=(ParsedAccumulate const& other) {
     if (this == &other) return *this;
     function = other.function;
     argument = other.argument;
+    collect_element_type = other.collect_element_type;
     source_pattern = other.source_pattern ? std::make_unique<ParsedPattern>(*other.source_pattern) : nullptr;
     return *this;
 }

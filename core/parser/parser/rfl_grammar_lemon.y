@@ -175,7 +175,7 @@ static void set_value_list(ParsedConstraint& c, std::vector<ParsedConstraint::Li
 %type value_list         { std::vector<ParsedConstraint::LiteralSyntax>* }
 %type list_value         { ParsedConstraint::LiteralSyntax* }
 %type opt_binding        { std::string* }
-%type accumulate_src_pat { ParsedPattern* }
+%type aggregate_source_pattern { ParsedPattern* }
 %type generic_type       { TypeParameter* }
 
 // Destructors for heap-allocated non-terminals
@@ -192,7 +192,7 @@ static void set_value_list(ParsedConstraint& c, std::vector<ParsedConstraint::Li
 %destructor value_list         { delete $$; }
 %destructor list_value         { delete $$; }
 %destructor opt_binding        { delete $$; }
-%destructor accumulate_src_pat { delete $$; }
+%destructor aggregate_source_pattern { delete $$; }
 %destructor generic_type       { delete $$; }
 
 // Error handling
@@ -482,6 +482,25 @@ standard_pattern(A) ::= qualified_name(N) pattern_constraints(C) opt_window_decl
     delete N;
 }
 
+standard_pattern(A) ::= qualified_name(N) LT(L) qualified_name(T) GT pattern_constraints(C)
+                       FROM COLLECT LPAREN aggregate_source_pattern(P) RPAREN. {
+    auto container = std::unique_ptr<std::string>(N);
+    auto element = std::unique_ptr<std::string>(T);
+    A = new ParsedPattern();
+    A->pos = {ctx->source_name, L.line, L.column};
+    A->fact_type = std::move(*container);
+    A->constraint_root.reset(C);
+    ParsedAccumulate collect;
+    collect.function = "collect";
+    collect.collect_element_type = std::move(*element);
+    collect.source_pattern.reset(P);
+    A->source = std::move(collect);
+    if (A->fact_type != "List") {
+        ctx->add_error(L.line, L.column, "A collect pattern requires List<T>");
+        ctx->failed = true;
+    }
+}
+
 // --- Optional Sliding Window ---
 %type opt_window_decl { ParsedWindow* }
 %destructor opt_window_decl { delete $$; }
@@ -500,8 +519,16 @@ opt_window_decl(A) ::= OVER WINDOW COLON LENGTH LPAREN INTEGER(L) RPAREN. {
 %type pattern_constraints { ConstraintNode* }
 %destructor pattern_constraints { delete $$; }
 
-pattern_constraints(A) ::= LPAREN RPAREN. { A = nullptr; }
-pattern_constraints(A) ::= LPAREN constraint_expr(E) RPAREN. { A = E; }
+// The token driver reads expression operands only inside these delimiters.
+constraint_open ::= LPAREN. { ctx->in_pattern_constraints = true; }
+pattern_constraints(A) ::= constraint_open RPAREN. {
+    ctx->in_pattern_constraints = false;
+    A = nullptr;
+}
+pattern_constraints(A) ::= constraint_open constraint_expr(E) RPAREN. {
+    ctx->in_pattern_constraints = false;
+    A = E;
+}
 
 // --- Not pattern ---
 %type not_pattern { ParsedPattern* }
@@ -855,20 +882,11 @@ opt_from_clause(A) ::= from_clause(F). { A = F; }
 %destructor from_clause { delete $$; }
 
 // Aggregate function and optional argument are parsed from original tokens.
-from_clause(A) ::= FROM ACCUMULATE LPAREN accumulate_src_pat(SP) COMMA
+from_clause(A) ::= FROM ACCUMULATE LPAREN aggregate_source_pattern(SP) COMMA
                     AGGREGATE_CALL(C) RPAREN. {
     auto acc = std::move(ctx->aggregate_calls[C.payload_index]);
     acc.source_pattern = std::unique_ptr<ParsedPattern>(SP);
     A = new PatternSource(std::move(acc));
-}
-
-// from collect(pattern)
-from_clause(A) ::= FROM COLLECT LPAREN pattern(P) RPAREN. {
-    auto* acc = new ParsedAccumulate();
-    acc->function = "collect";
-    acc->source_pattern = std::unique_ptr<ParsedPattern>(P);
-    A = new PatternSource(std::move(*acc));
-    delete acc;
 }
 
 // from unnest($binding.field)
@@ -891,7 +909,7 @@ from_clause(A) ::= FROM ENTRY_POINT STRING(N). {
 }
 
 // --- Accumulate source pattern ---
-accumulate_src_pat(A) ::= opt_binding(B) qualified_name(N) pattern_constraints(C) opt_window_decl(W) opt_accum_source_clause(S). {
+aggregate_source_pattern(A) ::= opt_binding(B) qualified_name(N) pattern_constraints(C) opt_window_decl(W) opt_accum_source_clause(S). {
     A = new ParsedPattern();
     A->type = PatternType::STANDARD;
     A->fact_type = *N;

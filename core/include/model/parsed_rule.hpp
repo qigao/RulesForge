@@ -25,6 +25,7 @@ struct ParsedAccumulate {
   std::unique_ptr<ParsedPattern> source_pattern;
   std::string function;
   std::optional<rulesforge::ScalarArgument> argument;
+  std::string collect_element_type;
   ParsedAccumulate();
   ParsedAccumulate(ParsedAccumulate const &other);
   ParsedAccumulate(ParsedAccumulate &&) = default;

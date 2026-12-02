@@ -34,7 +34,8 @@ QueryResult QueryEngine::execute(std::string const& query_name,
             auto* value = std::get_if<ConstraintValue>(&inputs[i]);
             if (!value) return QueryResult::error(label + " requires a value.");
             try {
-                session.schema_validator_->prepare_assignment(parameter.fact_type, *parameter.scalar, *value);
+                session.schema_validator_->prepare_assignment(parameter.fact_type, *parameter.scalar, *value,
+                                                               SchemaValidator::CollectionTypes::All);
             } catch (SchemaValidationException const& error) {
                 return QueryResult::error(label + ": " + error.what());
             }
@@ -61,7 +62,8 @@ QueryResult QueryEngine::execute(std::string const& query_name,
                 if (!fact) throw std::logic_error("Missing query return binding: " + column.name);
                 if (column.scalar) {
                     auto value = fact->get_field(column.source_field).value_or(NilValue{});
-                    session.schema_validator_->prepare_assignment(query_name, *column.scalar, value);
+                    session.schema_validator_->prepare_assignment(query_name, *column.scalar, value,
+                                                                   SchemaValidator::CollectionTypes::All);
                     row.values.emplace_back(std::move(value));
                 } else {
                     row.values.emplace_back(fact);

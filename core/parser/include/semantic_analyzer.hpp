@@ -62,6 +62,10 @@ public:
     // dynamic Object or unparameterized container, not a missing declaration.
     std::optional<ParsedField> resolve_field_path(std::string const& type_name,
                                                    std::string_view field,
+                                                   ParsedRule const& context,
+                                                   std::string_view collect_element_type = {});
+    std::optional<ParsedField> resolve_field_path(ParsedPattern const& pattern,
+                                                   std::string_view field,
                                                    ParsedRule const& context);
 
     std::optional<std::string> resolve_type(std::string const& type_name, std::string const& package_ctx,

@@ -188,19 +188,21 @@ rulesforge::FactSlot const* StatefulSession::sync_fact_slots(
 }
 
 void StatefulSession::add_fact(Fact* fact) {
-    add_fact_impl(fact, false);
+    add_fact_impl(fact, FactOrigin::Host);
 }
 
 void StatefulSession::add_rhs_fact(Fact* fact) {
-    add_fact_impl(fact, true);
+    add_fact_impl(fact, FactOrigin::Rule);
 }
 
-void StatefulSession::add_fact_impl(Fact* fact, bool from_rule) {
+void StatefulSession::add_fact_impl(Fact* fact, FactOrigin origin) {
     if (!fact) return;
     ensure_consistent_for_mutation("adding facts");
-    fact->type = canonicalize_fact_type_name(fact->type);
-    if (!from_rule || !schema_validator_->prepare_rhs_insert(*fact)) {
-        validate_fact_for_insert(*fact);
+    if (origin != FactOrigin::Aggregate) {
+        fact->type = canonicalize_fact_type_name(fact->type);
+        if (origin != FactOrigin::Rule || !schema_validator_->prepare_rhs_insert(*fact)) {
+            validate_fact_for_insert(*fact);
+        }
     }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
 

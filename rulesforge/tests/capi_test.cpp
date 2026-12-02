@@ -1730,6 +1730,8 @@ end
             char const rfl[] = R"(
                 query Echo($n: long, $tags: List<String>) returns ($tags: List<String>, $n: long)
                 end
+                query Integers($items: List<int>) returns ($items: List<int>)
+                end
             )";
             check_equal(ruleforge_kb_load_drl(kb, rfl), RULES_FORGE_OK);
             ruleforge_stateful_session_t session = nullptr;
@@ -1746,6 +1748,9 @@ end
                 {nullptr, data_bind_value_get(input, "tags"), nullptr}
             };
             ruleforge_query_result_t result = nullptr;
+            check_equal(ruleforge_session_query(session, "Integers", arguments + 1, 1, &result),
+                        RULES_FORGE_ERROR_QUERY_FAILED);
+            check(result == nullptr);
             check_equal(ruleforge_session_query(session, "Echo", arguments, 2, &result), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(result), 1);
             check_equal(ruleforge_query_result_get_column_count(result), 2);

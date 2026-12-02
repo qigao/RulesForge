@@ -192,8 +192,7 @@ parser_state rfl_parse_lemon(std::string_view input,
     RflLexer lexer(input, source_name);
     void* parser = RflParseAlloc(malloc, &ctx);
 
-    // Only rule/query conditions admit comparison operands. In declarations,
-    // LT/GT remain generic-type delimiters owned by the Lemon grammar.
+    // Distinguish query declarations from calls in the LHS.
     bool in_conditions = false;
     bool reading_query_returns = false;
     bool reading_query_arguments = false;
@@ -291,7 +290,7 @@ parser_state rfl_parse_lemon(std::string_view input,
         RflLemonToken ltok{tok.text.data(), tok.text.size(), tok.line, tok.column, 0};
         RflParse(parser, lemon_id, ltok);
 
-        if (in_conditions && is_comparison(tok.type) && !ctx.failed) {
+        if (ctx.in_pattern_constraints && is_comparison(tok.type) && !ctx.failed) {
             std::vector<RflToken> operand;
             std::vector<TokenType> closing;
             size_t bytes = 0;

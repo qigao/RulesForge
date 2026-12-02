@@ -1351,6 +1351,108 @@ suite("RFL Engine") {
             check(session->execute_query("outputs").empty());
         }
 
+        it("checks nested query arguments before propagation") {
+            auto session = build_session(R"(
+                query values($items: Map<String, List<int>>) returns ($items: Map<String, List<int>>)
+                end
+                query choices($items: Set<String>) returns ($items: Set<String>)
+                end
+            )");
+            auto items = std::make_shared<ValueMap>();
+            items->entries.emplace(std::string("selected"), make_typed_list({int64_t{7}}));
+            auto result = session->execute_query("values", {ConstraintValue{items}});
+            check(result.success());
+            check_equal(result.size(), 1u);
+
+            auto bad_key = std::make_shared<ValueMap>();
+            bad_key->entries.emplace(int64_t{1}, make_typed_list({int64_t{7}}));
+            auto wrong_key = session->execute_query("values", {ConstraintValue{bad_key}});
+            check(!wrong_key.success());
+            check(wrong_key.error_message().find("Map key [0]") != std::string::npos);
+
+            auto bad_list = std::make_shared<ValueMap>();
+            bad_list->entries.emplace(std::string("selected"), make_typed_list({std::string("seven")}));
+            auto wrong_item = session->execute_query("values", {ConstraintValue{bad_list}});
+            check(!wrong_item.success());
+            check(wrong_item.error_message().find("Map value [0] - List element [0]") != std::string::npos);
+
+            auto options = std::make_shared<ValueSet>();
+            options->values.insert(int64_t{1});
+            check(!session->execute_query("choices", {ConstraintValue{options}}).success());
+        }
+
+        it("returns typed collected results and checks their use in queries") {
+            auto session = build_session(R"(
+                declare Order amount: int end
+                declare CollectOrders minAmount: int end
+                query orders($minimum: int) returns ($orders: List<Order>)
+                    $orders: List<Order>() from collect(Order(amount >= $minimum))
+                end
+                rule "Collect by request" when
+                    $request: CollectOrders()
+                    $batch: List<Order>(result.size > 0) from collect(Order(amount >= $request.minAmount))
+                then
+                end
+            )");
+            session->set_validation_mode(ValidationMode::Strict);
+            auto* request = session->create_fact("CollectOrders");
+            request->fields["minAmount"] = int64_t{5};
+            session->add_fact(request);
+
+            auto* order = session->create_fact("Order");
+            order->fields["amount"] = int64_t{6};
+            session->add_fact(order);
+            auto batch = session->execute_query("orders", {ConstraintValue{int64_t{5}}});
+            check(batch.success());
+            check_equal(batch.size(), 1u);
+            auto value = batch.single().getValue("$orders");
+            check(value.has_value());
+            check(std::holds_alternative<FactList>(value.value()));
+            auto const& entries = std::get<FactList>(value.value()).facts;
+            check_equal(entries.size(), 1u);
+            check(entries.at(0) == order);
+            check_equal(session->fire_all_rules(), 1);
+
+            session->retract_fact(order);
+            auto empty = session->execute_query("orders", {ConstraintValue{int64_t{5}}});
+            check(empty.success());
+            check_equal(empty.size(), 1u);
+            check(std::get<FactList>(empty.single().getValue("$orders").value()).facts.empty());
+        }
+
+        it("rejects incompatible collect and query collection declarations") {
+            auto rejects = [&](std::string const& body, std::string_view message) {
+                ParsingResult result;
+                auto parsed = try_parse_drl(
+                    "declare Order amount: int end\n"
+                    "declare Customer number: int end\n"
+                    "declare Payload items: List<String> end\n" + body, result);
+                check(!parsed);
+                check(std::any_of(result.errors.begin(), result.errors.end(), [message](auto const& error) {
+                    return error.message.find(message) != std::string::npos;
+                }));
+            };
+            rejects(R"(
+                query wrong() returns ($items: List<Customer>)
+                    $items: List<Customer>() from collect(Order())
+                end
+            )", "must match the declared List element type");
+            rejects(R"(
+                query wrong() returns ($items: List<Customer>)
+                    $items: List<Order>() from collect(Order())
+                end
+            )", "Incompatible query return type");
+            rejects(R"(
+                query takes($items: List<int>) returns ($items: List<int>)
+                end
+                rule "wrong argument" when
+                    $input: Payload()
+                    query takes($input.items) into ($values)
+                then
+                end
+            )", "Incompatible query argument type");
+        }
+
         it("runs parameterized rule-side query call orchestration") {
             auto session = build_session(R"(
                 declare Customer

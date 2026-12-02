@@ -270,6 +270,49 @@ bool compatible_rhs_assignment(ParsedField const& target, ScalarType const& valu
   return !source || compatible_enum_arguments(target.type_params, source->type_params);
 }
 
+bool compatible_query_arguments(std::span<TypeParameter const> target,
+                                std::span<TypeParameter const> source) {
+  if (target.empty() || source.empty()) return true;
+  return std::equal(target.begin(), target.end(), source.begin(), source.end(),
+      [](TypeParameter const& expected, TypeParameter const& actual) {
+        if (dynamic_assignment_type(expected.base_type, expected.custom_type) ||
+            dynamic_assignment_type(actual.base_type, actual.custom_type)) {
+          return true;
+        }
+        if (expected.base_type == actual.base_type) {
+          return compatible_enum_names(expected.custom_type, actual.custom_type) &&
+              compatible_query_arguments(expected.arguments, actual.arguments);
+        }
+        switch (expected.base_type) {
+          case FT_Int: return actual.base_type == FT_Long;
+          case FT_Long: return actual.base_type == FT_Int;
+          case FT_Float: return actual.base_type == FT_Double;
+          case FT_Double: return actual.base_type == FT_Float;
+          case FT_Number:
+            return actual.base_type == FT_Int || actual.base_type == FT_Long ||
+                actual.base_type == FT_Float || actual.base_type == FT_Double;
+          default: return false;
+        }
+      });
+}
+
+bool compatible_query_value(ParsedField const& target, ScalarType const& value,
+                            std::optional<ParsedField> const& source) {
+  if (!compatible_primitive_assignment(target, value)) return false;
+  auto const kind = scalar_kind(target);
+  if (kind == ScalarKind::Unknown || value.kind == ScalarKind::Unknown ||
+      value.kind == ScalarKind::Nil || (!collection_kind(kind) && !collection_kind(value.kind)))
+    return true;
+  return kind == value.kind &&
+      (!source || compatible_query_arguments(target.type_params, source->type_params));
+}
+
+std::string_view collect_element_type(ParsedPattern const& pattern) {
+  if (auto const* aggregate = std::get_if<ParsedAccumulate>(&pattern.source))
+    return aggregate->collect_element_type;
+  return {};
+}
+
 // Binding compatibility is independent of token depth. Field aliases compare
 // declared field types (including generic shape), not their owner or spelling.
 struct BindingShape {
@@ -277,6 +320,7 @@ struct BindingShape {
   std::string owner_type;
   std::string field_path;
   std::optional<ParsedField> field;
+  std::string_view collect_element;
 };
 
 // Collection lookup uses the storage comparator, not relational numeric or
@@ -332,7 +376,8 @@ bool validate_collection_predicate(CompareOp op,
 
 bool compatible_binding(BindingShape const& a, BindingShape const& b) {
   if (a.kind != b.kind) return false;
-  if (a.kind != BindingKind::Field) return a.owner_type == b.owner_type;
+  if (a.kind != BindingKind::Field)
+    return a.owner_type == b.owner_type && a.collect_element == b.collect_element;
   if (!a.field || !b.field || a.field->type == FT_Unknown || b.field->type == FT_Unknown)
     return a.owner_type == b.owner_type && a.field_path == b.field_path;
   return a.field->type == b.field->type && a.field->type_params == b.field->type_params;
@@ -344,12 +389,12 @@ BindingShape binding_shape(SymbolInfo const& info, SemanticAnalyzer& analyzer,
   if (info.source_field_of_binding) {
     auto const& path = *info.source_field_of_binding;
     return {BindingKind::Field, pattern.fact_type, path,
-            analyzer.resolve_field_path(pattern.fact_type, path, rule)};
+            analyzer.resolve_field_path(pattern, path, rule), collect_element_type(pattern)};
   }
   auto kind = BindingKind::Fact;
   if (std::holds_alternative<ParsedAccumulate>(pattern.source)) kind = BindingKind::Aggregate;
   else if (std::holds_alternative<ParsedUnnest>(pattern.source)) kind = BindingKind::Element;
-  return {kind, pattern.fact_type, {}, std::nullopt};
+  return {kind, pattern.fact_type, {}, std::nullopt, collect_element_type(pattern)};
 }
 
 bool pattern_adds_fact_to_token(ParsedPattern const& pattern)
@@ -432,7 +477,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     ScalarType lhs_type;
     std::optional<ParsedField> lhs_shape;
     if (!fact_type.empty() && !constraint.left_field.empty()) {
-      lhs_shape = analyzer.resolve_field_path(fact_type, constraint.left_field, rule);
+      lhs_shape = analyzer.resolve_field_path(pattern, constraint.left_field, rule);
       if (!lhs_shape) {
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             constraint.left_field + "' not found on fact type '" + fact_type + "'.");
@@ -455,7 +500,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
         path = *info.source_field_of_binding;
         if (field != "this") path += "." + field;
       }
-      auto shape = analyzer.resolve_field_path(info.pattern->fact_type, path, rule);
+      auto shape = analyzer.resolve_field_path(*info.pattern, path, rule);
       if (!shape) {
         analyzer.add_error(pos, "In rule '" + rule.name + "', constraint field '" +
             path + "' not found on fact type '" + info.pattern->fact_type + "'.");
@@ -538,7 +583,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
     }
     if (constraint.temporal_constraint) {
       auto& temporal = *constraint.temporal_constraint;
-      auto lhs = analyzer.resolve_field_path(fact_type, temporal.lhs_field, rule);
+      auto lhs = analyzer.resolve_field_path(pattern, temporal.lhs_field, rule);
       if (!lhs)
         analyzer.add_error(pos, "In rule '" + rule.name + "', temporal field '" +
             temporal.lhs_field + "' not found on fact type '" + fact_type + "'.");
@@ -567,7 +612,7 @@ void analyze_constraint_node_recursive(ConstraintNode* node,
                   info->pattern == &pattern ? std::nullopt : std::optional<BindingId>{info->id}});
         } else if (variable.name == variable.binding && !variable.binding.empty()) {
           auto path = variable.binding.substr(1);
-          if (auto shape = analyzer.resolve_field_path(fact_type, path, rule)) {
+          if (auto shape = analyzer.resolve_field_path(pattern, path, rule)) {
             type = scalar_type(*shape);
             constraint.right_arith_program->bind_lhs_variable(variable.ordinal,
                 ScalarReference{variable.binding, std::move(path), std::nullopt});
@@ -792,7 +837,14 @@ bool SemanticAnalyzer::resolve_expression_enums(
 }
 
 std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
-    std::string const& type_name, std::string_view field, ParsedRule const& context)
+    ParsedPattern const& pattern, std::string_view field, ParsedRule const& context)
+{
+  return resolve_field_path(pattern.fact_type, field, context, collect_element_type(pattern));
+}
+
+std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
+    std::string const& type_name, std::string_view field, ParsedRule const& context,
+    std::string_view collect_element)
 {
   if (field == "this") return ParsedField{"this", FT_Long, {}};
   std::vector<PathSegment> segments;
@@ -821,7 +873,10 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
   bool root = true;
   for (auto const& segment : segments) {
     if (segment.name.empty()) return std::nullopt;
-    if (shape.type == FT_Object && !shape.type_params.empty()) {
+    if (root && !collect_element.empty()) {
+      if (segment.name != "result") return std::nullopt;
+      shape = {"result", FT_List, {TypeParameter{FT_Object, std::string(collect_element)}}};
+    } else if (shape.type == FT_Object && !shape.type_params.empty()) {
       auto const& name = shape.type_params[0].custom_type;
       if (name == "Object" || name == "object") {
         shape = simple(FT_Unknown);
@@ -993,7 +1048,7 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule)
     auto path = field;
     if (shape.kind == BindingKind::Field)
       path = shape.field_path + "." + field;
-    auto leaf = resolve_field_path(shape.owner_type, path, rule);
+    auto leaf = resolve_field_path(shape.owner_type, path, rule, shape.collect_element);
     if (!leaf) {
       add_error({rule.pos.source, action.source_line, action.source_column},
           "In rule '" + rule.name + "', RHS field '" + path +
@@ -1179,8 +1234,8 @@ void SemanticAnalyzer::analyze_query(ParsedQuery& query)
 
     if (output.scalar) {
       auto actual = output.source_field.empty() ? std::nullopt :
-          resolve_field_path(symbol.pattern->fact_type, output.source_field, dummy_context);
-      if (!actual || !compatible_rhs_assignment(*output.scalar, scalar_type(*actual), actual)) {
+          resolve_field_path(*symbol.pattern, output.source_field, dummy_context);
+      if (!actual || !compatible_query_value(*output.scalar, scalar_type(*actual), actual)) {
         add_error(output.pos, "Incompatible query return type for '" + output.name + "'.");
       }
     } else if (binding_shape(symbol, *this, dummy_context).kind != BindingKind::Fact ||
@@ -1308,6 +1363,19 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             }
           }
 
+          if (!arg.collect_element_type.empty()) {
+            auto element = resolve_type(arg.collect_element_type, rule.source_package, rule.source_imports);
+            auto schema = element ? type_schemas_.find(*element) : type_schemas_.end();
+            if (!element || *element != arg.source_pattern->fact_type ||
+                parse_field_type(*element) != FT_Unknown || schema == type_schemas_.end() ||
+                !std::holds_alternative<ParsedDeclaration const*>(schema->second)) {
+              add_error(pattern_pos, "collect source type '" + arg.source_pattern->fact_type +
+                  "' must match the declared List element type '" + arg.collect_element_type + "'.");
+              return;
+            }
+            arg.collect_element_type = std::move(*element);
+          }
+
           SymbolTable source_symbols = symbols;
           if (!arg.source_pattern->binding.empty()) {
             arg.source_pattern->binding_id = allocate_binding_id();
@@ -1406,7 +1474,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             path = *info.source_field_of_binding;
             if (arg.source_field != "this") path += "." + arg.source_field;
           }
-          auto leaf = resolve_field_path(info.pattern->fact_type, path, rule);
+          auto leaf = resolve_field_path(*info.pattern, path, rule);
           if (!leaf) {
             add_error(pattern_pos, "In rule '" + rule.name + "', unnest field '" +
                 path + "' not found on fact type '" + info.pattern->fact_type + "'.");
@@ -1455,7 +1523,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
               reference.field = std::move(path);
             }
             reference.declaration_id = info.id;
-            auto type = resolve_field_path(info.pattern->fact_type, reference.field, rule);
+            auto type = resolve_field_path(*info.pattern, reference.field, rule);
             if (!type) add_error(pattern_pos, "Invalid query argument path '" + reference.field + "'.");
             return type;
           };
@@ -1498,7 +1566,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             } else {
               actual = scalar_type(std::get<ConstraintValue>(argument));
             }
-            if (!compatible_rhs_assignment(*parameter.scalar, actual, shape)) {
+            if (!compatible_query_value(*parameter.scalar, actual, shape)) {
               add_error(pattern_pos, "Incompatible query argument type for '" + parameter.name + "'.");
             }
           }
@@ -1536,7 +1604,7 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
         path = *info.source_field_of_binding;
         if (field != "this") path += "." + field;
       }
-      auto shape = resolve_field_path(info.pattern->fact_type, path, rule);
+      auto shape = resolve_field_path(*info.pattern, path, rule);
       if (!shape) {
         add_error(pattern.pos, "In " + rule.name + ", eval field '" + path +
             "' not found on fact type '" + info.pattern->fact_type + "'.");

@@ -430,11 +430,17 @@ $total: Number() from accumulate(
 )
 ```
 
-2. `from collect(pattern)`
+2. `List<T>() from collect(pattern)`
 
 ```rfl
-$items: AnyType() from collect($o: Order())
+$items: List<Order>() from collect(Order())
 ```
+
+The element type must match the collected fact type. Read `$items.result` as an
+ordered list of the matching facts. An empty match produces an empty list.
+Migrate an untyped collect result or a wrapper record to `List<T>`, using the
+source fact type for `T`. The engine uses the existing RETE membership and
+exposes its result through the typed `result` field.
 
 3. `from unnest($binding.field)`
 
@@ -623,7 +629,9 @@ A query reads current working memory. Each matching tuple contributes one row.
 Return columns name visible bindings and keep their declared order. Fact
 columns retain working-memory identity. Value columns can be read or passed to
 another query. Calls must supply matching argument and return arity, and the
-compiler rejects recursive query dependencies.
+compiler rejects recursive query dependencies. For typed collections, query
+admission checks list and set elements and map keys and values against the
+declared types. Collection values keep their stored element representations.
 
 C hosts call `ruleforge_session_query` with arguments in parameter order. Pass
 a null argument array and a count of zero for a parameterless query. An
