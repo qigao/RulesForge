@@ -1,7 +1,6 @@
 #ifndef AGENDA_HPP
 #define AGENDA_HPP
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -19,12 +18,6 @@
 
 class Agenda {
 public:
-  struct DelayedActivation {
-    std::chrono::steady_clock::time_point fire_time;
-    Activation activation;
-    bool operator>(DelayedActivation const &other) const { return fire_time > other.fire_time; }
-  };
-
   void add(Activation const &activation) {
     size_t const h = activation.hash_value;
     if (h < kDenseLimit) {
@@ -84,34 +77,12 @@ public:
     }
   }
 
-  void add_with_duration(Activation const &activation) {
-    if (activation.rule->duration > 0) {
-      auto fire_time =
-          std::chrono::steady_clock::now() + std::chrono::milliseconds(activation.rule->duration);
-      delayed_activations_.push({fire_time, activation});
-      return;
-    }
-    add(activation);
-  }
-
   void add_batch(std::vector<Activation> const &activations) {
     if (fast_mode_) {
       fast_stack_.reserve(fast_stack_.size() + activations.size());
     }
     for (auto const &activation : activations) {
       add(activation);
-    }
-  }
-
-  void flush_ready_delayed() {
-    if (delayed_activations_.empty()) {
-      return;
-    }
-    auto now = std::chrono::steady_clock::now();
-    while (!delayed_activations_.empty() && delayed_activations_.top().fire_time <= now) {
-      auto delayed = delayed_activations_.top();
-      delayed_activations_.pop();
-      add(delayed.activation);
     }
   }
 
@@ -463,9 +434,6 @@ private:
   std::unordered_set<size_t> no_loop_blocked_;
   std::unordered_set<ParsedRule const *> lock_on_active_blocked_;
   std::unordered_map<std::string, std::unordered_set<size_t>> activation_group_map_;
-  std::priority_queue<DelayedActivation, std::vector<DelayedActivation>,
-                      std::greater<DelayedActivation>>
-      delayed_activations_;
 };
 
 #endif // AGENDA_HPP

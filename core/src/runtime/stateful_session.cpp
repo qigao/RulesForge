@@ -566,7 +566,6 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
 
     bool const timing_enabled = tracer_.is_enabled();
     while (true) {
-        agenda_.flush_ready_delayed();
 
         if (halt_requested_) {
             logi("Rule execution halted by rfl.halt() after {} rules fired.", total_fired_count);
@@ -926,7 +925,7 @@ void StatefulSession::add_activation(Activation const& activation) {
         }
         tracer_.trace_rule_matched(activation.rule->name, involved_facts);
     }
-    agenda_.add_with_duration(activation);
+    agenda_.add(activation);
     runtime_counters_.agenda_add_calls++;
 }
 

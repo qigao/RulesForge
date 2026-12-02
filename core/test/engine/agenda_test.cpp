@@ -11,7 +11,6 @@ namespace {
 ParsedRule make_mock_rule(int salience) {
     ParsedRule rule;
     rule.salience = salience;
-    rule.duration = 0;
     rule.activation_group = std::nullopt;
     rule.agenda_group = std::nullopt;
     rule.lock_on_active = false;

@@ -13,7 +13,6 @@ std::vector<ParsedRule> make_mock_rules(size_t count) {
     std::vector<ParsedRule> rules(count);
     for (size_t i = 0; i < count; ++i) {
         rules[i].salience = static_cast<int>(i % 2000) - 1000;
-        rules[i].duration = 0;
         rules[i].activation_group = std::nullopt;
         rules[i].agenda_group = std::nullopt;
         rules[i].lock_on_active = false;
