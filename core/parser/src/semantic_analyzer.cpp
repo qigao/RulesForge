@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
@@ -220,6 +221,53 @@ bool compatible_primitive_assignment(ParsedField const& target, ScalarType const
     case FT_String: return value.kind == ScalarKind::String;
     default: return true;
   }
+}
+
+bool dynamic_assignment_type(FieldType type, std::string_view name) {
+  return type == FT_Unknown || (type == FT_Object && (name.empty() || parse_field_type(name) == FT_Object));
+}
+
+bool compatible_enum_arguments(std::span<TypeParameter const> target,
+                               std::span<TypeParameter const> source) {
+  if (target.empty() || source.empty()) return true;
+  return std::equal(target.begin(), target.end(), source.begin(), source.end(),
+      [](TypeParameter const& expected, TypeParameter const& actual) {
+        if (dynamic_assignment_type(expected.base_type, expected.custom_type) ||
+            dynamic_assignment_type(actual.base_type, actual.custom_type)) {
+          return true;
+        }
+        if (expected.base_type != actual.base_type) {
+          return !expected.contains_named_enum() && !actual.contains_named_enum();
+        }
+        if (expected.base_type == FT_Enum) {
+          return compatible_enum_names(expected.custom_type, actual.custom_type);
+        }
+        return compatible_enum_arguments(expected.arguments, actual.arguments);
+      });
+}
+
+bool compatible_rhs_assignment(ParsedField const& target, ScalarType const& value,
+                               std::optional<ParsedField> const& source) {
+  if (!compatible_primitive_assignment(target, value)) return false;
+  if (value.kind == ScalarKind::Nil) return true;
+  auto enum_collection = [](ParsedField const& field) {
+    return collection_kind(scalar_kind(field)) &&
+        std::any_of(field.type_params.begin(), field.type_params.end(), [](TypeParameter const& arg) {
+          return arg.contains_named_enum();
+        });
+  };
+  if (!enum_collection(target) && !(source && enum_collection(*source))) return true;
+
+  auto dynamic_field = [](ParsedField const& field) {
+    auto const name = field.type_params.empty() ? std::string_view{}
+        : std::string_view{field.type_params.front().custom_type};
+    return dynamic_assignment_type(field.type, name);
+  };
+  if (dynamic_field(target) || (source ? dynamic_field(*source) : value.kind == ScalarKind::Unknown)) {
+    return true;
+  }
+  if (scalar_kind(target) != value.kind) return false;
+  return !source || compatible_enum_arguments(target.type_params, source->type_params);
 }
 
 // Binding compatibility is independent of token depth. Field aliases compare
@@ -922,15 +970,18 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
   // RHS operands have already been resolved by BindingId. Validate paths
   // against their common declared binding shape, not a physical branch slot.
   auto check_match_path = [&](CompiledAction const& action, BindingAddress address,
-                              std::string const& field, bool bare_fact_identity = false) -> ScalarType {
+                              std::string const& field, bool bare_fact_identity = false,
+                              std::optional<ParsedField>* resolved_shape = nullptr) -> ScalarType {
     if (address.source != BindingSource::Match) return {};
     auto const& name = rule.rhs_binding_names.at(address.id);
     auto const& shape = common_shapes.at(name);
     if (field.empty() || field == "this") {
       // Bare match facts yield IDs; explicit .this yields nil, as in RHS reads.
-      return shape.kind == BindingKind::Field
-          ? (shape.field ? scalar_type(*shape.field) : ScalarType{})
-          : ScalarType{bare_fact_identity ? ScalarKind::Numeric : ScalarKind::Nil, {}};
+      if (shape.kind == BindingKind::Field) {
+        if (resolved_shape) *resolved_shape = shape.field;
+        return shape.field ? scalar_type(*shape.field) : ScalarType{};
+      }
+      return {bare_fact_identity ? ScalarKind::Numeric : ScalarKind::Nil, {}};
     }
     auto path = field;
     if (shape.kind == BindingKind::Field)
@@ -942,7 +993,9 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
           "' not found on fact type '" + shape.owner_type + "'.");
       return {};
     }
-    return scalar_type(*leaf);
+    auto type = scalar_type(*leaf);
+    if (resolved_shape) *resolved_shape = std::move(leaf);
+    return type;
   };
   auto check_expression = [&](CompiledAction const& action,
                               std::shared_ptr<ExpressionDescriptor> const& program) -> ScalarType {
@@ -955,7 +1008,8 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
                                                access.name == access.binding);
     return validate_scalar_expression(ast, types, *this, pos, rule);
   };
-  auto check_assignment = [&](CompiledAction const& action, FieldAssignment& value) -> ScalarType {
+  auto check_assignment = [&](CompiledAction const& action, FieldAssignment& value,
+                               std::optional<ParsedField>* resolved_shape = nullptr) -> ScalarType {
     if (value.enum_member) {
       auto literal = resolve_enum_member(*value.enum_member,
           {rule.pos.source, action.source_line, action.source_column}, rule);
@@ -966,7 +1020,7 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
     }
     if (value.type == RhsValueType::VAR_REF)
       return check_match_path(action, value.ref_address, value.ref_field,
-                              value.var_ref == value.ref_binding);
+                              value.var_ref == value.ref_binding, resolved_shape);
     if (value.has_precomputed_literal)
       return scalar_type(value.precomputed_literal);
     return check_expression(action, value.numeric_expr);
@@ -982,13 +1036,14 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
       }
       SourcePosition pos{rule.pos.source, action.source_line, action.source_column};
       for (auto& value : action.assignments) {
-        auto type = check_assignment(action, value);
+        std::optional<ParsedField> source_shape;
+        auto type = check_assignment(action, value, &source_shape);
         if (!target_type) continue;
         auto target = resolve_field_path(*target_type, value.field_name, rule);
         if (!target) {
           add_error(pos, "In rule '" + rule.name + "', RHS assignment field '" +
               value.field_name + "' not found on fact type '" + *target_type + "'.");
-        } else if (!compatible_primitive_assignment(*target, type)) {
+        } else if (!compatible_rhs_assignment(*target, type, source_shape)) {
           add_error(pos, "In rule '" + rule.name + "', RHS assignment has incompatible type for field '" +
               value.field_name + "' on fact type '" + *target_type + "'.");
         }

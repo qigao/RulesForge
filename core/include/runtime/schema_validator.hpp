@@ -5,7 +5,6 @@
 #include "model/fact.hpp"
 #include "model/rfl_parser_state.hpp"
 
-#include <algorithm>
 #include <stdexcept>
 #include <map>
 #include <span>
@@ -178,11 +177,6 @@ private:
         return std::nullopt;
     }
 
-    static bool contains_named_enum(TypeParameter const& parameter) {
-        if (parameter.base_type == FT_Enum) return !parameter.custom_type.empty();
-        return std::any_of(parameter.arguments.begin(), parameter.arguments.end(), contains_named_enum);
-    }
-
     std::optional<std::string> validate_enum_parameter(ConstraintValue const& value,
                                                         TypeParameter const& parameter) const {
         if (parameter.base_type == FT_Enum) return validate_named_enum(value, parameter.custom_type);
@@ -201,7 +195,7 @@ private:
 
         if (kind == FT_List || kind == FT_Set) {
             auto const& element = arguments.front();
-            if (!contains_named_enum(element)) return std::nullopt;
+            if (!element.contains_named_enum()) return std::nullopt;
             auto validate_elements = [&](auto const* container, std::string_view name) -> std::optional<std::string> {
                 if (!container) return type_mismatch(name);
                 if (!*container) return std::nullopt;
@@ -225,8 +219,8 @@ private:
         }
 
         if (kind != FT_Map || arguments.size() != 2) return std::nullopt;
-        bool const check_keys = contains_named_enum(arguments[0]);
-        bool const check_values = contains_named_enum(arguments[1]);
+        bool const check_keys = arguments[0].contains_named_enum();
+        bool const check_values = arguments[1].contains_named_enum();
         if (!check_keys && !check_values) return std::nullopt;
         auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&value);
         if (!map) return type_mismatch("Map");

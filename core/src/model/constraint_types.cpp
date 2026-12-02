@@ -1,6 +1,14 @@
 #include "model/constraint_types.hpp"
 #include "expression_descriptor.hpp"
+#include <algorithm>
 #include <sstream>
+
+bool TypeParameter::contains_named_enum() const {
+    if (base_type == FT_Enum) return !custom_type.empty();
+    return std::any_of(arguments.begin(), arguments.end(), [](TypeParameter const& argument) {
+        return argument.contains_named_enum();
+    });
+}
 
 std::optional<bool> rulesforge::compare_enum_operands(CompareOp op, ConstraintValue const& lhs,
                                                      ConstraintValue const& rhs) {

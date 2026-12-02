@@ -217,6 +217,54 @@ suite("Semantic Analysis") {
         )", "incompatible binding '$routes' across OR branches");
     }
 
+    it("rejects incompatible enum collections in RHS assignments") {
+        std::string const declarations = R"(
+            enum Status Pending, Paid end
+            enum Other Pending, Paid end
+            declare Order
+                history: List<Status>
+                routes: Map<String, List<Status>>
+                seen: Set<Status>
+                labels: List<String>
+            end
+            declare Input
+                other: List<Other>
+                history: List<Status>
+                routes: Map<String, List<Other>>
+            end
+        )";
+        for (auto const* action : {
+                "update $o { history = $other }",
+                "update $o { seen = $input.history }",
+                "update $o { labels = $input.history }",
+                "update $o { history = 1 }",
+                "insert Order { routes = $input.routes }",
+                "insertLogical Order { history = ($input.routes[\"west\"]) }"
+            }) {
+            auto result = run_semantic_analysis(declarations +
+                "rule \"Invalid\" when $o: Order() $input: Input($other: other) then " + action + " end");
+            check(!result.success, "Action: %s", action);
+            check_equal(result.errors.size(), 1u);
+            check_contains(result.errors.front().message.c_str(), "RHS assignment has incompatible type");
+        }
+    }
+
+    it("admits compatible enum collections and explicit dynamic types in RHS assignments") {
+        auto result = run_semantic_analysis(R"(
+            enum Status Pending, Paid end
+            declare Order history: List<Status> routes: Map<String, List<Status>> end
+            declare Input routes: Map<String, List<Object>> unknown: Object end
+            rule "Copy routes" when
+                $o: Order()
+                $input: Input($routes: routes)
+            then
+                update $o { routes = $routes, history = $input.unknown }
+                insertLogical Order { history = $o.routes["west"] }
+            end
+        )");
+        check(result.success);
+    }
+
     it("rejects incorrect type argument counts at any declaration depth") {
         for (auto const* field_type : {"List<int, long>", "List<Map<String>>", "String<int>"}) {
             auto result = run_semantic_analysis(std::string("declare Order field: ") + field_type + " end",

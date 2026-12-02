@@ -223,6 +223,12 @@ retain their explicit integer values and their exact backing types, such as
 The compiler resolves member references before publishing rules. A value owns
 its canonical type name, exact signed or unsigned integer, and display name.
 Comparisons and assignments with declared enum types require compatible types.
+In `update`, `insert`, and `insertLogical`, the compiler checks named enum
+types through declared list, set, and map arguments, including nested
+collections. An indexed source field or a field binding supplies its declared
+type to this check. `Object` and unparameterized collection declarations allow
+dynamic values in the corresponding positions.
+
 For host-created facts, supply an `EnumValue` for a named enum field. Use a
 `uint64_t` value for `uint64` backing and `int64_t` for every other backing
 type. Warn and Strict fact admission check the canonical type name, storage

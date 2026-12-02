@@ -296,6 +296,7 @@ struct TypeParameter {
   TypeParameter() = default;
   TypeParameter(FieldType t) : base_type(t) {}
   TypeParameter(FieldType t, std::string custom) : base_type(t), custom_type(std::move(custom)) {}
+  bool contains_named_enum() const;
   friend bool operator==(TypeParameter const&, TypeParameter const&) = default;
 };
 
