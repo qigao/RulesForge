@@ -13,6 +13,7 @@
 
 #include "model/value_types.hpp"
 #include "model/fact.hpp"
+#include "model/parsed_eval.hpp"
 #include "model/rule_bindings.hpp"
 
 namespace rulesforge { class ExpressionDescriptor; }
@@ -53,6 +54,7 @@ struct FieldAssignment {
     RhsValueType type = RhsValueType::STRING;
     bool has_precomputed_literal = false;
     ConstraintValue precomputed_literal;
+    std::optional<rulesforge::EnumMemberReference> enum_member;
 };
 
 struct CompiledAction;

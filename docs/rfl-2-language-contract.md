@@ -210,6 +210,15 @@ RFL source / imports / schema workspace
 
 Parse once, analyze once, compile once. Distinguish AST from typed IR and runtime state; each branch can have its own slots without a second RHS compiler. File loader, in-memory workspace, HTTP validation and CSV decision table frontend invoke the same compiler; CSV may translate to canonical RFL with original cell source mapping, not a parallel semantic implementation. Editor highlighting/completion is presentation only. Validation either receives the same admitted script signatures as runtime loading or explicitly reports an unresolved Program binding; it must not claim deployability based only on syntax. Diagnostics include source path, source span and error code. Keep public C ABI ownership explicit; remove obsolete public endpoints only with migrated users and documented release impact.
 
+The merged RFL and DataBind declarations own enum member metadata during
+compilation. The resolver copies the canonical type, exact integer, and display
+name into each typed literal before MIR generation. Keeping source spellings
+through execution would require a runtime lookup and could conflate members of
+different enum types. Owning `EnumValue` literals reuse the existing fact slots,
+collection keys, and generation lifetime. Migrate bare symbols and integer
+comparisons to `Type.Member` and populate native enum fields with typed values. Pair any
+compiler rollback with the corresponding rule sources and editor examples.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |

@@ -45,8 +45,8 @@ declare CurrencyPriceResult
     totalPrice: double
 end
 
-// Discount tiers are configuration facts. Load them from JSON/DataBind or host code
-// before firing rules.
+// Populate discount tiers from host code before firing rules. Use EnumValue for
+// currency with type com.picimpact.dispatch.pricing.Currency (CNY = 0, USD = 1).
 
 rule "select discount tier per currency"
     salience 100

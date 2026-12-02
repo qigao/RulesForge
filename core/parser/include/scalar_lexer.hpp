@@ -9,7 +9,11 @@ enum class Lexeme {
     EQ, NE, GT, GE, LT, LE, Open, Close, Comma, Dot,
     LeftIndex, RightIndex, Invalid, SafeDot
 };
-struct Token { Lexeme kind; std::string_view text; };
+struct Token {
+    Lexeme kind;
+    std::string_view text;
+    size_t line = 0, column = 0;
+};
 std::string decode_string(std::string_view token);
 // Borrows the complete owning string, including its trailing sentinel.
 class Lexer {

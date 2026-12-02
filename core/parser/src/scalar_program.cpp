@@ -13,6 +13,7 @@
 #include <limits>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace rulesforge {
@@ -77,7 +78,7 @@ public:
             return {Lexeme::Minus, raw.text.substr(0, 1)};
         }
         ++cursor_;
-        auto emit = [&](Lexeme kind) { return Token{kind, raw.text}; };
+        auto emit = [&](Lexeme kind) { return Token{kind, raw.text, raw.line, raw.column}; };
         switch (raw.type) {
             case TokenType::TK_INTEGER:
             case TokenType::TK_DOUBLE: return emit(Lexeme::Number);
@@ -228,6 +229,20 @@ class Parser {
         node.argument = ordinal;
         return add(std::move(node));
     }
+    size_t enum_member(Token first) {
+        EnumMemberReference member{std::string(first.text), first.line, first.column};
+        do {
+            next();
+            if (token_.kind != Lexeme::Identifier)
+                throw std::invalid_argument("Expected a name after '.' in enum reference");
+            member.name.append(".").append(token_.text);
+            next();
+        } while (token_.kind == Lexeme::Dot);
+        Node node{Operation::EnumMember};
+        node.argument = syntax_.enum_members.size();
+        syntax_.enum_members.push_back(std::move(member));
+        return add(std::move(node));
+    }
     size_t primary() {
         if (token_.kind == Lexeme::Open) {
             next();
@@ -253,14 +268,23 @@ class Parser {
         }
         if (token_.kind != Lexeme::Identifier)
             throw std::invalid_argument("Expected scalar expression operand");
-        auto name = token_.text;
+        auto first = token_;
+        auto name = first.text;
         next();
+        if constexpr (std::is_same_v<Reader, RflScalarReader>) {
+            if (scope_ == Descriptor::Scope::Lexical && token_.kind == Lexeme::Dot)
+                return enum_member(first);
+        }
         if (name == "true") return literal(true);
         if (name == "false") return literal(false);
         if (name == "nil" || name == "null") return literal(NilValue{});
         if (name == "pi") return literal(3.14159265358979323846);
         if (scope_ == Descriptor::Scope::CandidateFields && token_.kind != Lexeme::Open)
             return variable(name, false);
+        if constexpr (std::is_same_v<Reader, RflScalarReader>) {
+            if (token_.kind != Lexeme::Open)
+                throw std::invalid_argument("Expected a qualified enum member or scalar function call");
+        }
         auto function = parse_scalar_function(name);
         expect(Lexeme::Open);
         std::array<size_t, 2> args{};
@@ -368,8 +392,6 @@ Slot pack(ConstraintValue const& value) {
     else if (auto v = std::get_if<uint64_t>(&value)) pack_numeric(slot, *v);
     else if (auto v = std::get_if<double>(&value)) pack_numeric(slot, *v);
     else if (auto v = std::get_if<DurationValue>(&value)) pack_numeric(slot, v->milliseconds);
-    else if (auto v = std::get_if<EnumValue>(&value))
-        std::visit([&](auto number) { pack_numeric(slot, number); }, v->value);
     else if (auto v = std::get_if<bool>(&value)) { slot.kind = Boolean; slot.integer = *v; }
     return slot;
 }
@@ -452,12 +474,16 @@ int64_t compare(Frame* frame, int64_t output, int64_t operation, int64_t a, int6
         if (!right.original) right_value = unpack(right);
         auto const& lv = left.original ? *left.original : *left_value;
         auto const& rv = right.original ? *right.original : *right_value;
-        ScalarTextView lt(lv), rt(rv);
-        if (lt && rt) result = ordered(op, lt->compare(*rt));
-        else if (op == CompareOp::EQ || op == CompareOp::NE) {
-            bool equal = ConstraintValueEquals{}(lv, rv);
-            result = op == CompareOp::EQ ? equal : !equal;
-        } else result = false;
+        if (auto enumeration = compare_enum_operands(op, lv, rv)) {
+            result = *enumeration;
+        } else {
+            ScalarTextView lt(lv), rt(rv);
+            if (lt && rt) result = ordered(op, lt->compare(*rt));
+            else if (op == CompareOp::EQ || op == CompareOp::NE) {
+                bool equal = ConstraintValueEquals{}(lv, rv);
+                result = op == CompareOp::EQ ? equal : !equal;
+            } else result = false;
+        }
     }
     frame->slots[output] = Slot{Boolean, result};
     return Ok;
@@ -696,12 +722,15 @@ public:
 
 struct ExpressionDescriptor::Impl {
     Syntax syntax;
-    MirOwner owner;
+    std::optional<MirOwner> owner;
     using Entry = int64_t (*)(Frame*);
-    Entry entry;
+    Entry entry = nullptr;
     explicit Impl(Syntax parsed)
         : syntax(std::move(parsed)) {
-        Generator generator(owner, syntax);
+        if (syntax.enum_members.empty()) generate();
+    }
+    void generate() {
+        Generator generator(owner.emplace(), syntax);
         entry = reinterpret_cast<Entry>(generator.generate());
         if (!entry) throw std::runtime_error("MIR failed to generate scalar expression");
     }
@@ -764,6 +793,27 @@ void ExpressionDescriptor::bind_rhs_variable(size_t ordinal, BindingAddress addr
 void ExpressionDescriptor::bind_lhs_variable(size_t ordinal, ScalarReference reference) {
     impl_->syntax.variables.at(ordinal).lhs_reference = std::move(reference);
 }
+bool ExpressionDescriptor::resolve_enum_members(
+    std::function<std::optional<EnumValue>(EnumMemberReference const&)> const& resolve) {
+    auto& syntax = impl_->syntax;
+    if (syntax.enum_members.empty()) return true;
+    std::vector<EnumValue> values;
+    values.reserve(syntax.enum_members.size());
+    for (auto const& member : syntax.enum_members) {
+        auto value = resolve(member);
+        if (!value) return false;
+        values.push_back(std::move(*value));
+    }
+    for (auto& node : syntax.nodes) {
+        if (node.operation != ScalarOp::EnumMember) continue;
+        node.literal = std::move(values[node.argument]);
+        node.operation = ScalarOp::Literal;
+        node.argument = 0;
+    }
+    syntax.enum_members.clear();
+    impl_->generate();
+    return true;
+}
 ExpressionDescriptor::ScalarAstView ExpressionDescriptor::inspect_ast() const {
     ScalarAstView view;
     view.variables = &impl_->syntax.variables;
@@ -792,6 +842,8 @@ size_t ExpressionDescriptor::structural_hash() const {
             combine(std::hash<std::string>{}(variable.lhs_reference->field));
         }
     }
+    for (auto const& member : syntax.enum_members)
+        combine(std::hash<std::string>{}(member.name));
     for (auto const& node : syntax.nodes) {
         combine(static_cast<size_t>(node.operation));
         combine(node.left);
@@ -811,7 +863,8 @@ bool ExpressionDescriptor::structurally_equal(ExpressionDescriptor const& other)
     if (impl_ == other.impl_) return true;
     auto const& a = impl_->syntax;
     auto const& b = other.impl_->syntax;
-    if (a.root != b.root || a.names != b.names || a.nodes.size() != b.nodes.size())
+    if (a.root != b.root || a.names != b.names || a.enum_members != b.enum_members ||
+        a.nodes.size() != b.nodes.size())
         return false;
     for (size_t i = 0; i < a.variables.size(); ++i) {
         auto const& x = a.variables[i].lhs_reference;
@@ -836,6 +889,7 @@ bool ExpressionDescriptor::structurally_equal(ExpressionDescriptor const& other)
 }
 
 std::optional<ConstraintValue> ExpressionDescriptor::evaluate(Resolver resolver, void* context) const {
+    if (!impl_->entry) throw std::logic_error("Scalar expression has unresolved enum members");
     if (!resolver && !impl_->syntax.variables.empty())
         throw std::invalid_argument("Scalar expression requires a variable resolver");
     State state{impl_->syntax.variables};

@@ -2,6 +2,25 @@
 #include "expression_descriptor.hpp"
 #include <sstream>
 
+std::optional<bool> rulesforge::compare_enum_operands(CompareOp op, ConstraintValue const& lhs,
+                                                     ConstraintValue const& rhs) {
+    auto const* left = std::get_if<EnumValue>(&lhs);
+    auto const* right = std::get_if<EnumValue>(&rhs);
+    if (!left && !right) return std::nullopt;
+    bool const equal = left && right && *left == *right;
+    if (op == CompareOp::EQ) return equal;
+    if (op == CompareOp::NE) return !equal;
+    if (!left || !right || left->type_name != right->type_name ||
+        left->value.index() != right->value.index()) return false;
+    switch (op) {
+        case CompareOp::LT: return left->value < right->value;
+        case CompareOp::LE: return left->value <= right->value;
+        case CompareOp::GT: return left->value > right->value;
+        case CompareOp::GE: return left->value >= right->value;
+        default: return false;
+    }
+}
+
 // --- TypeParameter copy operations ---
 TypeParameter::TypeParameter(TypeParameter const& other)
     : base_type(other.base_type), custom_type(other.custom_type) {
@@ -25,8 +44,10 @@ ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
       left_field(other.left_field),
       op(other.op),
       right_literal(other.right_literal),
+      right_enum_member(other.right_enum_member),
       right_bound_field(other.right_bound_field),
       right_value_list(other.right_value_list),
+      unresolved_value_list(other.unresolved_value_list),
       temporal_constraint(other.temporal_constraint),
       right_arith_program(other.right_arith_program),
       cached_left_field_path(other.cached_left_field_path)
@@ -40,8 +61,10 @@ ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
         left_field = other.left_field;
         op = other.op;
         right_literal = other.right_literal;
+        right_enum_member = other.right_enum_member;
         right_bound_field = other.right_bound_field;
         right_value_list = other.right_value_list;
+        unresolved_value_list = other.unresolved_value_list;
         temporal_constraint = other.temporal_constraint;
         right_arith_program = other.right_arith_program;
         cached_left_field_path = other.cached_left_field_path;
@@ -55,6 +78,8 @@ bool ParsedConstraint::operator==(ParsedConstraint const& other) const {
     if (left_field != other.left_field) return false;
     if (field_binding != other.field_binding) return false;
     if (right_literal != other.right_literal) return false;
+    if (right_enum_member != other.right_enum_member ||
+        unresolved_value_list != other.unresolved_value_list) return false;
     if (right_bound_field.has_value() != other.right_bound_field.has_value()) return false;
     if (right_bound_field && !right_bound_field->same_shape(*other.right_bound_field)) return false;
     if (right_value_list != other.right_value_list) return false;
@@ -96,6 +121,8 @@ std::string constraint_to_string(ParsedConstraint const& c) {
         oss << c.right_bound_field->binding << "." << c.right_bound_field->field;
     } else if (c.right_literal) {
         oss << to_string(*c.right_literal);
+    } else if (c.right_enum_member) {
+        oss << c.right_enum_member->name;
     } else if (c.right_arith_program) {
         oss << c.right_arith_program->expression_string();
     }

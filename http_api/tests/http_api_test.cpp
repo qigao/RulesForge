@@ -174,7 +174,7 @@ suite("RulesForgeHttpApi") {
         {
             std::string const req = R"({
                 "source_name": "rules/pricing.rfl",
-                "source": "package com.shop\nimport common.alerts\nimport schema \"../schemas/order.schema\"\nrule \"VipOrder\"\nsalience 15\nwhen\n  $o: Order(total >= 1000.0, status == PAID)\nthen\n  insert PricingAlert { message = \"vip\" }\nend\n",
+                "source": "package com.shop\nimport common.alerts\nimport schema \"../schemas/order.schema\"\nrule \"VipOrder\"\nsalience 15\nwhen\n  $o: Order(total >= 1000.0, status == OrderStatus.PAID)\nthen\n  insert PricingAlert { message = \"vip\" }\nend\n",
                 "rfl_files": {
                     "common/alerts.rfl": "declare PricingAlert\n  message: String\nend\n"
                 },

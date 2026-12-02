@@ -148,37 +148,16 @@ bool ends_operand(TokenType type) {
     }
 }
 
-// Unqualified and qualified symbolic literals are currently the enum spelling.
-// Admit them as an explicit grammar alternative, not by interpreting strings
-// as variables or retrying failed scalar expressions.
-bool is_name(TokenType type) {
-    return type == TokenType::TK_IDENTIFIER || type == TokenType::TK_THIS ||
-           type == TokenType::TK_BINARY || type == TokenType::TK_CODEC;
-}
-
 ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size_t& position) {
     ParsedConstraint operand;
-    if (is_name(tokens.front().type) && tokens.front().text != "pi" &&
-        tokens.front().text != "null") {
-        size_t i = 1;
-        std::string name(tokens.front().text);
-        while (tokens[i].type == TokenType::TK_DOT && is_name(tokens[i + 1].type)) {
-            name.append(".").append(tokens[i + 1].text);
-            i += 2;
-        }
-        if (tokens[i].type == TokenType::TK_EOF) {
-            position = i;
-            operand.right_literal = std::move(name);
-            return operand;
-        }
-    }
-
     auto syntax = Descriptor::parse_tokens(tokens, position);
     if (tokens[position].type != TokenType::TK_EOF)
         throw std::invalid_argument("Unexpected token after comparison operand");
     auto& root = syntax.nodes[syntax.root];
     if (root.operation == Descriptor::ScalarOp::Literal) {
         operand.right_literal = std::move(root.literal);
+    } else if (root.operation == Descriptor::ScalarOp::EnumMember) {
+        operand.right_enum_member = std::move(syntax.enum_members[root.argument]);
     } else if (root.operation == Descriptor::ScalarOp::Variable) {
         auto const& variable = syntax.variables[root.argument];
         operand.right_bound_field = rulesforge::ScalarReference{variable.binding, variable.field};
