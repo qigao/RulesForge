@@ -233,6 +233,12 @@ suite("Continuous Session") {
   group("event time") {
     it("admits out-of-order time-window facts only when their timestamps become visible") {
       ContinuousSession session(build_window_kb(), config({"WindowCount"}));
+      auto count_in = [](ContinuousStepResult const& step) {
+        auto const& fields = step.outputs.front().fields;
+        auto count = fields.find("count");
+        if (count == fields.end()) throw std::runtime_error("Missing window count");
+        return std::get<double>(count->second);
+      };
       auto later = session.push(event("later", 200, 2));
       check(later.outputs.empty());
       session.acknowledge(later.batch_id);
@@ -242,13 +248,13 @@ suite("Continuous Session") {
 
       auto first = session.advance_watermark(100);
       check_equal(first.outputs.size(), 1u);
-      check_equal(std::get<double>(first.outputs.front().fields.at("count")), 1.0);
+      check_equal(count_in(first), 1.0);
       session.acknowledge(first.batch_id);
 
       auto next = session.advance_watermark(200);
       check_equal(next.events_expired, 1u);
       check_equal(next.outputs.size(), 1u);
-      check_equal(std::get<double>(next.outputs.front().fields.at("count")), 1.0);
+      check_equal(count_in(next), 1.0);
       session.acknowledge(next.batch_id);
 
       auto last = session.advance_watermark(300);
