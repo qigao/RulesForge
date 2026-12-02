@@ -27,6 +27,7 @@ struct RflParserContext {
   std::vector<rulesforge::ParsedEval> eval_bodies;
   std::vector<ParsedConstraint> comparison_operands;
   std::vector<ParsedAccumulate> aggregate_calls;
+  std::vector<std::vector<rulesforge::ScalarArgument>> query_arguments;
 
   // Temporaries for declaration construction
   ParsedDeclaration current_decl;

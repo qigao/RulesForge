@@ -92,6 +92,6 @@ rule "calculate selected currency price"
         }
 end
 
-query "GeneratedCurrencyPrices"
+query GeneratedCurrencyPrices() returns ($price: CurrencyPriceResult)
     $price : CurrencyPriceResult()
 end

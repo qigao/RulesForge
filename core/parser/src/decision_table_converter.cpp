@@ -39,7 +39,7 @@ DecisionTableConverter::DecisionTableConverter(DecisionTable const& table) : tab
             case TableDirective::Declare:
                 preamble_ss << "declare " << trim(record[1]) << "\n    " << trim(record[2]) << "\nend\n"; break;
             case TableDirective::Query:
-                preamble_ss << "query \"" << trim(record[1]) << "\" " << trim(record[2]) << " end\n"; break;
+                preamble_ss << "query " << trim(record[1]) << " " << trim(record[2]) << " end\n"; break;
         }
     }
     drl_preamble_ = preamble_ss.str();

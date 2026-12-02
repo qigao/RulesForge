@@ -190,7 +190,7 @@ suite("RFL Engine") {
                         insert Alert { message = $c.name }
                     end
 
-                    query "Alerts"
+                    query Alerts() returns ($a: Alert)
                         $a : Alert()
                     end
                 )";
@@ -288,7 +288,7 @@ suite("RFL Engine") {
                     update $result { priority = Priority.HIGH }
                 end
 
-                query "Results"
+                query Results() returns ($result: Result)
                     $result : Result(currency != Currency.CNY, priority not in (Priority.LOW))
                 end
             )");
@@ -312,7 +312,7 @@ suite("RFL Engine") {
             auto session = build_session(R"(
                 enum Status Pending, Paid end
                 declare Order status: Status end
-                query "Paid"
+                query Paid() returns ($order: Order)
                     $order: Order(status == Status.Paid)
                 end
             )");
@@ -337,7 +337,7 @@ suite("RFL Engine") {
                 enum Status Pending, Paid end
                 enum Other Pending, Paid end
                 declare Order routes: List<Map<String, List<Status>>> end
-                query "Paid"
+                query Paid() returns ($order: Order)
                     $order: Order(routes[0]["west"][0] == Status.Paid)
                 end
             )");
@@ -367,7 +367,7 @@ suite("RFL Engine") {
                 then
                     update $order { routes = $routes, pending = false }
                 end
-                query "Paid"
+                query Paid() returns ($order: Order)
                     $order: Order(routes[0]["west"][0] == Status.Paid)
                 end
             )");
@@ -709,7 +709,7 @@ suite("RFL Engine") {
                 then
                     update $p { left = $p.right, right = $p.left + 0, pending = false }
                 end
-                query "Swapped"
+                query Swapped() returns ($p: Pair)
                     $p: Pair(left == 11, right == 7, pending == false)
                 end
             )");
@@ -1253,6 +1253,71 @@ suite("RFL Engine") {
     }
 
     group("Conditional Join") {
+        it("uses the same typed columns for host queries and rule joins without collapsing tuples") {
+            auto session = build_session(R"(
+                declare Order amount: int end
+                declare Tag id: int end
+                declare Limit floor: int end
+                declare Result amount: int end
+                query qualifying($floor: int) returns ($amount: int, $order: Order)
+                    $order: Order($amount: amount && amount >= $floor)
+                    Tag()
+                end
+                query composed($limit: int) returns ($o: Order, $amount: int)
+                    query qualifying($limit + 1) into ($amount, $o)
+                end
+                query total($floor: int) returns ($sum: int)
+                    $sum: Number() from accumulate(Order(amount >= $floor), sum(amount))
+                end
+                query outputs() returns ($result: Result)
+                    $result: Result()
+                end
+                rule "Use typed query" when
+                    $limit: Limit()
+                    query composed($limit.floor) into ($order, $amount)
+                then
+                    insertLogical Result { amount = $amount }
+                end
+            )");
+            auto add = [&](char const* type, char const* name, int64_t value) {
+                auto* fact = session->create_fact(type);
+                fact->fields[name] = value;
+                session->add_fact(fact);
+                return fact;
+            };
+            auto* order = add("Order", "amount", 7);
+            auto* first = add("Tag", "id", 1);
+            auto* second = add("Tag", "id", 2);
+            add("Limit", "floor", 6);
+
+            auto result = session->execute_query("qualifying", {ConstraintValue{int64_t{7}}});
+            check(result.success());
+            check_equal(result.size(), 2u);
+            check_equal(result.columns().at(0), std::string("$amount"));
+            check_equal(result.columns().at(1), std::string("$order"));
+            for (auto row : result) {
+                check(row.get("$order") == order);
+                check(row.getValue("$amount") == ConstraintValue{int64_t{7}});
+            }
+            check(!session->execute_query("qualifying").success());
+            check(!session->execute_query("qualifying", {ConstraintValue{std::string("7")}}).success());
+            check(session->execute_query("qualifying", {ConstraintValue{int64_t{8}}}).empty());
+
+            auto fact_count = session->get_fact_count();
+            for (int i = 0; i < 16; ++i) {
+                auto total = session->execute_query("total", {ConstraintValue{int64_t{7}}});
+                check(total.single().getValue("$sum") == ConstraintValue{int64_t{7}});
+            }
+            check_equal(session->get_fact_count(), fact_count);
+
+            check_equal(session->fire_all_rules(), 2);
+            check_equal(session->execute_query("outputs").size(), 2u);
+            session->retract_fact(first);
+            check_equal(session->execute_query("outputs").size(), 1u);
+            session->retract_fact(second);
+            check(session->execute_query("outputs").empty());
+        }
+
         it("runs parameterized rule-side query call orchestration") {
             auto session = build_session(R"(
                 declare Customer
@@ -1261,13 +1326,13 @@ suite("RFL Engine") {
                 declare Order
                     customerId: int
                 end
-                query "findOrders"(Customer $c)
+                query findOrders($c: Customer) returns ($o: Order)
                     $o : Order(customerId == $c.id)
                 end
                 rule "Parameterized Query Call Rule"
                 when
                     $c : Customer()
-                    "findOrders"($c)
+                    query findOrders($c) into ($o)
                 then
                 end
             )");
@@ -1296,18 +1361,18 @@ suite("RFL Engine") {
                 declare Order customerId: long end
                 declare Gate mode: long end
                 declare Result customerId: long mode: long end
-                query "Orders"(Customer $customer)
+                query Orders($customer: Customer) returns ($order: Order)
                     $order: Order(customerId == $customer.id)
                 end
-                query "Results" $r: Result() end
+                query Results() returns ($r: Result) $r: Result() end
                 rule "QueryBranchSlots" when
                     $c: Customer()
                     $g: Gate(mode == 1)
-                    "Orders"($c)
+                    query Orders($c) into ($order)
                 or
                     $g: Gate(mode == 2)
                     $c: Customer()
-                    "Orders"($c)
+                    query Orders($c) into ($order)
                 then
                     insert Result {customerId = $order.customerId, mode = $g.mode}
                 end
@@ -1351,16 +1416,16 @@ suite("RFL Engine") {
                 declare Result
                     customerId: int
                 end
-                query "findOrders"(Customer $c)
+                query findOrders($c: Customer) returns ($o: Order)
                     $o : Order(customerId == $c.id)
                 end
-                query "findResults"
+                query findResults() returns ($r: Result)
                     $r : Result()
                 end
                 rule "Projected Query Call RHS Rule"
                 when
                     $c : Customer()
-                    "findOrders"($c)
+                    query findOrders($c) into ($o)
                 then
                     insert Result { customerId = $o.customerId }
                 end

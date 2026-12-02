@@ -563,7 +563,26 @@ std::string serialize_frontend_result_json(FrontendCompileResult const& result) 
         out.append(",\"line\":");
         out.append(std::to_string(q.pos.line));
         out.append(",\"parameter_count\":");
-        out.append(std::to_string(q.parameter_count));
+        out.append(std::to_string(q.parameters.size()));
+        auto append_columns = [&](std::string_view key, std::vector<ParsedQueryField> const& fields) {
+            out.append(",\"");
+            out.append(key);
+            out.append("\":[");
+            bool first = true;
+            for (auto const& field : fields) {
+                if (!std::exchange(first, false)) out.push_back(',');
+                out.append("{\"name\":");
+                append_json_string(out, field.name);
+                out.append(",\"type\":");
+                append_json_string(out, field.type.custom_type.empty()
+                    ? format_parameterized_type(field.type.base_type, field.type.arguments)
+                    : field.type.custom_type);
+                out.push_back('}');
+            }
+            out.push_back(']');
+        };
+        append_columns("parameters", q.parameters);
+        append_columns("returns", q.returns);
         out.push_back('}');
     }
     out.push_back(']');

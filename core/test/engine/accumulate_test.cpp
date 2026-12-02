@@ -81,11 +81,11 @@ suite("Accumulate Functions") {
             rule "Mean" when Mean() from accumulate(Sample(), avg(n)) then end
             rule "Count" when Count() from accumulate(Sample(), count()) then end
 
-            query "Total" $r: Total() end
-            query "Minimum" $r: Minimum() end
-            query "Maximum" $r: Maximum() end
-            query "Mean" $r: Mean() end
-            query "Count" $r: Count() end
+            query Total() returns ($r: Total) $r: Total() end
+            query Minimum() returns ($r: Minimum) $r: Minimum() end
+            query Maximum() returns ($r: Maximum) $r: Maximum() end
+            query Mean() returns ($r: Mean) $r: Mean() end
+            query Count() returns ($r: Count) $r: Count() end
         )");
         auto& session = *fixture.session;
         auto verify_empty = [&] {
@@ -175,11 +175,11 @@ when
     )
 then end
 
-query "getSum"      $r: SumResult() end
-query "getAverage"  $r: AverageResult() end
-query "getMin"      $r: MinResult() end
-query "getMax"      $r: MaxResult() end
-query "getCount"    $r: CountResult() end
+query getSum() returns ($r: SumResult)      $r: SumResult() end
+query getAverage() returns ($r: AverageResult)  $r: AverageResult() end
+query getMin() returns ($r: MinResult)      $r: MinResult() end
+query getMax() returns ($r: MaxResult)      $r: MaxResult() end
+query getCount() returns ($r: CountResult)    $r: CountResult() end
             )");
 
             auto p1 = fixture.make_purchase(10.0);

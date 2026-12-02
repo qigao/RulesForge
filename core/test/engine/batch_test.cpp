@@ -168,8 +168,8 @@ std::unique_ptr<StatefulSession> staged_plan_session(double margin) {
         rule "Escalate" salience 400
         when Request() not Plan(stage == "ACCEPTED") not Choice()
         then insert Choice { feasible = false } end
-        query "Choices" $row: Choice() end
-        query "Accepted" $row: Plan(stage == "ACCEPTED") end
+        query Choices() returns ($row: Choice) $row: Choice() end
+        query Accepted() returns ($row: Plan) $row: Plan(stage == "ACCEPTED") end
     )",parsed);
     if (!parsed.success || !kb) throw std::runtime_error("Cannot compile staged plan regression");
     auto session = kb->create_session();
@@ -206,7 +206,7 @@ suite("Agenda selection after each RHS commit") {
             when Request() not Blocker() then insert Blocker {} end
             rule "Stale" salience 500
             when Request() not Blocker() then insert Wrong {} end
-            query "Wrong" $row: Wrong() end
+            query Wrong() returns ($row: Wrong) $row: Wrong() end
         )",parsed);
         check_true(parsed.success); check_not_null(kb.get());
         auto session = kb->create_session();
@@ -222,7 +222,7 @@ suite("Agenda selection after each RHS commit") {
                 + std::to_string(i * 10) + ", value < " + std::to_string((i + 1) * 10)
                 + ") then insert Hit { bucket = " + std::to_string(i) + " } end\n";
         }
-        drl += "query \"Hits\" $h: Hit() end\n";
+        drl += "query Hits() returns ($h: Hit) $h: Hit() end\n";
 
         ParsingResult parsed;
         auto kb = build_knowledge_base(drl, parsed);
@@ -249,7 +249,7 @@ suite("Agenda selection after each RHS commit") {
             declare Order amount: double, base: double end
             declare Hit end
             rule "Expr" when Order(amount > ($base * 1.2)) then insert Hit {} end
-            query "Hits" $h: Hit() end
+            query Hits() returns ($h: Hit) $h: Hit() end
         )", parsed);
         check_true(parsed.success);
         check_not_null(kb.get());
@@ -293,7 +293,7 @@ suite("Agenda selection after each RHS commit") {
                 + ", score < " + std::to_string(i * 5 + 10)
                 + ") then insert Out { tag = \"rng_" + std::to_string(i) + "\" } end\n";
         }
-        drl += "query \"Outs\" $o: Out() end\n";
+        drl += "query Outs() returns ($o: Out) $o: Out() end\n";
 
         ParsingResult parsed;
         auto kb = build_knowledge_base(drl, parsed);

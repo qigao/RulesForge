@@ -86,7 +86,7 @@ public:
 
   ContinuousMetrics metrics() const;
   QueryResult execute_query(std::string const& query_name,
-                            std::vector<Fact*> const& args = {});
+                            std::vector<QueryValue> const& args = {});
   bool is_consistent() const { return consistent_ && session_->is_consistent(); }
   bool is_executing() const { return session_->is_executing(); }
 

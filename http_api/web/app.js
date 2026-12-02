@@ -36,7 +36,7 @@ then
     }
 end
 
-query "VipOrders"
+query VipOrders() returns ($o: Order)
     $o: Order(tier in ("VIP", "PLATINUM"))
 end
 `,
@@ -120,7 +120,7 @@ then
     insert AuditRecord { message = "vip adult verified" }
 end
 
-query "FindVipCustomers"
+query FindVipCustomers() returns ($c: Customer)
     $c: Customer(vip == true)
 end
 `,

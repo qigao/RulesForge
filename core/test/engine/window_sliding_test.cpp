@@ -43,7 +43,7 @@ suite("Engine Sliding Window") {
                     insert Result { count = $c.result }
                 end
 
-                query "GetResults"
+                query GetResults() returns ($r: Result)
                     $r : Result()
                 end
             )";
@@ -90,7 +90,7 @@ suite("Engine Sliding Window") {
                     insertLogical Result { count = $c.result }
                 end
 
-                query "GetResults"
+                query GetResults() returns ($r: Result)
                     $r : Result()
                 end
             )";

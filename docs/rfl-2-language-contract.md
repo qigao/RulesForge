@@ -283,6 +283,16 @@ through the matching storage adapter. All entry points then use one semantic
 stage and one KnowledgeBase publisher, including optional Studio verification.
 CSV input generates canonical RFL before the shared traversal.
 
+Parameterized queries own a private RETE input for each invocation. The
+session retains right-side indexes across calls and retires the temporary
+left tokens after copying scalar results. Parameterless queries without
+query calls or aggregates share a live RETE root. Both host calls and
+rule joins validate the same signature and project the same columns.
+Reusing the live root preserves join sharing. A separate evaluator would
+duplicate constraint and typing semantics. If retirement fails, the
+session retains its scratch storage until reset. Roll back the query
+syntax and its native callers together.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |

@@ -84,13 +84,11 @@ void AccumulateNode::left_activate(StatefulSession& session, Token const& token)
     if (token.type == PropagationType::RETRACT) {
         auto it = mem.left.find(wme);
         if (it != mem.left.end()) {
-            if (it->second.result_propagated) {
-                it->second.result_propagated = false;
-                auto result_wme = session.get_or_create_wme(it->second.wme, it->second.result_fact);
+            if (auto const* result_wme = std::exchange(it->second.result_wme, nullptr)) {
                 Token retract{result_wme, PropagationType::RETRACT};
                 for (auto* child : children_raw) child->left_activate(session, retract);
             }
-            session.retract_fact(it->second.result_fact);
+            if (!it->second.temporary_result) session.retract_fact(it->second.result_fact);
             mem.left.erase(it);
         }
         return;
@@ -98,6 +96,7 @@ void AccumulateNode::left_activate(StatefulSession& session, Token const& token)
     if (mem.left.count(wme)) return;
     NetworkMemory::AccumulateMem::LeftMemoryItem new_item;
     new_item.wme = wme;
+    new_item.temporary_result = session.query_scratch_ != nullptr;
     new_item.accumulator = accumulator_prototype->clone();
     bool is_collect_accumulate = function_ == "collect";
     for (auto const& [fact_id, fact_ptr] : mem.right) {
@@ -259,17 +258,13 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
     bool const absent = std::holds_alternative<NilValue>(result) &&
         (function_ == "avg" || function_ == "min" || function_ == "max");
 
-    if (item.result_propagated) {
-        item.result_propagated = false;
-        auto result_wme = session.get_or_create_wme(item.wme, item.result_fact);
+    if (auto const* result_wme = std::exchange(item.result_wme, nullptr)) {
         Token retract_token{result_wme, PropagationType::RETRACT};
         for (auto* child : children_raw) child->left_activate(session, retract_token);
     }
     if (absent) {
-        if (item.result_fact) {
-            session.retract_fact(item.result_fact);
-            item.result_fact = nullptr;
-        }
+        if (!item.temporary_result) session.retract_fact(item.result_fact);
+        item.result_fact = nullptr;
         return;
     }
 
@@ -295,7 +290,11 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
         fact.fields["value"] = result;
     };
 
-    if (!item.result_fact) {
+    if (item.temporary_result) {
+        if (!item.result_fact) item.result_fact = session.make_query_fact(result_fact_type);
+        modifier(*item.result_fact);
+        session.sync_temporary_slots(*item.result_fact);
+    } else if (!item.result_fact) {
         item.result_fact = session.create_fact(result_fact_type);
         modifier(*item.result_fact);
         session.add_fact(item.result_fact);
@@ -307,7 +306,7 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
     if (execute_rete_predicate(
             result_program_, *item.result_fact, session.fact_slots_for(item.result_fact),
             &assert_token, &session.net_mem().fact_slots)) {
-        item.result_propagated = true;
+        item.result_wme = result_wme;
         for (auto* child : children_raw) child->left_activate(session, assert_token);
     }
 }

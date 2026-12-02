@@ -16,7 +16,7 @@ public:
     explicit QueryEngine(std::shared_ptr<KnowledgeBase const> kb);
 
     QueryResult execute(std::string const& query_name,
-                        std::vector<Fact*> const& args,
+                        std::vector<QueryValue> const& args,
                         StatefulSession& session) const;
 
 private:

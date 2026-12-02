@@ -239,198 +239,192 @@ void TerminalNode::print_node(std::ostream& os) const {
        << "\", shape=box, style=filled, fillcolor=lightgreen, peripheries=2];";
 }
 
-// --- QueryTerminalNode ---
-QueryTerminalNode::QueryTerminalNode(std::map<std::string, int> bindings) : ReteNode(NodeKind::QueryTerminal), binding_to_token_idx(std::move(bindings)) {}
+QueryTerminalNode::QueryTerminalNode(std::vector<Column> columns)
+    : ReteNode(NodeKind::QueryTerminal), columns_(std::move(columns)) {}
 
 void QueryTerminalNode::left_activate(StatefulSession& session, Token const& token) {
-    auto& mem = session.net_mem().query_terminal[mem_slot];
-    auto const* wme = token.wme;
+    auto& results = session.net_mem().query_terminal[mem_slot].results;
     if (token.type == PropagationType::ASSERT) {
-        mem.results[wme] = token;
+        results.insert_or_assign(token.wme, token);
     } else {
-        mem.results.erase(wme);
+        results.erase(token.wme);
     }
 }
 
-void QueryTerminalNode::clear_results(StatefulSession& session) {
-    session.net_mem().query_terminal[mem_slot].results.clear();
-}
-
-std::map<TokenWME const*, Token> const& QueryTerminalNode::get_results(StatefulSession& session) {
+std::map<TokenWME const*, Token> const& QueryTerminalNode::get_results(StatefulSession const& session) const {
     return session.net_mem().query_terminal[mem_slot].results;
 }
 
-void QueryTerminalNode::set_bindings(std::map<std::string, int> const& bindings) { binding_to_token_idx = bindings; }
-
 void QueryTerminalNode::print_node(std::ostream& os) const {
     os << "  \"" << id << "\" [label=\"Query Terminal (" << id << ")\\n";
-    os << "Bindings: ";
     bool first = true;
-    for (auto const& [name, idx] : binding_to_token_idx) {
+    for (auto const& column : columns_) {
         if (!first) os << ", ";
-        os << name << "->" << idx;
+        os << column.name << "->" << column.depth;
         first = false;
     }
     os << "\", shape=Mdiamond, style=filled, fillcolor=lemonchiffon, peripheries=2];";
 }
 
-// --- QueryInputNode ---
-QueryInputNode::QueryInputNode(std::shared_ptr<QueryTerminalNode> terminal) : ReteNode(NodeKind::QueryInput), terminal_node(terminal) {}
+QueryInputNode::QueryInputNode(std::vector<Parameter> parameters)
+    : ReteNode(NodeKind::QueryInput), parameters_(std::move(parameters)) {}
 
-void QueryInputNode::execute(StatefulSession& session, std::vector<Fact*> const& args) {
-    if (auto terminal = terminal_node.lock()) {
-        terminal->clear_results(session);
-    } else {
-        return;
-    }
-
-    TokenWME const* current_wme = session.get_dummy_wme();
-    for (auto* arg_fact : args) {
-        if (arg_fact) {
-            session.sync_fact_slots(*arg_fact);
-        }
-        current_wme = session.get_or_create_wme(current_wme, arg_fact);
-    }
-    Token initial_token{current_wme, PropagationType::ASSERT};
-    for (auto* c : children_raw) { c->left_activate(session, initial_token); }
+void QueryInputNode::left_activate(StatefulSession& session, Token const& token) {
+    for (auto* child : children_raw) child->left_activate(session, token);
 }
 
 void QueryInputNode::print_node(std::ostream& os) const {
-    os << "  \"" << id << "\" [label=\"Query Input (" << id << ")\", shape=invhouse, style=filled, fillcolor=yellow];";
+    os << "  \"" << id << "\" [label=\"Query Input (" << id
+       << ")\", shape=invhouse, style=filled, fillcolor=yellow];";
 }
 
-// --- QueryCallNode ---
-QueryCallNode::QueryCallNode(std::string query_name,
-                             std::vector<int> input_depths,
-                             std::vector<std::string> output_bindings)
-    : ReteNode(NodeKind::QueryCall),
-      query_name_(std::move(query_name)),
-      input_depths_(std::move(input_depths)),
-      output_bindings_(std::move(output_bindings)) {}
+namespace {
 
-std::vector<TokenWME const*> QueryCallNode::project_query_results(StatefulSession& session, Token const& token) const {
-    std::vector<TokenWME const*> projected;
-    std::vector<Fact*> args;
-    args.reserve(input_depths_.size());
-    for (auto depth : input_depths_) {
-        auto* fact = token.get_fact_at_depth(depth);
-        if (fact == nullptr) {
-            return projected;
-        }
-        args.push_back(fact);
-    }
+using QueryCallRow = NetworkMemory::QueryCallMem::Row;
 
-    auto result = session.execute_query(query_name_, args);
-    if (!result.success()) {
-        return projected;
+std::size_t hash_query_row(std::vector<QueryValue> const& values) {
+    std::size_t hash = 0;
+    for (auto const& cell : values) {
+        auto const* fact = std::get_if<Fact*>(&cell);
+        auto cell_hash = fact ? std::hash<Fact*>{}(*fact)
+                              : ConstraintValueHasher{}(std::get<ConstraintValue>(cell));
+        hash ^= cell_hash + 0x9e3779b9u + (hash << 6) + (hash >> 2);
     }
-    if (output_bindings_.empty()) {
-        if (result.size() > 0) {
-            projected.push_back(token.wme);
-        }
-        return projected;
-    }
-    for (auto row : result) {
-        auto* current_wme = token.wme;
-        bool complete = true;
-        for (auto const& binding : output_bindings_) {
-            auto fact_opt = row.get(binding);
-            if (!fact_opt || *fact_opt == nullptr) {
-                complete = false;
-                break;
-            }
-            current_wme = session.get_or_create_wme(current_wme, *fact_opt);
-        }
-        if (complete && current_wme != nullptr) {
-            projected.push_back(current_wme);
-        }
-    }
-    return projected;
+    return hash;
 }
+
+bool equal_query_rows(std::vector<QueryValue> const& a, std::vector<QueryValue> const& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto const& lhs, auto const& rhs) {
+        if (lhs.index() != rhs.index()) return false;
+        if (auto const* fact = std::get_if<Fact*>(&lhs)) return *fact == std::get<Fact*>(rhs);
+        return ConstraintValueEquals{}(std::get<ConstraintValue>(lhs), std::get<ConstraintValue>(rhs));
+    });
+}
+
+void retract_query_row(StatefulSession& session, std::vector<ReteNode*> const& children, QueryCallRow const& row) {
+    if (row.token) {
+        for (auto* child : children) child->left_activate(session, {row.token, PropagationType::RETRACT});
+    }
+    for (auto const& scalar : row.scalars) session.net_mem().fact_slots.erase_temporary(scalar.get());
+}
+
+} // namespace
+
+QueryCallNode::QueryCallNode(std::string query_name, std::vector<Argument> arguments,
+                             std::vector<std::string> scalar_types)
+    : ReteNode(NodeKind::QueryCall), query_name_(std::move(query_name)),
+      arguments_(std::move(arguments)), scalar_types_(std::move(scalar_types)) {}
 
 void QueryCallNode::left_activate(StatefulSession& session, Token const& token) {
-    auto& mem = session.net_mem().query_call[mem_slot];
-
+    auto& left = session.net_mem().query_call[mem_slot].left;
     if (token.type == PropagationType::RETRACT) {
-        mem.left.erase(token.wme);
-        auto child_it = mem.parent_to_children.find(token.wme);
-        if (child_it != mem.parent_to_children.end()) {
-            for (auto const* child_wme : child_it->second) {
-                Token retract_token{child_wme, PropagationType::RETRACT};
-                for (auto* child : children_raw) {
-                    child->left_activate(session, retract_token);
-                }
-            }
-            mem.parent_to_children.erase(child_it);
+        auto match = left.extract(token.wme);
+        if (!match.empty()) {
+            for (auto const& row : match.mapped().rows) retract_query_row(session, children_raw, row);
         }
         return;
     }
+    left.try_emplace(token.wme, NetworkMemory::QueryCallMem::Match{token, {}});
+    update_rows(session, token, nullptr);
+}
 
-    mem.left[token.wme] = token;
-    auto projected = project_query_results(session, token);
-    auto child_it = mem.parent_to_children.find(token.wme);
-    if (child_it != mem.parent_to_children.end()) {
-        auto const& previous = child_it->second;
-        for (auto const* child_wme : previous) {
-            if (std::find(projected.begin(), projected.end(), child_wme) != projected.end()) {
-                continue;
-            }
-            Token retract_token{child_wme, PropagationType::RETRACT};
-            for (auto* child : children_raw) {
-                child->left_activate(session, retract_token);
-            }
-        }
-        for (auto const* child_wme : projected) {
-            if (std::find(previous.begin(), previous.end(), child_wme) != previous.end()) {
-                continue;
-            }
-            Token assert_token{child_wme, PropagationType::ASSERT};
-            for (auto* child : children_raw) {
-                child->left_activate(session, assert_token);
-            }
-        }
-        if (projected.empty()) {
-            mem.parent_to_children.erase(child_it);
+void QueryCallNode::update_rows(StatefulSession& session, Token const& token, Fact const* modified) {
+    std::vector<QueryValue> arguments;
+    arguments.reserve(arguments_.size());
+    for (auto const& argument : arguments_) {
+        if (auto const* depth = std::get_if<int>(&argument)) {
+            auto* fact = token.get_fact_at_depth(*depth);
+            if (!fact) throw std::logic_error("Missing fact argument to query '" + query_name_ + "'.");
+            arguments.emplace_back(fact);
         } else {
-            child_it->second = std::move(projected);
+            auto value = evaluate_lhs_argument(std::get<LhsArgumentPlan>(argument), nullptr, &token);
+            if (!value) break;
+            arguments.emplace_back(std::move(*value));
         }
-        return;
     }
 
-    if (!projected.empty()) {
-        auto& stored = mem.parent_to_children[token.wme];
-        stored = std::move(projected);
-        for (auto const* child_wme : stored) {
-            Token assert_token{child_wme, PropagationType::ASSERT};
-            for (auto* child : children_raw) {
-                child->left_activate(session, assert_token);
-            }
+    std::vector<QueryRow> rows;
+    if (arguments.size() == arguments_.size()) {
+        auto result = session.execute_query(query_name_, arguments);
+        if (!result.success()) throw std::invalid_argument(result.error_message());
+        rows = std::move(result.rows_);
+    }
+
+    auto& left = session.net_mem().query_call[mem_slot].left;
+    auto& previous = left.at(token.wme).rows;
+    std::unordered_multimap<std::size_t, std::size_t> retained;
+    retained.reserve(previous.size());
+    for (std::size_t i = 0; i < previous.size(); ++i) {
+        auto const& values = previous[i].values;
+        if (modified && std::any_of(values.begin(), values.end(), [&](auto const& value) {
+                auto const* fact = std::get_if<Fact*>(&value);
+                return fact && *fact == modified;
+            })) continue;
+        retained.emplace(hash_query_row(values), i);
+    }
+
+    std::vector<QueryCallRow> next;
+    next.reserve(rows.size());
+    std::vector<bool> matched(previous.size());
+    for (auto& row : rows) {
+        // Match each occurrence once so equal projections of different tuples
+        // still produce independent RETE activations.
+        auto [first, last] = retained.equal_range(hash_query_row(row.values));
+        auto present = std::find_if(first, last, [&](auto const& entry) {
+            return equal_query_rows(previous[entry.second].values, row.values);
+        });
+        if (present != last) {
+            auto index = present->second;
+            matched[index] = true;
+            next.push_back(std::move(previous[index]));
+            retained.erase(present);
+        } else {
+            next.push_back({std::move(row.values), {}, nullptr});
         }
+    }
+    // Logical retraction can change working memory and refresh this node.
+    // Commit the surviving rows before emitting any RETE transitions.
+    auto retired = std::exchange(previous, std::move(next));
+    for (std::size_t i = 0; i < retired.size(); ++i) {
+        if (!matched[i]) retract_query_row(session, children_raw, retired[i]);
+    }
+
+    for (std::size_t i = 0; ; ++i) {
+        auto match = left.find(token.wme);
+        if (match == left.end() || i >= match->second.rows.size()) return;
+        auto& row = match->second.rows[i];
+        if (row.token) continue;
+        auto const* projected = token.wme;
+        for (std::size_t i = 0; i < row.values.size(); ++i) {
+            Fact* fact;
+            if (auto const* value = std::get_if<ConstraintValue>(&row.values[i])) {
+                auto carrier = std::make_unique<Fact>();
+                carrier->type = scalar_types_.at(i);
+                carrier->fields["value"] = *value;
+                fact = carrier.get();
+                row.scalars.push_back(std::move(carrier));
+                session.sync_temporary_slots(*fact);
+            } else {
+                fact = std::get<Fact*>(row.values[i]);
+            }
+            projected = session.create_wme_uncached(projected, fact);
+        }
+        row.token = projected;
+        for (auto* child : children_raw) child->left_activate(session, {projected, PropagationType::ASSERT});
     }
 }
 
-void QueryCallNode::refresh(StatefulSession& session) {
-    auto& mem = session.net_mem().query_call[mem_slot];
-    std::vector<Token> tokens;
-    tokens.reserve(mem.left.size());
-    for (auto const& [wme, token] : mem.left) {
-        (void)wme;
-        tokens.push_back(token);
-    }
-    for (auto& token : tokens) {
-        token.type = PropagationType::ASSERT;
-        left_activate(session, token);
+void QueryCallNode::refresh(StatefulSession& session, Fact const* modified) {
+    auto& left = session.net_mem().query_call[mem_slot].left;
+    std::vector<Token> parents;
+    parents.reserve(left.size());
+    for (auto const& [identity, match] : left) parents.push_back(match.parent);
+    for (auto const& token : parents) {
+        if (left.contains(token.wme)) update_rows(session, token, modified);
     }
 }
 
 void QueryCallNode::print_node(std::ostream& os) const {
-    os << "  \"" << id << "\" [label=\"QueryCallNode (" << id << ")\\n"
-       << query_name_ << "(";
-    for (std::size_t index = 0; index < input_depths_.size(); ++index) {
-        if (index != 0) {
-            os << ", ";
-        }
-        os << "slot " << input_depths_[index];
-    }
-    os << ")\", shape=component, style=filled, fillcolor=lightcyan];";
+    os << "  \"" << id << "\" [label=\"Query Call (" << id << ")\\n"
+       << query_name_ << "\", shape=component, style=filled, fillcolor=lightcyan];";
 }

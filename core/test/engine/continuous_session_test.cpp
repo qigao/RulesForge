@@ -29,7 +29,7 @@ std::shared_ptr<KnowledgeBase> build_continuous_kb() {
       insert Alert { value = 7 }
     end
 
-    query "Alerts"
+    query Alerts() returns ($a: Alert)
       $a : Alert()
     end
   )", result);
@@ -60,7 +60,7 @@ std::shared_ptr<KnowledgeBase> build_window_kb() {
       insertLogical WindowCount { count = $c.result }
     end
 
-    query "Counts"
+    query Counts() returns ($c: WindowCount)
       $c : WindowCount()
     end
   )", result);
@@ -113,10 +113,10 @@ std::shared_ptr<KnowledgeBase> build_recovery_kb() {
       insert Alert { value = 2 }
     end
 
-    query "Events"
+    query Events() returns ($e: Event)
       $e : Event() from entry-point "events"
     end
-    query "Alerts"
+    query Alerts() returns ($a: Alert)
       $a : Alert()
     end
   )", result);

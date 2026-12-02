@@ -138,7 +138,7 @@ static std::string decision_table_csv() {
     return R"CSV(PACKAGE,benchmark.dt
 DECLARE,Customer,"name: String, balance: double, status: String"
 DECLARE,Offer,"message: String"
-QUERY,find_offers,$o: Offer()
+QUERY,find_offers() returns ($o: Offer),$o: Offer()
 ,CONDITION: Customer(balance > $1),"CONDITION: Customer(status == ""$1"")","ACTION: insert Offer { message = '$1' }",Salience
 High Balance Offer,5000,*,High balance,10
 Gold Status Offer,*,GOLD,Gold status,20

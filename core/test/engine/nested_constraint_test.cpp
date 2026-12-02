@@ -15,10 +15,10 @@ std::unique_ptr<StatefulSession> nested_session(std::string const &constraint) {
   auto kb = build_knowledge_base("declare Metrics ready: bool tick: long load: double end\n"
                                  "declare Snapshot metrics: Metrics end\n"
                                  "declare Request tick: long metrics: Metrics end\n"
-                                 "query \"Matches\" $request: Request() $row: Snapshot(" +
+                                 "query Matches() returns ($request: Request, $row: Snapshot) $request: Request() $row: Snapshot(" +
                                      constraint +
                                      ") end\n"
-                                     "query \"Missing\" $request: Request() not Snapshot(" +
+                                     "query Missing() returns ($request: Request) $request: Request() not Snapshot(" +
                                      constraint + ") end\n",
                                  parsed);
   if (!parsed.success)
@@ -47,16 +47,16 @@ suite("Declared nested scalar constraint admission") {
         declare Metrics ready: bool tick: long load: double end
         declare Request metrics: Metrics end
         declare Snapshot metrics: Metrics expected: long deadline: long end
-        query "Direct"
+        query Direct() returns ($row: Snapshot)
             Request($m: metrics)
             $row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick)
         end
-        query "Temporal"
+        query Temporal() returns ($row: Snapshot)
             Request($m: metrics)
             $row: Snapshot(metrics.tick after $m.tick, metrics.tick before $row.deadline)
         end
-        query "Missing"
-            Request($m: metrics)
+        query Missing() returns ($request: Request)
+            $request: Request($m: metrics)
             not ($row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick))
         end
     )", parsed);
@@ -126,9 +126,9 @@ suite("Declared nested scalar constraint admission") {
         declare Item value: long end
         declare Batch rows: List<Item> end
         declare Container batch: Batch threshold: long end
-        query "Elements"
+        query Elements() returns ($v: int)
             $c: Container($b: batch, $min: threshold)
-            $i: Item(value > $min+1) from unnest($b.rows)
+            $i: Item($v: value && value > $min+1) from unnest($b.rows)
         end
     )", parsed);
     if (!parsed.success) throw_parse_failure(parsed);
@@ -149,9 +149,9 @@ suite("Declared nested scalar constraint admission") {
     auto result = session->execute_query("Elements");
     check_equal(result.size(), 1u);
     if (result.size() == 1u) {
-      auto const value = result.single().getFieldAs<int64_t>("$i", "value");
+      auto const value = result.single().getValue("$v");
       check(value.has_value());
-      if (value) check_equal(*value, int64_t{20});
+      if (value) check_equal(std::get<int64_t>(*value), int64_t{20});
     }
     session->retract_fact(owner);
     check_equal(session->execute_query("Elements").size(), 0u);
@@ -163,17 +163,17 @@ suite("Declared nested scalar constraint admission") {
         declare Metrics ready: bool tick: long load: double end
         declare Request metrics: Metrics end
         declare Snapshot metrics: Metrics offset: long end
-        query "Joined"
+        query Joined() returns ($r: Request, $s: Snapshot)
             $r: Request($m: metrics)
             $s: Snapshot(metrics.tick == $m.tick + $offset)
             eval($m.tick + $s.metrics.tick == 247)
         end
-        query "Witness"
-            Request($m: metrics)
+        query Witness() returns ($request: Request)
+            $request: Request($m: metrics)
             exists ($s: Snapshot(metrics.tick == $m.tick + $s.offset))
         end
-        query "Missing"
-            Request($m: metrics)
+        query Missing() returns ($request: Request)
+            $request: Request($m: metrics)
             not ($s: Snapshot(metrics.tick == $m.tick + $s.offset))
         end
     )", parsed);
@@ -210,7 +210,7 @@ suite("Declared nested scalar constraint admission") {
                 sum($m.tick + $n.tick)
             )
         then insertLogical Output {} end
-        query "Outputs" $o: Output() end
+        query Outputs() returns ($o: Output) $o: Output() end
     )", parsed);
     if (!parsed.success) throw_parse_failure(parsed);
     auto session = kb->create_session();
@@ -239,7 +239,7 @@ suite("Declared nested scalar constraint admission") {
         then
             insert Output {value = $row.readings[0] + $row.attrs["key"]}
         end
-        query "Outputs" $o: Output() end
+        query Outputs() returns ($o: Output) $o: Output() end
     )", parsed);
     if (!parsed.success) throw_parse_failure(parsed);
     auto session = kb->create_session();

@@ -39,7 +39,7 @@ suite("Bit predicates") {
         QueryTestFixture fixture;
         fixture.build(R"(
             declare Event flags: UInt64 end
-            query "flagged"
+            query flagged() returns ($event: Event)
                 $event: Event(has_flag(flags, 2))
             end
         )");
@@ -57,15 +57,15 @@ suite("Collection predicates") {
         fixture.build(R"(
             declare Bag id: long names: List<String> counts: Set<int> lookup: Map<String, int> end
             declare Probe label: String amount: int end
-            query "ListContains" $b: Bag(names contains "a") end
-            query "SetContains" $b: Bag(counts contains 3) end
-            query "MapKey" $b: Bag(lookup containsKey "a") end
-            query "ListAbsent" $b: Bag(names not contains "a") end
-            query "SetAbsent" $b: Bag(counts not contains 3) end
-            query "KeyAbsent" $b: Bag(lookup not containsKey "a") end
-            query "Member" $b: Bag(id == 1) $p: Probe(label memberOf $b.names) end
-            query "NotMember" $b: Bag(id == 1) $p: Probe(amount not memberOf $b.counts) end
-            query "BoundKey" $p: Probe(amount == 3) $b: Bag(lookup containsKey $p.label) end
+            query ListContains() returns ($b: Bag) $b: Bag(names contains "a") end
+            query SetContains() returns ($b: Bag) $b: Bag(counts contains 3) end
+            query MapKey() returns ($b: Bag) $b: Bag(lookup containsKey "a") end
+            query ListAbsent() returns ($b: Bag) $b: Bag(names not contains "a") end
+            query SetAbsent() returns ($b: Bag) $b: Bag(counts not contains 3) end
+            query KeyAbsent() returns ($b: Bag) $b: Bag(lookup not containsKey "a") end
+            query Member() returns ($b: Bag, $p: Probe) $b: Bag(id == 1) $p: Probe(label memberOf $b.names) end
+            query NotMember() returns ($b: Bag, $p: Probe) $b: Bag(id == 1) $p: Probe(amount not memberOf $b.counts) end
+            query BoundKey() returns ($p: Probe, $b: Bag) $p: Probe(amount == 3) $b: Bag(lookup containsKey $p.label) end
         )");
 
         auto names = std::make_shared<TypedList>();
@@ -115,9 +115,9 @@ suite("Query Terminal Node") {
         fixture.build(R"(
             declare Source first: long second: long end
             declare Item key: long end
-            query "First" $s: Source($v: first) $i: Item(key == $v) end
-            query "Shared" $s: Source($v: first) $i: Item(key == $v) end
-            query "Second" $s: Source($v: second) $i: Item(key == $v) end
+            query First() returns ($s: Source, $i: Item) $s: Source($v: first) $i: Item(key == $v) end
+            query Shared() returns ($s: Source, $i: Item) $s: Source($v: first) $i: Item(key == $v) end
+            query Second() returns ($s: Source, $i: Item) $s: Source($v: second) $i: Item(key == $v) end
         )");
         size_t joins = 0;
         for (auto const& node : fixture.kb->network().all_nodes)
@@ -143,10 +143,10 @@ suite("Query Terminal Node") {
             QueryTestFixture fixture;
             fixture.build(R"(
                 declare Item name: String end
-                query "all-items" $i: Item() end
+                query all_items() returns ($i: Item) $i: Item() end
             )");
 
-            QueryResult results = fixture.session->execute_query("all-items");
+            QueryResult results = fixture.session->execute_query("all_items");
             check(results.empty());
         }
 
@@ -154,13 +154,13 @@ suite("Query Terminal Node") {
             QueryTestFixture fixture;
             fixture.build(R"(
                 declare Item name: String end
-                query "all-items" $i: Item() end
+                query all_items() returns ($i: Item) $i: Item() end
             )");
 
             fixture.createFact("Item", {{"name", "Book"}});
             fixture.createFact("Item", {{"name", "Pen"}});
 
-            QueryResult results = fixture.session->execute_query("all-items");
+            QueryResult results = fixture.session->execute_query("all_items");
             check(results.size() == 2);
         }
 
@@ -168,14 +168,14 @@ suite("Query Terminal Node") {
             QueryTestFixture fixture;
             fixture.build(R"(
                 declare Item name: String end
-                query "all-items" $i: Item() end
+                query all_items() returns ($i: Item) $i: Item() end
             )");
 
             auto item1 = fixture.createFact("Item", {{"name", "Book"}});
             auto item2 = fixture.createFact("Item", {{"name", "Pen"}});
 
             fixture.session->retract_fact(item1);
-            QueryResult results = fixture.session->execute_query("all-items");
+            QueryResult results = fixture.session->execute_query("all_items");
             check(results.size() == 1);
 
             auto name = results.single().getFieldAs<std::string>("$i", "name");
@@ -189,15 +189,16 @@ suite("Query Terminal Node") {
             QueryTestFixture fixture;
             fixture.build(R"(
                 declare Item name: String end
-                query "get-item-with-empty-body"(Item $i) end
+                query get_item_with_empty_body($i: Item) returns ($i: Item) end
             )");
 
             auto itemA = std::make_shared<Fact>();
             itemA->type = "Item";
             itemA->id = 999;
             itemA->fields["name"] = "Apple";
+            fixture.session->add_fact(itemA);
 
-            QueryResult results = fixture.session->execute_query("get-item-with-empty-body", {itemA.get()});
+            QueryResult results = fixture.session->execute_query("get_item_with_empty_body", {itemA.get()});
             check(results.size() == 1);
             auto row = results.single();
             check(row.get("$i").has_value());
@@ -211,7 +212,7 @@ suite("Query Terminal Node") {
             fixture.build(R"(
                 declare Customer id: int, name: String end
                 declare Order customerId: int, product: String end
-                query "find-orders-for-customer"(Customer $c)
+                query find_orders_for_customer($c: Customer) returns ($c: Customer, $o: Order)
                     $o: Order(customerId == $c.id)
                 end
             )");
@@ -223,8 +224,9 @@ suite("Query Terminal Node") {
             auto cust1_arg = std::make_shared<Fact>();
             cust1_arg->type = "Customer";
             cust1_arg->fields = {{"id", (int64_t)101}, {"name", "Alice"}};
+            fixture.session->add_fact(cust1_arg);
 
-            QueryResult results = fixture.session->execute_query("find-orders-for-customer", {cust1_arg.get()});
+            QueryResult results = fixture.session->execute_query("find_orders_for_customer", {cust1_arg.get()});
             check(results.size() == 2);
 
             for (auto const& row : results) {
@@ -244,7 +246,7 @@ suite("Query Terminal Node") {
             fixture.build(R"(
                 declare Customer id: int, name: String end
                 declare Order customerId: int, product: String end
-                query "find-orders-for-customer"(Customer $c)
+                query find_orders_for_customer($c: Customer) returns ($c: Customer, $o: Order)
                     $o: Order(customerId == $c.id)
                 end
             )");
@@ -256,8 +258,9 @@ suite("Query Terminal Node") {
             auto cust2_arg = std::make_shared<Fact>();
             cust2_arg->type = "Customer";
             cust2_arg->fields = {{"id", (int64_t)202}, {"name", "Bob"}};
+            fixture.session->add_fact(cust2_arg);
 
-            QueryResult results = fixture.session->execute_query("find-orders-for-customer", {cust2_arg.get()});
+            QueryResult results = fixture.session->execute_query("find_orders_for_customer", {cust2_arg.get()});
             check(results.size() == 1);
 
             auto fact_opt = results.single().get("$o");
@@ -270,7 +273,7 @@ suite("Query Terminal Node") {
             fixture.build(R"(
                 declare Customer id: int, name: String end
                 declare Order customerId: int, product: String end
-                query "find-orders-for-customer"(Customer $c)
+                query find_orders_for_customer($c: Customer) returns ($c: Customer, $o: Order)
                     $o: Order(customerId == $c.id)
                 end
             )");
@@ -280,8 +283,9 @@ suite("Query Terminal Node") {
             auto cust3_arg = std::make_shared<Fact>();
             cust3_arg->type = "Customer";
             cust3_arg->fields = {{"id", (int64_t)303}, {"name", "Charlie"}};
+            fixture.session->add_fact(cust3_arg);
 
-            QueryResult results = fixture.session->execute_query("find-orders-for-customer", {cust3_arg.get()});
+            QueryResult results = fixture.session->execute_query("find_orders_for_customer", {cust3_arg.get()});
             check(results.empty());
         }
     }

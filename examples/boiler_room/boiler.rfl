@@ -185,16 +185,16 @@ when $drain: Drain() not Transition() not AckResult()
 then retract $drain
 end
 
-query "Boiler" $row: BoilerState() end
-query "Pump" $row: PumpState() end
-query "Room" $row: RoomState() end
-query "Alarms" $row: AlarmState() end
-query "Transitions" $row: Transition() end
-query "AckResults" $row: AckResult() end
-query "RiskSamples" $row: RiskSample() end
-query "WindowStats" $row: WindowEvidence() end
-query "Clocks" $row: Clock() end
-query "BoilerInputs" $row: BoilerInput() end
+query Boiler() returns ($row: BoilerState) $row: BoilerState() end
+query Pump() returns ($row: PumpState) $row: PumpState() end
+query Room() returns ($row: RoomState) $row: RoomState() end
+query Alarms() returns ($row: AlarmState) $row: AlarmState() end
+query Transitions() returns ($row: Transition) $row: Transition() end
+query AckResults() returns ($row: AckResult) $row: AckResult() end
+query RiskSamples() returns ($row: RiskSample) $row: RiskSample() end
+query WindowStats() returns ($row: WindowEvidence) $row: WindowEvidence() end
+query Clocks() returns ($row: Clock) $row: Clock() end
+query BoilerInputs() returns ($row: BoilerInput) $row: BoilerInput() end
 
 // The host supplies observations. These joins establish diagnosis, admission
 // and ranking; no host-side action switch duplicates this policy.
@@ -497,10 +497,10 @@ when
     not WindowSnapshot() not WindowAssessment()
 then retract $drain end
 
-query "PlanCandidates" $row: PlanCandidate() end
-query "DispatchDecisions" $row: DispatchDecision() end
-query "DispatchIncidents" $row: DispatchIncident() end
-query "DispatchRequests" $row: DispatchRequest() end
-query "PumpSnapshots" $row: PumpSnapshot() end
-query "WindowAssessments" $row: WindowAssessment() end
-query "WindowSnapshots" $row: WindowSnapshot() end
+query PlanCandidates() returns ($row: PlanCandidate) $row: PlanCandidate() end
+query DispatchDecisions() returns ($row: DispatchDecision) $row: DispatchDecision() end
+query DispatchIncidents() returns ($row: DispatchIncident) $row: DispatchIncident() end
+query DispatchRequests() returns ($row: DispatchRequest) $row: DispatchRequest() end
+query PumpSnapshots() returns ($row: PumpSnapshot) $row: PumpSnapshot() end
+query WindowAssessments() returns ($row: WindowAssessment) $row: WindowAssessment() end
+query WindowSnapshots() returns ($row: WindowSnapshot) $row: WindowSnapshot() end

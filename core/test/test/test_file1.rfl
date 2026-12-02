@@ -11,6 +11,6 @@ then
     // Rule A fired
 end
 
-query "GetFactA"(FactA $filter)
-    $a : FactA(value == $filter.value)
+query GetFactA($filter: String) returns ($a: FactA)
+    $a : FactA(value == $filter)
 end

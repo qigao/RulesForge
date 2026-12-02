@@ -367,8 +367,22 @@ ParsedQuery const* find_query_by_name(std::vector<ParsedQuery> const& queries,
   auto it = std::find_if(
       queries.begin(),
       queries.end(),
-      [&](ParsedQuery const& query) { return query.name == name; });
+      [&](ParsedQuery const& query) {
+        return query.name == name ||
+            (!query.source_package.empty() && query.source_package + "." + query.name == name);
+      });
   return it == queries.end() ? nullptr : &*it;
+}
+
+void visit_query_calls(ParsedPattern const& pattern, auto const& visit) {
+  if (auto const* call = std::get_if<ParsedQueryCall>(&pattern.source)) visit(call->query_name);
+  if (auto const* aggregate = std::get_if<ParsedAccumulate>(&pattern.source)) {
+    if (aggregate->source_pattern) visit_query_calls(*aggregate->source_pattern, visit);
+  }
+  for (auto const& child : pattern.nested_patterns) visit_query_calls(child, visit);
+  if (pattern.forall_info) {
+    for (auto const& child : pattern.forall_info->patterns) visit_query_calls(child, visit);
+  }
 }
 
 }  // anonymous namespace
@@ -1065,12 +1079,60 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule)
   } catch (std::exception const& e) { add_error(rule.pos, e.what()); }
 }
 
+void SemanticAnalyzer::prepare_query_fields(ParsedQuery& query) {
+  auto resolve_nested = [&](auto const& self, TypeParameter& type, SourcePosition const& pos) -> bool {
+    if (type.base_type == FT_Object && !type.custom_type.empty()) {
+      auto resolved = resolve_type(type.custom_type, query.source_package, query.source_imports);
+      if (!resolved) {
+        add_error(pos, "Unknown query type '" + type.custom_type + "'.");
+        return false;
+      }
+      type.custom_type = std::move(*resolved);
+      auto schema = type_schemas_.find(type.custom_type);
+      if (schema == type_schemas_.end()) {
+        add_error(pos, "Unsupported query type '" + type.custom_type + "'.");
+        return false;
+      }
+      if (std::holds_alternative<ParsedEnum const*>(schema->second)) {
+        type.base_type = FT_Enum;
+      }
+    }
+    for (auto& argument : type.arguments) {
+      if (!self(self, argument, pos)) return false;
+    }
+    return true;
+  };
+
+  auto prepare = [&](ParsedQueryField& field, std::string_view role, std::size_t index) {
+    if (!resolve_nested(resolve_nested, field.type, field.pos)) return;
+    auto& pattern = field.projection;
+    pattern.pos = field.pos;
+    pattern.binding = field.name;
+    auto const& type = field.type;
+    if (type.base_type == FT_Object && !type.custom_type.empty()) {
+      pattern.fact_type = type.custom_type;
+      return;
+    }
+    field.scalar = ParsedField{"value", type.base_type, type.arguments};
+    if (type.base_type == FT_Enum) field.scalar->type_params.push_back(type);
+    pattern.binding_field = "value";
+    pattern.fact_type = "$query." + query.name + "." + std::string(role) + "." + std::to_string(index);
+    auto& schema = query_scalar_schemas_[pattern.fact_type];
+    schema.type_name = pattern.fact_type;
+    schema.fields.push_back(*field.scalar);
+    type_schemas_.emplace(pattern.fact_type, &schema);
+  };
+  for (std::size_t i = 0; i < query.parameters.size(); ++i) {
+    prepare(query.parameters[i], "input", i);
+    query.patterns[i] = query.parameters[i].projection;
+  }
+  for (std::size_t i = 0; i < query.returns.size(); ++i) prepare(query.returns[i], "return", i);
+}
+
 void SemanticAnalyzer::analyze_query(ParsedQuery& query)
 {
   logd("Analyzing query: {}", query.name);
 
-  // First, resolve all type names within the query's patterns.
-  // This is the missing piece.
   for (auto& pattern : query.patterns) {
     if (!pattern.fact_type.empty()) {
       if (auto resolved_type = resolve_type(
@@ -1094,6 +1156,38 @@ void SemanticAnalyzer::analyze_query(ParsedQuery& query)
   dummy_context.source_package = query.source_package;
   dummy_context.source_imports = query.source_imports;
   analyze_pattern_list(query.patterns, symbols, depth, dummy_context);
+
+  std::set<std::string> used;
+  for (auto& output : query.returns) {
+    if (!used.insert(output.name).second) {
+      add_error(output.pos, "Duplicate query return '" + output.name + "'.");
+      continue;
+    }
+    auto found = symbols.find(output.name);
+    if (found == symbols.end()) {
+      add_error(output.pos, "Unbound query return '" + output.name + "'.");
+      continue;
+    }
+
+    auto const& symbol = found->second;
+    output.id = symbol.id;
+    if (symbol.source_field_of_binding) {
+      output.source_field = *symbol.source_field_of_binding;
+    } else if (std::holds_alternative<ParsedAccumulate>(symbol.pattern->source)) {
+      output.source_field = "result";
+    }
+
+    if (output.scalar) {
+      auto actual = output.source_field.empty() ? std::nullopt :
+          resolve_field_path(symbol.pattern->fact_type, output.source_field, dummy_context);
+      if (!actual || !compatible_rhs_assignment(*output.scalar, scalar_type(*actual), actual)) {
+        add_error(output.pos, "Incompatible query return type for '" + output.name + "'.");
+      }
+    } else if (binding_shape(symbol, *this, dummy_context).kind != BindingKind::Fact ||
+               symbol.pattern->fact_type != output.projection.fact_type) {
+      add_error(output.pos, "Incompatible fact return type for '" + output.name + "'.");
+    }
+  }
 }
 
 void SemanticAnalyzer::analyze_pattern_list(
@@ -1119,7 +1213,9 @@ void SemanticAnalyzer::analyze_pattern_list(
         logd(
             "  -> Found new binding '{}' at depth {}", pattern.binding, depth);
         pattern.binding_id = allocate_binding_id();
-        symbols[pattern.binding] = SymbolInfo {&pattern, depth, std::nullopt, pattern.binding_id};
+        std::optional<std::string> field;
+        if (!pattern.binding_field.empty()) field = pattern.binding_field;
+        symbols[pattern.binding] = SymbolInfo {&pattern, depth, std::move(field), pattern.binding_id};
       }
     } else if (!pattern.binding.empty()
                && !std::holds_alternative<ParsedQueryCall>(pattern.source)) {
@@ -1131,35 +1227,23 @@ void SemanticAnalyzer::analyze_pattern_list(
     if (auto* query_call = std::get_if<ParsedQueryCall>(&pattern.source)) {
       query_call->projections.clear();
       if (auto const* query = find_query_by_name(state_.parsed_queries, query_call->query_name)) {
-        for (std::size_t index = static_cast<std::size_t>(query->parameter_count);
-             index < query->patterns.size();
-             ++index) {
-          auto const& query_pattern = query->patterns[index];
-          if (!pattern_adds_fact_to_token(query_pattern)
-              || query_pattern.binding.empty())
-          {
-            continue;
+        if (query->returns.size() != query_call->output_names.size()) {
+          add_error(pattern.pos, "Query call '" + query_call->query_name + "' has the wrong return arity.");
+        } else {
+          for (std::size_t index = 0; index < query->returns.size(); ++index) {
+            auto const& output = query->returns[index];
+            auto const& name = query_call->output_names[index];
+            if (symbols.contains(name)) {
+              add_error(pattern.pos, "Query call projects duplicate binding '" + name + "'.");
+              continue;
+            }
+            auto id = allocate_binding_id();
+            auto const& carrier = output.projection;
+            query_call->projections.push_back({id, name, carrier.fact_type, output.name, carrier.binding_field});
+            std::optional<std::string> field;
+            if (output.scalar) field = carrier.binding_field;
+            symbols[name] = SymbolInfo{&carrier, depth++, std::move(field), id};
           }
-          if (symbols.count(query_pattern.binding)) {
-            add_error(pattern.pos,
-                      "In rule '" + rule.name + "', query call '"
-                          + query_call->query_name
-                          + "' projects duplicate binding '"
-                          + query_pattern.binding + "'.");
-            continue;
-          }
-          logd("  -> Query call '{}' projects binding '{}' at depth {}",
-               query_call->query_name,
-               query_pattern.binding,
-               depth);
-          auto id = allocate_binding_id();
-          auto type = resolve_type(query_pattern.fact_type, query->source_package,
-                                   query->source_imports);
-          query_call->projections.push_back({id, query_pattern.binding,
-                                            type.value_or(query_pattern.fact_type)});
-          symbols[query_pattern.binding] =
-              SymbolInfo {&query_pattern, depth, std::nullopt, id};
-          depth++;
         }
       }
     }
@@ -1350,36 +1434,73 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
                           + arg.query_name + "'.");
             return;
           }
-          if (arg.arguments.size() != static_cast<std::size_t>(query->parameter_count)) {
-            add_error(pattern_pos,
-                      "In rule '" + rule.name + "', query call '" + arg.query_name
-                          + "' expects " + std::to_string(query->parameter_count)
-                          + " argument(s) but got " + std::to_string(arg.arguments.size()) + ".");
+          if (arg.inputs.size() != query->parameters.size()) {
+            add_error(pattern_pos, "Query call '" + arg.query_name + "' expects " +
+                std::to_string(query->parameters.size()) + " argument(s).");
             return;
           }
-          arg.argument_ids.clear();
-          arg.argument_ids.reserve(arg.arguments.size());
-          for (size_t i = 0; i < arg.arguments.size(); ++i) {
-            auto const& argument = arg.arguments[i];
-            auto symbol = symbols.find(argument);
-            if (symbol == symbols.end()) {
-              add_error(pattern_pos,
-                        "In rule '" + rule.name + "', query call '" + arg.query_name
-                            + "' uses undeclared binding '" + argument + "'.");
+          arg.query_name = query->name;
+          arg.fact_inputs.resize(arg.inputs.size());
+
+          auto bind_reference = [&](ScalarReference& reference) -> std::optional<ParsedField> {
+            auto found = symbols.find(reference.binding);
+            if (found == symbols.end()) {
+              add_error(pattern_pos, "Query argument uses undeclared binding '" + reference.binding + "'.");
+              return std::nullopt;
+            }
+            auto const& info = found->second;
+            if (info.source_field_of_binding) {
+              auto path = *info.source_field_of_binding;
+              if (reference.field != "this") path += "." + reference.field;
+              reference.field = std::move(path);
+            }
+            reference.declaration_id = info.id;
+            auto type = resolve_field_path(info.pattern->fact_type, reference.field, rule);
+            if (!type) add_error(pattern_pos, "Invalid query argument path '" + reference.field + "'.");
+            return type;
+          };
+
+          for (std::size_t i = 0; i < arg.inputs.size(); ++i) {
+            auto& argument = arg.inputs[i];
+            auto const& parameter = query->parameters[i];
+            auto* reference = std::get_if<ScalarReference>(&argument);
+            if (!parameter.scalar) {
+              auto symbol = reference ? symbols.find(reference->binding) : symbols.end();
+              if (symbol == symbols.end() || reference->field != "this" ||
+                  binding_shape(symbol->second, *this, rule).kind != BindingKind::Fact ||
+                  symbol->second.pattern->fact_type != parameter.projection.fact_type) {
+                add_error(pattern_pos, "Query argument '" + parameter.name + "' requires a fact of type '" +
+                    parameter.projection.fact_type + "'.");
+              } else {
+                arg.fact_inputs[i] = symbol->second.id;
+              }
               continue;
             }
-            auto const& info = symbol->second;
-            auto expected = resolve_type(query->patterns[i].fact_type,
-                                         query->source_package, query->source_imports);
-            auto actual = resolve_type(info.pattern->fact_type,
-                                       rule.source_package, rule.source_imports);
-            if (info.source_field_of_binding || !expected || !actual || *expected != *actual) {
-              add_error(pattern_pos, "In rule '" + rule.name + "', query call '" +
-                  arg.query_name + "' argument '" + argument +
-                  "' requires a fact binding of type '" + query->patterns[i].fact_type + "'.");
-              continue;
+
+            ScalarType actual;
+            std::optional<ParsedField> shape;
+            if (reference) {
+              shape = bind_reference(*reference);
+              if (!shape) continue;
+              actual = scalar_type(*shape);
+            } else if (auto* expression = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&argument)) {
+              if (!resolve_expression_enums(**expression, pattern_pos, rule)) continue;
+              auto ast = (*expression)->inspect_ast();
+              std::vector<ScalarType> types(ast.variables->size());
+              for (auto const& variable : *ast.variables) {
+                ScalarReference access{variable.binding, variable.field, std::nullopt};
+                if (auto type = bind_reference(access)) {
+                  types[variable.ordinal] = scalar_type(*type);
+                  (*expression)->bind_lhs_variable(variable.ordinal, std::move(access));
+                }
+              }
+              actual = validate_scalar_expression(ast, types, *this, pattern_pos, rule);
+            } else {
+              actual = scalar_type(std::get<ConstraintValue>(argument));
             }
-            arg.argument_ids.push_back(info.id);
+            if (!compatible_rhs_assignment(*parameter.scalar, actual, shape)) {
+              add_error(pattern_pos, "Incompatible query argument type for '" + parameter.name + "'.");
+            }
           }
         }
 
@@ -1527,8 +1648,41 @@ bool SemanticAnalyzer::analyze_rules_and_queries()
   }
 
   // Note: errors_ is NOT cleared here, to accumulate errors from both phases.
+  std::set<std::string> query_names;
   for (auto& query : state_.parsed_queries) {
-    analyze_query(query);
+    if (!query_names.insert(query.name).second) add_error(query.pos, "Duplicate query name '" + query.name + "'.");
+    prepare_query_fields(query);
+  }
+  if (!errors_.empty()) return false;
+
+  auto const& queries = state_.parsed_queries;
+  std::vector<std::size_t> dependencies(queries.size());
+  std::vector<std::vector<std::size_t>> callers(queries.size());
+  for (std::size_t i = 0; i < queries.size(); ++i) {
+    auto add_dependency = [&](std::string const& name) {
+      if (auto const* callee = find_query_by_name(queries, name)) {
+        callers[callee - queries.data()].push_back(i);
+        ++dependencies[i];
+      }
+    };
+    for (auto const& pattern : queries[i].patterns) visit_query_calls(pattern, add_dependency);
+  }
+  std::vector<std::size_t> ready;
+  for (std::size_t i = 0; i < queries.size(); ++i) {
+    if (dependencies[i] == 0) ready.push_back(i);
+  }
+  for (std::size_t i = 0; i < ready.size(); ++i) {
+    auto query = ready[i];
+    analyze_query(state_.parsed_queries[query]);
+    for (auto caller : callers[query]) {
+      if (--dependencies[caller] == 0) ready.push_back(caller);
+    }
+  }
+  for (std::size_t i = 0; i < dependencies.size(); ++i) {
+    if (dependencies[i] != 0) {
+      add_error(queries[i].pos, "Query '" + queries[i].name + "' depends on a recursive query.");
+      return false;
+    }
   }
   for (auto& rule : state_.parsed_rules) {
     analyze_rule(rule);

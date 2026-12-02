@@ -4,7 +4,6 @@
 #include "model/parsed_rule.hpp"
 #include "model/rule_bindings.hpp"
 
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,12 +15,10 @@ class ReteNode;
 class BetaNetworkBuilder {
 public:
   BetaNetworkBuilder(CompiledNetwork &network, KnowledgeBase const &kb,
-                     std::vector<ParsedPattern> const &patterns, bool is_query = false,
-                     int param_count = 0);
+                     std::vector<ParsedPattern> const &patterns, std::size_t parameter_count = 0);
 
-  std::shared_ptr<ReteNode> first_beta_node_in_chain;
-  std::shared_ptr<ReteNode> build();
-  std::map<std::string, int> const &get_bindings() const;
+  std::shared_ptr<ReteNode> build(std::shared_ptr<ReteNode> input = {});
+  rulesforge::LhsBindingSlot const& binding_slot(rulesforge::BindingId id) const;
   rulesforge::RhsBindingLayout get_rhs_bindings(std::vector<rulesforge::BindingId> const& declarations) const;
 
 private:
@@ -54,12 +51,9 @@ private:
   CompiledNetwork &network_;
   KnowledgeBase const &kb_;
   std::vector<ParsedPattern> patterns_;
-  bool is_query_build_;
-  int parameter_count_;
+  std::size_t parameter_count_;
   std::shared_ptr<ReteNode> last_node_;
   rulesforge::LhsBindingLayout binding_slots_;
-  // Public named query result interface only.
-  std::map<std::string, int> binding_to_idx_;
 };
 
 #endif // BETA_BUILDER_HPP

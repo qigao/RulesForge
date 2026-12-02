@@ -399,22 +399,22 @@ end
 // QUERIES
 // ============================================================================
 
-query "ActiveAlerts"
+query ActiveAlerts() returns ($alert: FraudAlert)
     $alert: FraudAlert()
 end
 
-query "AllSignals"
+query AllSignals() returns ($signal: FraudSignal)
     $signal: FraudSignal()
 end
 
-query "HighRiskAlerts"
+query HighRiskAlerts() returns ($alert: FraudAlert)
     $alert: FraudAlert(riskLevel in ("High", "Very High", "Critical"))
 end
 
-query "BlockedTransactions"
+query BlockedTransactions() returns ($alert: FraudAlert)
     $alert: FraudAlert(action == "block" || action == "block_and_freeze")
 end
 
-query "SignalsByTransaction"
+query SignalsByTransaction() returns ($signal: FraudSignal)
     $signal: FraudSignal()
 end

@@ -334,7 +334,7 @@ ContinuousMetrics ContinuousSession::metrics() const {
 }
 
 QueryResult ContinuousSession::execute_query(std::string const& query_name,
-                                             std::vector<Fact*> const& args) {
+                                             std::vector<QueryValue> const& args) {
   if (!is_consistent()) throw std::runtime_error("Continuous session is inconsistent");
   return session_->execute_query(query_name, args);
 }

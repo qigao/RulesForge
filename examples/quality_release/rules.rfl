@@ -47,4 +47,4 @@ when
 then
     insert Decision { id = $batch.id, action = "RELEASE", reason = "quality-and-calibration-passed", target = $batch.machine, metric = $metrics.dispersion }
 end
-query "Decisions" $row: Decision() end
+query Decisions() returns ($row: Decision) $row: Decision() end

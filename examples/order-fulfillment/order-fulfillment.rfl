@@ -497,22 +497,22 @@ end
 // QUERIES
 // ============================================================================
 
-query "OrderPricing"
+query OrderPricing() returns ($pricing: PricingResult)
     $pricing: PricingResult()
 end
 
-query "FulfillmentPlans"
+query FulfillmentPlans() returns ($plan: FulfillmentPlan)
     $plan: FulfillmentPlan()
 end
 
-query "InventoryAlerts"
+query InventoryAlerts() returns ($alert: InventoryAlert)
     $alert: InventoryAlert()
 end
 
-query "OrderStatuses"
+query OrderStatuses() returns ($status: OrderStatus)
     $status: OrderStatus()
 end
 
-query "ConfirmedOrders"
+query ConfirmedOrders() returns ($status: OrderStatus)
     $status: OrderStatus(status == "CONFIRMED")
 end

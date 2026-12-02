@@ -612,31 +612,27 @@ eval_pattern(A) ::= EVAL(E) EVAL_BODY(B). {
 %type query_call_pattern { ParsedPattern* }
 %destructor query_call_pattern { delete $$; }
 
-query_call_pattern(A) ::= STRING(N) LPAREN query_call_args(ARGS) RPAREN. {
+query_call_pattern(A) ::= QUERY(Q) qualified_name(N) QUERY_ARGUMENTS(ARGS)
+                          INTO LPAREN query_output_names(OUTPUTS) RPAREN. {
     A = new ParsedPattern();
     A->type = PatternType::QUERY_CALL;
+    A->pos = {ctx->source_name, Q.line, Q.column};
     ParsedQueryCall call;
-    call.query_name = strip_quotes(N.as_sv());
-    call.arguments = std::move(*ARGS);
+    call.query_name = std::move(*N);
+    call.inputs = std::move(ctx->query_arguments[ARGS.payload_index]);
+    call.output_names = std::move(*OUTPUTS);
     A->source = std::move(call);
-    delete ARGS;
+    delete N;
+    delete OUTPUTS;
 }
 
-%type query_call_args { std::vector<std::string>* }
-%destructor query_call_args { delete $$; }
+%type query_output_names { std::vector<std::string>* }
+%destructor query_output_names { delete $$; }
 
-query_call_args(A) ::= . { A = new std::vector<std::string>(); }
-query_call_args(A) ::= query_call_args_inner(B). { A = B; }
-query_call_args(A) ::= query_call_args_inner(B) SEMICOLON. { A = B; }
-
-%type query_call_args_inner { std::vector<std::string>* }
-%destructor query_call_args_inner { delete $$; }
-
-query_call_args_inner(A) ::= VARIABLE(V). {
-    A = new std::vector<std::string>();
-    A->push_back(V.as_string());
+query_output_names(A) ::= VARIABLE(V). {
+    A = new std::vector<std::string>{V.as_string()};
 }
-query_call_args_inner(A) ::= query_call_args_inner(B) COMMA VARIABLE(V). {
+query_output_names(A) ::= query_output_names(B) COMMA VARIABLE(V). {
     A = B;
     A->push_back(V.as_string());
 }
@@ -950,39 +946,36 @@ accum_source_clause(A) ::= FROM ENTRY_POINT STRING(N). {
 // Query statement
 // ===================================================================
 
-query_stmt ::= QUERY(Q) query_name(N) opt_query_params query_lhs END. {
-    ctx->current_query.name = *N;
+query_stmt ::= QUERY(Q) IDENTIFIER(N) LPAREN query_parameters RPAREN
+               RETURNS LPAREN query_returns RPAREN query_lhs END. {
+    ctx->current_query.name = N.as_string();
     ctx->current_query.pos = {ctx->source_name, Q.line, Q.column};
     ctx->current_query.source_package = ctx->state.package_name;
     ctx->current_query.source_imports = ctx->state.parsed_imports;
     ctx->state.parsed_queries.push_back(std::move(ctx->current_query));
     ctx->current_query = ParsedQuery{};
-    delete N;
 }
 
-%type query_name { std::string* }
-%destructor query_name { delete $$; }
+query_parameters ::= .
+query_parameters ::= query_inputs.
+query_inputs ::= query_input.
+query_inputs ::= query_inputs COMMA query_input.
+query_input ::= VARIABLE(V) COLON generic_type(T). {
+    auto type = std::unique_ptr<TypeParameter>(T);
+    SourcePosition pos{ctx->source_name, V.line, V.column};
+    ctx->current_query.parameters.push_back({V.as_string(), std::move(*type), pos});
+    ParsedPattern pattern;
+    pattern.pos = pos;
+    pattern.binding = V.as_string();
+    ctx->current_query.patterns.push_back(std::move(pattern));
+}
 
-query_name(A) ::= STRING(T). { A = new std::string(strip_quotes(T.as_sv())); }
-query_name(A) ::= IDENTIFIER(T). { A = new std::string(T.as_string()); }
-
-// --- Query parameters ---
-opt_query_params ::= .
-opt_query_params ::= LPAREN query_param_list RPAREN.
-
-query_param_list ::= .
-query_param_list ::= query_param.
-query_param_list ::= query_param_list COMMA query_param.
-
-query_param ::= qualified_name(T) VARIABLE(V). {
-    ParsedPattern p;
-    p.type = PatternType::STANDARD;
-    p.fact_type = *T;
-    p.binding = V.as_string();
-    ctx->current_query.parameter_types.push_back(*T);
-    ctx->current_query.parameter_count++;
-    ctx->current_query.patterns.push_back(std::move(p));
-    delete T;
+query_returns ::= query_return.
+query_returns ::= query_returns COMMA query_return.
+query_return ::= VARIABLE(V) COLON generic_type(T). {
+    auto type = std::unique_ptr<TypeParameter>(T);
+    ctx->current_query.returns.push_back(
+        {V.as_string(), std::move(*type), {ctx->source_name, V.line, V.column}});
 }
 
 // --- Query LHS (optional patterns before END) ---

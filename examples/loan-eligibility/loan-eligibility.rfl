@@ -432,18 +432,18 @@ end
 // QUERIES
 // ============================================================================
 
-query "LoanDecisions"
+query LoanDecisions() returns ($decision: LoanDecision)
     $decision: LoanDecision()
 end
 
-query "ApprovedLoans"
+query ApprovedLoans() returns ($decision: LoanDecision)
     $decision: LoanDecision(approved == true)
 end
 
-query "RejectedLoans"
+query RejectedLoans() returns ($decision: LoanDecision)
     $decision: LoanDecision(approved == false)
 end
 
-query "HighRiskApplications"
+query HighRiskApplications() returns ($risk: RiskAssessment)
     $risk: RiskAssessment(riskLevel in ("High", "Very High"))
 end

@@ -33,7 +33,7 @@ struct Program {
 struct Query {
   ruleforge_query_result_t handle = nullptr;
   Query(ruleforge_stateful_session_t session, char const *name) {
-    require(ruleforge_session_query(session, name, &handle));
+    require(ruleforge_session_query(session, name, nullptr, 0, &handle));
   }
   Query(Query const &) = delete;
   Query &operator=(Query const &) = delete;

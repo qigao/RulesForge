@@ -98,10 +98,7 @@ suite("Engine Multi-File Loading") {
             int fired = session->fire_all_rules();
             check(fired == 3);
 
-            auto filter = std::make_shared<Fact>();
-            filter->type = "test.multi.FactA";
-            filter->fields["value"] = "Hello from A";
-            auto matched = session->execute_query("GetFactA", {filter.get()});
+            auto matched = session->execute_query("GetFactA", {ConstraintValue{std::string("Hello from A")}});
             check(matched.success());
             check(matched.size() == 1u);
             if (matched.size() == 1u) {
@@ -110,10 +107,7 @@ suite("Engine Multi-File Loading") {
                 if (fact) check((*fact)->id == factA->id);
             }
 
-            auto unmatched_filter = std::make_shared<Fact>();
-            unmatched_filter->type = "test.multi.FactA";
-            unmatched_filter->fields["value"] = "Does not match";
-            auto unmatched = session->execute_query("GetFactA", {unmatched_filter.get()});
+            auto unmatched = session->execute_query("GetFactA", {ConstraintValue{std::string("Does not match")}});
             check(unmatched.success());
             check(unmatched.empty());
         }

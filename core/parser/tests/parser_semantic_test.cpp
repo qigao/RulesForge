@@ -566,12 +566,12 @@ suite("Semantic Analysis") {
         auto result = run_semantic_analysis(R"(
             declare Customer id: long end
             declare Order customerId: long end
-            query "Orders"(Customer $customer)
+            query Orders($customer: Customer) returns ($order: Order)
                 $order: Order(customerId == $customer.id)
             end
             rule "Projection" when
                 $c: Customer()
-                "Orders"($c)
+                query Orders($c) into ($order)
             then update $order {customerId = $c.id} end
         )");
         check(result.success);
@@ -579,10 +579,10 @@ suite("Semantic Analysis") {
         auto const& rule = result.state.parsed_rules[0];
         auto const& branch = rule.condition_groups[0];
         auto const& call = std::get<ParsedQueryCall>(branch[1].source);
-        check(call.argument_ids.size() == 1u);
+        check(call.fact_inputs.size() == 1u);
         check(call.projections.size() == 1u);
-        if (call.argument_ids.size() != 1u || call.projections.size() != 1u) return;
-        check(call.argument_ids[0] == branch[0].binding_id);
+        if (call.fact_inputs.size() != 1u || call.projections.size() != 1u) return;
+        check(call.fact_inputs[0] == branch[0].binding_id);
         auto const& output = call.projections[0];
         check(output.id != rulesforge::invalid_binding_id);
         check(output.name == "$order");
@@ -592,22 +592,44 @@ suite("Semantic Analysis") {
         check(rule.rhs_binding_projections[0].at(index) == output.id);
     }
 
+    it("rejects recursive queries and undeclared or wrongly typed return columns") {
+        auto cycle = run_semantic_analysis(R"(
+            query first($input: int) returns ($value: int)
+                query second($input) into ($value)
+            end
+            query second($input: int) returns ($value: int)
+                query first($input) into ($value)
+            end
+        )");
+        check(!cycle.success);
+        if (!cycle.errors.empty()) check_contains(cycle.errors[0].message.c_str(), "recursive query");
+        for (auto const* body : {
+            "query Q($v: int) returns ($not_bound: int) end",
+            "query Q($v: int) returns ($v: String) end",
+            "query Q($v: int) returns ($v: int, $v: int) end",
+            "query Q($v: int) returns ($v: int) end rule \"bad\" when query Q(1) into ($a, $b) then end"
+        }) {
+            auto result = run_semantic_analysis(body);
+            check(!result.success);
+        }
+    }
+
     it("rejects wrong fact types and field aliases as query fact arguments") {
         const std::string declarations = R"(
             declare Customer id: long end
             declare Order customerId: long end
-            query "Orders"(Customer $customer)
+            query Orders($customer: Customer) returns ($order: Order)
                 $order: Order(customerId == $customer.id)
             end
         )";
-        for (auto const* condition : {"$arg: Order() \"Orders\"($arg)",
-                                     "Customer($arg: id) \"Orders\"($arg)"}) {
+        for (auto const* condition : {"$arg: Order() query Orders($arg) into ($order)",
+                                     "Customer($arg: id) query Orders($arg) into ($order)"}) {
             auto result = run_semantic_analysis(declarations +
                 "rule \"Invalid\" when " + condition + " then halt end");
             check(!result.success);
             check(!result.errors.empty());
             if (!result.errors.empty())
-                check(result.errors[0].message.find("requires a fact binding of type 'Customer'") != std::string::npos);
+                check(result.errors[0].message.find("requires a fact of type 'Customer'") != std::string::npos);
         }
     }
 

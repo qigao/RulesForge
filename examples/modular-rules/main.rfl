@@ -29,6 +29,6 @@ then
     // Order processing complete
 end
 
-query "PricingResults"
+query PricingResults() returns ($price: PricingResult)
     $price : PricingResult()
 end
