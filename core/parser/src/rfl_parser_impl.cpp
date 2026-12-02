@@ -305,9 +305,18 @@ parser_state rfl_parse_lemon(std::string_view input,
             size_t position = 0;
             try {
                 body = read_expression_body(lexer, at);
+                auto const name = function.text;
+                bool const has_argument = body.front().type != TokenType::TK_EOF;
+                if (name == "count") {
+                    if (has_argument) throw std::invalid_argument("count() takes no argument");
+                } else {
+                    if (name != "sum" && name != "avg" && name != "min" && name != "max")
+                        throw std::invalid_argument("Unknown aggregate function '" + std::string(name) + "'");
+                    if (!has_argument) throw std::invalid_argument("Numeric aggregate requires an argument");
+                }
                 ParsedAccumulate call;
-                call.function = function.text;
-                if (body.front().type != TokenType::TK_EOF) {
+                call.function = name;
+                if (has_argument) {
                     auto syntax = Descriptor::parse_tokens(body, position, Descriptor::Scope::CandidateFields);
                     if (body[position].type != TokenType::TK_EOF)
                         throw std::invalid_argument("Unexpected token after aggregate argument");

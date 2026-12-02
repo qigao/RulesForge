@@ -83,15 +83,17 @@ public:
   void clear() override;
 
 private:
-  double sum = 0.0;
-  bool is_double = false;
+  void adjust(ConstraintValue const& value, bool reverse);
+
+  int64_t integer_sum_ = 0;
+  double real_sum_ = 0.0;
+  std::size_t real_count_ = 0;
 };
 
 class CountAccumulator : public AccumulatorBase<CountAccumulator> {
 public:
-  void accumulate(ConstraintValue const &value) override { count++; }
-
-  void reverse(ConstraintValue const &value) override { count--; }
+  void accumulate(ConstraintValue const &value) override;
+  void reverse(ConstraintValue const &value) override;
 
   ConstraintValue get_result() const override { return count; }
 
@@ -114,53 +116,36 @@ public:
   void clear() override;
 
 private:
-  double sum = 0.0;
+  void adjust(ConstraintValue const& value, bool reverse);
+
+  long double sum = 0.0L;
   int64_t count = 0;
 };
 
-class MinAccumulator : public AccumulatorBase<MinAccumulator> {
-public:
-  void accumulate(ConstraintValue const &value) override;
-  void reverse(ConstraintValue const &value) override;
-  ConstraintValue get_result() const override;
+using AccumulatorNumber = std::variant<int64_t, double>;
 
-  bool supports_reverse() const override { return true; }
-
-  void clear() override;
-
-private:
-  // We need to keep track of all values to correctly handle reverse
-  std::multiset<double> values;
-  bool is_double = false;
+struct AccumulatorNumberOrder {
+  bool operator()(AccumulatorNumber const& lhs, AccumulatorNumber const& rhs) const;
 };
 
-class MaxAccumulator : public AccumulatorBase<MaxAccumulator> {
+template <bool Minimum>
+class ExtremumAccumulator : public AccumulatorBase<ExtremumAccumulator<Minimum>> {
 public:
-  void accumulate(ConstraintValue const &value) override;
-  void reverse(ConstraintValue const &value) override;
+  void accumulate(ConstraintValue const& value) override;
+  void reverse(ConstraintValue const& value) override;
   ConstraintValue get_result() const override;
-
+  void clear() override { values_.clear(); }
   bool supports_reverse() const override { return true; }
 
-  void clear() override;
-
 private:
-  std::multiset<double> values;
-  bool is_double = false;
+  std::multiset<AccumulatorNumber, AccumulatorNumberOrder> values_;
 };
 
-// Implements `collectList` (and is the target for `collect`)
+using MinAccumulator = ExtremumAccumulator<true>;
+using MaxAccumulator = ExtremumAccumulator<false>;
+
+// Stores collected facts through the RETE node's membership list.
 class CollectAccumulator : public AccumulatorBase<CollectAccumulator> {
-public:
-  void accumulate(ConstraintValue const &value) override;
-  void reverse(ConstraintValue const &value) override;
-  ConstraintValue get_result() const override;
-  void clear() override;
-  bool supports_reverse() const override { return true; }
-};
-
-// Implements `collectSet`
-class CollectSetAccumulator : public AccumulatorBase<CollectSetAccumulator> {
 public:
   void accumulate(ConstraintValue const &value) override;
   void reverse(ConstraintValue const &value) override;

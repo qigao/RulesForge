@@ -26,6 +26,17 @@ message Order {
 } // namespace
 
 suite("RflFrontend") {
+    it("reports cyclic RFL imports with the offending source") {
+        rulesforge::VirtualWorkspace workspace;
+        workspace.rfl_files["Main.rfl"] = "import shared.Second";
+        workspace.rfl_files["shared/Second.rfl"] = "import Main";
+        auto result = rulesforge::compile_rfl_frontend("import shared.Second", "Main.rfl", workspace);
+        check(!result.ok);
+        check_equal(result.errors.size(), 1u);
+        check_equal(result.errors.front().file_name, std::string("Main.rfl"));
+        check_contains(result.errors.front().message.c_str(), "Cyclic RFL import");
+    }
+
     it("reports the complete nested collection type including the named enum") {
         auto result = rulesforge::compile_rfl_frontend(R"(
             package catalog

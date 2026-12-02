@@ -4,8 +4,6 @@
 #include "test_helpers.hpp"
 #include "tinytest.hpp"
 
-#include <chrono>
-#include <thread>
 
 using namespace rulesforge;
 
@@ -80,16 +78,16 @@ suite("Engine Sliding Window") {
     }
     
     group("Time Window") {
-        it("evicts old facts based on embedded timestamp field") {
+        it("uses the caller's watermark and excludes the lower endpoint") {
             std::string const drl = R"(
                 package test.sliding.time
                 declare CountResult result: double end
                 declare Result count: double end
                 rule "Test Time Window"
                 when
-                    $c : CountResult() from accumulate( Event() over window:time(50), count() )
+                    $c : CountResult(result > 0) from accumulate( Event() over window:time(50ms), count() )
                 then
-                    insert Result { count = $c.result }
+                    insertLogical Result { count = $c.result }
                 end
 
                 query "GetResults"
@@ -99,33 +97,24 @@ suite("Engine Sliding Window") {
             WindowTestFixture fixture(drl);
             auto session = fixture.kb->create_session();
             
-            int64_t current_time = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-            
-            // Add initial facts with current timestamp
-            session->add_fact(fixture.create_event(1, 10, current_time));
-            session->add_fact(fixture.create_event(2, 20, current_time));
-            
-            session->fire_all_rules();
-            
-            // We wait to make sure time advances enough (say 100ms)
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            int64_t new_time = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-                
-            // Inserting a new fact triggers the evaluate_expiration which uses system clock
-            session->add_fact(fixture.create_event(3, 30, new_time));
-            session->fire_all_rules();
-            
-            bool found_1 = false;
-            auto results = session->execute_query("GetResults");
-            for (auto const& row : results) {
-                auto cnt = row.getFieldAs<int64_t>("r", "count");
-                if (cnt && *cnt == 1) {
-                    found_1 = true;
-                }
-            }
-            check(found_1);
+            check_equal(session->advance_event_time(100), 0u);
+            session->add_fact(fixture.create_event(1, 10, 50));
+            session->add_fact(fixture.create_event(2, 20, 100));
+            session->add_fact(fixture.create_event(3, 30, 101));
+            check_equal(session->fire_all_rules(), 1);
+            auto current = session->execute_query("GetResults");
+            check_equal(current.size(), 1u);
+            check_equal(current.single().getFieldAs<int64_t>("r", "count").value(), 1);
+
+            check_equal(session->advance_event_time(101), 0u);
+            check_equal(session->fire_all_rules(), 1);
+            auto expanded = session->execute_query("GetResults");
+            check_equal(expanded.size(), 1u);
+            check_equal(expanded.single().getFieldAs<int64_t>("r", "count").value(), 2);
+
+            check_equal(session->advance_event_time(151), 2u);
+            check_equal(session->fire_all_rules(), 0);
+            check(session->execute_query("GetResults").empty());
         }
     }
 }

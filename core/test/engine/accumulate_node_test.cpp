@@ -93,7 +93,7 @@ suite("AccumulateNode") {
         }
     }
 
-    group("collectList function") {
+    group("collect source") {
         it("collects facts into a list") {
             AccumulateTestFixture fixture;
             fixture.build_session(R"(
@@ -101,10 +101,7 @@ suite("AccumulateNode") {
                 declare OrderList result: FactList end
                 rule "Collect Orders"
                 when
-                    $orders: OrderList() from accumulate(
-                        $o: Order(),
-                        collectList($o)
-                    )
+                    $orders: OrderList() from collect(Order())
                 then
                 end
             )");

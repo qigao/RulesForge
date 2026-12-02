@@ -7,8 +7,7 @@
 // 4. Fact retraction throughput and latency
 
 #include "tinytest.hpp"
-#include "decision_table_compiler.hpp"
-#include "decision_table_parser.hpp"
+#include "rfl_frontend.hpp"
 #include "rfl_parser.hpp"
 #include "runtime/knowledge_base.hpp"
 #include "runtime/stateful_session.hpp"
@@ -244,17 +243,9 @@ suite("Fact/Rule Benchmarks") {
 
             benchmark("decision table parse+compile x100", kBenchmarkSamples, 100.0) {
                 for (int i = 0; i < 100; ++i) {
-                    ParsingResult parse_result;
-                    DecisionTable table = DecisionTableParser::parse_string(
-                        csv, "fact_rule_benchmark_decision_table", parse_result);
-                    if (!parse_result.success) {
-                        throw std::runtime_error("Failed to parse decision table");
-                    }
-
-                    std::vector<StructuredError> errors;
-                    parser_state state = DecisionTableCompiler::compile(
-                        table, "fact_rule_benchmark_decision_table", errors);
-                    if (!errors.empty() || state.parsed_rules.empty()) {
+                    auto result = rulesforge::compile_decision_table_frontend(
+                        csv, "fact_rule_benchmark_decision_table.csv");
+                    if (!result.ok || result.state.parsed_rules.empty()) {
                         throw std::runtime_error("Failed to compile decision table");
                     }
                 }

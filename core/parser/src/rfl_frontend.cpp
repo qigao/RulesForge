@@ -1,4 +1,5 @@
 #include "rfl_frontend.hpp"
+#include "rfl_compile_workspace.hpp"
 
 #include "ast_transformer.hpp"
 #include "databind_schema_importer.hpp"
@@ -13,7 +14,6 @@
 #include <cstdio>
 #include <exception>
 #include <regex>
-#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -104,135 +104,29 @@ void merge_parser_state(parser_state& dst, parser_state&& src) {
 
 }
 
-struct VirtualImportContext {
-    parser_state state;
-    std::vector<StructuredError>& errors;
-    std::map<std::string, std::string> normalized_rfl_files;
-    std::set<std::string> visited_files;
-    std::string root_parent_dir;
-};
-
-void parse_and_resolve_virtual_rfl(std::string_view source,
-                                   std::string const& source_name,
-                                   bool is_root,
-                                   VirtualImportContext& ctx) {
-    if (source.find('\0') != std::string_view::npos) {
-        ctx.errors.push_back({.file_name = source_name,
-                              .message = "RFL source contains an embedded NUL byte."});
-        return;
-    }
-
-    if (is_whitespace_only(source)) {
-        return;
-    }
-
-    std::vector<StructuredError> local_errors;
-    parser_state local_state = rfl_parse_lemon(source, source_name, local_errors);
-    if (!local_errors.empty()) {
-        ctx.errors.insert(ctx.errors.end(),
-                          std::make_move_iterator(local_errors.begin()),
-                          std::make_move_iterator(local_errors.end()));
-        return;
-    }
-
-    for (auto& schema_import : local_state.schema_imports) {
-        if (schema_import.source_name.empty()) {
-            schema_import.source_name = source_name;
-        }
-    }
-
-    std::vector<std::string> imports = local_state.parsed_imports;
-    if (is_root) {
-        ctx.state.package_name = local_state.package_name;
-        ctx.state.parsed_imports = local_state.parsed_imports;
-    }
-    merge_parser_state(ctx.state, std::move(local_state));
-
-    for (auto const& import_str : imports) {
-        if (!ctx.errors.empty()) {
-            return;
+std::vector<detail::RflSource> resolve_virtual_import(
+    std::map<std::string, std::string> const& files, std::string const& root_dir,
+    std::string_view relative, bool wildcard) {
+    for (auto const& base : {root_dir, std::string{}}) {
+        std::string key;
+        if (!normalize_virtual_path(join_logical_dir(base, std::string(relative)), key)) continue;
+        if (!wildcard) {
+            auto found = files.find(key);
+            if (found != files.end()) return {{found->first, found->first, found->second}};
+            continue;
         }
 
-        bool is_wildcard = false;
-        std::string path_to_find = import_str;
-        if (import_str.ends_with(".*")) {
-            is_wildcard = true;
-            path_to_find = import_str.substr(0, import_str.size() - 2);
-        }
-
-        std::string relative_path = path_to_find;
-        for (char& c : relative_path) {
-            if (c == '.') {
-                c = '/';
+        std::vector<detail::RflSource> matched;
+        key += '/';
+        for (auto it = files.lower_bound(key); it != files.end() && it->first.starts_with(key); ++it) {
+            std::string_view child = std::string_view(it->first).substr(key.size());
+            if (child.find('/') == std::string_view::npos && child.ends_with(".rfl")) {
+                matched.push_back({it->first, it->first, it->second});
             }
         }
-
-        std::vector<std::string> base_dirs;
-        if (!ctx.root_parent_dir.empty()) {
-            base_dirs.push_back(ctx.root_parent_dir);
-        }
-        base_dirs.emplace_back();
-
-        bool found = false;
-        for (auto const& base_dir : base_dirs) {
-            if (is_wildcard) {
-                std::string dir_key;
-                if (!normalize_virtual_path(join_logical_dir(base_dir, relative_path), dir_key)) {
-                    continue;
-                }
-                std::string const prefix = dir_key + "/";
-                std::vector<std::string> matched_paths;
-                for (auto const& [path, content] : ctx.normalized_rfl_files) {
-                    (void)content;
-                    if (!path.starts_with(prefix)) {
-                        continue;
-                    }
-                    std::string_view remainder(path.data() + prefix.size(),
-                                               path.size() - prefix.size());
-                    if (remainder.find('/') != std::string_view::npos) {
-                        continue;
-                    }
-                    if (remainder.ends_with(".rfl")) {
-                        matched_paths.push_back(path);
-                    }
-                }
-                if (!matched_paths.empty()) {
-                    found = true;
-                    for (auto const& matched : matched_paths) {
-                        if (!ctx.visited_files.insert(matched).second) {
-                            continue;
-                        }
-                        auto const it = ctx.normalized_rfl_files.find(matched);
-                        parse_and_resolve_virtual_rfl(it->second, matched, false, ctx);
-                        if (!ctx.errors.empty()) {
-                            return;
-                        }
-                    }
-                    break;
-                }
-            } else {
-                std::string file_key;
-                if (!normalize_virtual_path(join_logical_dir(base_dir, relative_path + ".rfl"),
-                                            file_key)) {
-                    continue;
-                }
-                auto const it = ctx.normalized_rfl_files.find(file_key);
-                if (it != ctx.normalized_rfl_files.end()) {
-                    found = true;
-                    if (ctx.visited_files.insert(file_key).second) {
-                        parse_and_resolve_virtual_rfl(it->second, file_key, false, ctx);
-                    }
-                    break;
-                }
-            }
-        }
-
-        if (!found) {
-            ctx.errors.push_back({.file_name = source_name,
-                                  .message = "Could not resolve import: " + import_str});
-            return;
-        }
+        if (!matched.empty()) return matched;
     }
+    return {};
 }
 
 void validate_constraint_tree(ConstraintNode* node,
@@ -393,78 +287,123 @@ void append_json_bool(std::string& out, bool value) {
 
 } // namespace
 
+void detail::RflWorkspace::load(std::string_view contents, std::string const& name,
+                                std::string const& identity, bool primary) {
+    if (!errors_.empty()) return;
+    auto [entry, added] = sources_.try_emplace(identity, true);
+    if (!added) {
+        if (entry->second) errors_.push_back({.file_name = name, .message = "Cyclic RFL import"});
+        return;
+    }
+    struct SourceScope {
+        bool& loading;
+        ~SourceScope() { loading = false; }
+    } scope{entry->second};
+
+    if (contents.find('\0') != std::string_view::npos) {
+        errors_.push_back({.file_name = name, .message = "RFL source contains an embedded NUL byte."});
+        return;
+    }
+    if (is_whitespace_only(contents)) return;
+
+    auto local = rfl_parse_lemon(contents, name, errors_);
+    if (!errors_.empty()) return;
+
+    auto imports = std::move(local.parsed_imports);
+    if (primary) {
+        state.package_name = local.package_name;
+        state.parsed_imports = imports;
+    }
+    merge_parser_state(state, std::move(local));
+
+    for (auto const& import : imports) {
+        bool const wildcard = import.ends_with(".*");
+        auto relative = wildcard ? import.substr(0, import.size() - 2) : import;
+        std::replace(relative.begin(), relative.end(), '.', '/');
+        if (!wildcard) relative += ".rfl";
+        auto sources = resolve_(relative, wildcard);
+        if (sources.empty()) {
+            errors_.push_back({.file_name = name, .message = "Could not resolve import: " + import});
+            return;
+        }
+        for (auto const& file : sources) {
+            load(file.contents, file.name, file.identity, false);
+            if (!errors_.empty()) return;
+        }
+    }
+}
+
+bool detail::analyze_rfl_workspace(parser_state& state, std::string const& source,
+                                   std::vector<StructuredError>& errors) {
+    if (!validate_schema_internal_type_names(state, errors, source)) return false;
+
+    AstTransformer transformer(state);
+    transformer.transform();
+    SemanticAnalyzer analyzer(state, source);
+    if (!analyzer.build_and_analyze_declarations() || !analyzer.analyze_rules_and_queries()) {
+        auto const& semantic_errors = analyzer.get_errors();
+        errors.insert(errors.end(), semantic_errors.begin(), semantic_errors.end());
+        return false;
+    }
+
+    validate_state_lowering(state, source, errors);
+    return errors.empty();
+}
+
+std::optional<std::string> detail::generate_decision_table_rfl(
+    std::string_view csv, std::string const& source, std::vector<StructuredError>& errors) {
+    if (csv.find('\0') != std::string_view::npos) {
+        errors.push_back({.file_name = source,
+                          .message = "Decision table CSV contains an embedded NUL byte."});
+        return std::nullopt;
+    }
+    ParsingResult result;
+    auto table = DecisionTableParser::parse_string(std::string(csv), source, result);
+    if (!result.success || !result.errors.empty()) {
+        errors = std::move(result.errors);
+        return std::nullopt;
+    }
+    try {
+        return DecisionTableConverter(table).generate_drl();
+    } catch (std::invalid_argument const& error) {
+        errors.push_back({.file_name = source, .message = error.what()});
+        return std::nullopt;
+    }
+}
+
 FrontendCompileResult compile_rfl_frontend(std::string_view source,
                                            std::string const& source_name,
                                            VirtualWorkspace const& workspace) {
     FrontendCompileResult result;
     std::string const effective_source = source_name.empty() ? "<input>" : source_name;
-
-    if (source.find('\0') != std::string_view::npos) {
-        result.errors.push_back({.file_name = effective_source,
-                                 .message = "RFL source contains an embedded NUL byte."});
-        return result;
-    }
-
-    if (is_whitespace_only(source)) {
-        result.ok = true;
-        return result;
-    }
-
-    VirtualImportContext import_ctx{
-        .state = {},
-        .errors = result.errors,
-        .normalized_rfl_files = {},
-        .visited_files = {},
-        .root_parent_dir = logical_parent_dir(effective_source),
-    };
-
-    for (auto const& [raw_path, content] : workspace.rfl_files) {
-        std::string norm;
-        if (!normalize_virtual_path(raw_path, norm)) {
-            result.errors.push_back({.file_name = raw_path,
-                                     .message = "Invalid virtual RFL path: '" + raw_path + "'."});
+    std::map<std::string, std::string> files;
+    for (auto const& [raw, content] : workspace.rfl_files) {
+        std::string key;
+        if (!normalize_virtual_path(raw, key)) {
+            result.errors.push_back({.file_name = raw, .message = "Invalid virtual RFL path: '" + raw + "'."});
             return result;
         }
-        import_ctx.normalized_rfl_files[norm] = content;
+        if (!files.emplace(std::move(key), content).second) {
+            result.errors.push_back({.file_name = raw, .message = "Duplicate virtual RFL path"});
+            return result;
+        }
     }
 
-    std::string normalized_root;
-    if (normalize_virtual_path(effective_source, normalized_root)) {
-        import_ctx.visited_files.insert(normalized_root);
-    }
+    auto root_dir = logical_parent_dir(effective_source);
+    detail::RflWorkspace compiler(result.errors, [&](std::string_view relative, bool wildcard) {
+        return resolve_virtual_import(files, root_dir, relative, wildcard);
+    });
+    std::string identity;
+    if (!normalize_virtual_path(effective_source, identity)) identity = effective_source;
+    compiler.load(source, effective_source, identity, true);
+    if (!result.errors.empty()) return result;
 
-    parse_and_resolve_virtual_rfl(source, effective_source, true, import_ctx);
-    if (!result.errors.empty()) {
+    result.package_name = compiler.state.package_name;
+    if (!import_databind_schemas_from_memory(compiler.state, workspace.schemas, result.errors, effective_source)
+        || !detail::analyze_rfl_workspace(compiler.state, effective_source, result.errors)) {
         return result;
     }
-
-    parser_state state = std::move(import_ctx.state);
-    result.package_name = state.package_name;
-
-    if (!import_databind_schemas_from_memory(state, workspace.schemas, result.errors,
-                                             effective_source)) {
-        return result;
-    }
-    if (!validate_schema_internal_type_names(state, result.errors, effective_source)) {
-        return result;
-    }
-
-    AstTransformer transformer(state);
-    transformer.transform();
-
-    SemanticAnalyzer analyzer(state, effective_source);
-    if (!analyzer.build_and_analyze_declarations() || !analyzer.analyze_rules_and_queries()) {
-        auto const& sem_errors = analyzer.get_errors();
-        result.errors.insert(result.errors.end(), sem_errors.begin(), sem_errors.end());
-        return result;
-    }
-
-    validate_state_lowering(state, effective_source, result.errors);
-    if (!result.errors.empty()) {
-        return result;
-    }
-
-    result.state = std::move(state);
+    result.state = std::move(compiler.state);
     result.ok = true;
     return result;
 }
@@ -473,34 +412,11 @@ FrontendCompileResult compile_decision_table_frontend(std::string_view csv_sourc
                                                       std::string const& source_name,
                                                       VirtualWorkspace const& workspace) {
     FrontendCompileResult result;
-    std::string const effective_source =
-        source_name.empty() ? "<decision_table.csv>" : source_name;
-
-    if (csv_source.find('\0') != std::string_view::npos) {
-        result.errors.push_back({.file_name = effective_source,
-                                 .message = "Decision table CSV contains an embedded NUL byte."});
-        return result;
-    }
-
-    ParsingResult parse_result;
-    DecisionTable table =
-        DecisionTableParser::parse_string(std::string(csv_source), effective_source, parse_result);
-    if (!parse_result.success || !parse_result.errors.empty()) {
-        result.errors = std::move(parse_result.errors);
-        return result;
-    }
-
-    std::string generated;
-    try {
-        DecisionTableConverter converter(table);
-        generated = converter.generate_drl();
-    } catch (std::invalid_argument const& error) {
-        result.errors.push_back({.file_name = effective_source, .message = error.what()});
-        return result;
-    }
-
-    result = compile_rfl_frontend(generated, effective_source, workspace);
-    result.generated_rfl = std::move(generated);
+    auto const effective_source = source_name.empty() ? std::string("<decision_table.csv>") : source_name;
+    auto generated = detail::generate_decision_table_rfl(csv_source, effective_source, result.errors);
+    if (!generated) return result;
+    result = compile_rfl_frontend(*generated, effective_source, workspace);
+    result.generated_rfl = std::move(*generated);
     return result;
 }
 

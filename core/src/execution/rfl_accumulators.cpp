@@ -1,37 +1,142 @@
 #include "execution/rfl_accumulators.hpp"
-#include "diagnostics/logging_control.hpp"
 
-#include <limits>   // for std::numeric_limits
-#include <set>      // for std::multiset
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 
-void SumAccumulator::accumulate(ConstraintValue const& value) {
-    if (std::holds_alternative<double>(value)) {
-        is_double = true;
-        sum += std::get<double>(value);
-    } else if (std::holds_alternative<int64_t>(value)) {
-        sum += static_cast<double>(std::get<int64_t>(value));
-    }
+namespace {
+std::optional<AccumulatorNumber> read_number(ConstraintValue const& value) {
+    if (std::holds_alternative<NilValue>(value)) return std::nullopt;
+    if (auto const* integer = std::get_if<int64_t>(&value)) return *integer;
+    if (auto const* real = std::get_if<double>(&value); real && std::isfinite(*real)) return *real;
+    throw std::domain_error("Aggregate argument requires a finite number");
 }
 
-void SumAccumulator::reverse(ConstraintValue const& value) {
-    if (std::holds_alternative<double>(value)) {
-        sum -= std::get<double>(value);
-    } else if (std::holds_alternative<int64_t>(value)) {
-        sum -= static_cast<double>(std::get<int64_t>(value));
+int64_t adjust_integer_sum(int64_t sum, int64_t value, bool reverse) {
+    constexpr auto min_value = std::numeric_limits<int64_t>::min();
+    constexpr auto max_value = std::numeric_limits<int64_t>::max();
+    bool const overflow = reverse
+        ? (value > 0 && sum < min_value + value) || (value < 0 && sum > max_value + value)
+        : (value > 0 && sum > max_value - value) || (value < 0 && sum < min_value - value);
+    if (overflow) throw std::overflow_error("Integer aggregate sum overflows int64");
+    return reverse ? sum - value : sum + value;
+}
+
+int compare_integer_to_double(int64_t integer, double real) {
+    constexpr auto lower = static_cast<double>(std::numeric_limits<int64_t>::min());
+    constexpr auto upper = -lower;
+    if (real < lower) return 1;
+    if (real >= upper) return -1;
+    auto const integral = static_cast<int64_t>(real);
+    if (integer != integral) return integer < integral ? -1 : 1;
+    auto const exact = static_cast<double>(integral);
+    return exact < real ? -1 : (exact > real ? 1 : 0);
+}
+} // namespace
+
+void SumAccumulator::accumulate(ConstraintValue const& value) { adjust(value, false); }
+void SumAccumulator::reverse(ConstraintValue const& value) { adjust(value, true); }
+
+void SumAccumulator::adjust(ConstraintValue const& value, bool reverse) {
+    auto number = read_number(value);
+    if (!number) return;
+    if (auto const* integer = std::get_if<int64_t>(&*number)) {
+        integer_sum_ = adjust_integer_sum(integer_sum_, *integer, reverse);
+        return;
     }
+
+    auto const real = std::get<double>(*number);
+    auto const sum = reverse ? real_sum_ - real : real_sum_ + real;
+    if (!std::isfinite(sum)) throw std::overflow_error("Floating aggregate sum is not finite");
+    if (reverse) {
+        if (real_count_ == 0) throw std::logic_error("Cannot remove a missing aggregate value");
+        --real_count_;
+    } else {
+        ++real_count_;
+    }
+    real_sum_ = real_count_ == 0 ? 0.0 : sum;
 }
 
 ConstraintValue SumAccumulator::get_result() const {
-    if (is_double) { return sum; }
-    return static_cast<int64_t>(sum);
+    if (real_count_ == 0) return integer_sum_;
+    auto const result = real_sum_ + static_cast<double>(integer_sum_);
+    if (!std::isfinite(result)) throw std::overflow_error("Floating aggregate sum is not finite");
+    return result;
 }
 
 void SumAccumulator::clear() {
-    sum = 0.0;
-    is_double = false;
+    integer_sum_ = 0;
+    real_sum_ = 0.0;
+    real_count_ = 0;
 }
 
+void CountAccumulator::accumulate(ConstraintValue const&) {
+    count = adjust_integer_sum(count, 1, false);
+}
 
+void CountAccumulator::reverse(ConstraintValue const&) {
+    if (count == 0) throw std::logic_error("Cannot remove a missing count contribution");
+    --count;
+}
+
+void AverageAccumulator::accumulate(ConstraintValue const& value) { adjust(value, false); }
+void AverageAccumulator::reverse(ConstraintValue const& value) { adjust(value, true); }
+
+void AverageAccumulator::adjust(ConstraintValue const& value, bool reverse) {
+    auto number = read_number(value);
+    if (!number) return;
+    if (reverse && count == 0) throw std::logic_error("Cannot remove a missing average value");
+    auto const amount = std::visit([](auto n) { return static_cast<long double>(n); }, *number);
+    auto const total = reverse ? sum - amount : sum + amount;
+    if (!std::isfinite(total)) throw std::overflow_error("Average accumulator sum is not finite");
+    count = adjust_integer_sum(count, 1, reverse);
+    sum = count == 0 ? 0.0L : total;
+}
+
+ConstraintValue AverageAccumulator::get_result() const {
+    if (count == 0) return NilValue{};
+    return static_cast<double>(sum / count);
+}
+
+void AverageAccumulator::clear() {
+    sum = 0.0L;
+    count = 0;
+}
+
+bool AccumulatorNumberOrder::operator()(AccumulatorNumber const& lhs, AccumulatorNumber const& rhs) const {
+    if (auto const* left = std::get_if<int64_t>(&lhs)) {
+        if (auto const* right = std::get_if<int64_t>(&rhs)) return *left < *right;
+        return compare_integer_to_double(*left, std::get<double>(rhs)) <= 0;
+    }
+    if (auto const* right = std::get_if<int64_t>(&rhs)) {
+        return compare_integer_to_double(*right, std::get<double>(lhs)) > 0;
+    }
+    return std::get<double>(lhs) < std::get<double>(rhs);
+}
+
+template <bool Minimum>
+void ExtremumAccumulator<Minimum>::accumulate(ConstraintValue const& value) {
+    if (auto number = read_number(value)) values_.insert(*number);
+}
+
+template <bool Minimum>
+void ExtremumAccumulator<Minimum>::reverse(ConstraintValue const& value) {
+    if (auto number = read_number(value)) {
+        auto it = values_.find(*number);
+        if (it == values_.end()) throw std::logic_error("Cannot remove a missing extremum value");
+        values_.erase(it);
+    }
+}
+
+template <bool Minimum>
+ConstraintValue ExtremumAccumulator<Minimum>::get_result() const {
+    if (values_.empty()) return NilValue{};
+    auto const& number = Minimum ? *values_.begin() : *values_.rbegin();
+    return std::visit([](auto n) -> ConstraintValue { return n; }, number);
+}
+
+template class ExtremumAccumulator<true>;
+template class ExtremumAccumulator<false>;
 
 // Note: The AccumulateNode's non-reversible path handles the logic.
 // These methods can be minimal.
@@ -53,131 +158,3 @@ ConstraintValue CollectAccumulator::get_result() const {
 void CollectAccumulator::clear() {
     // No-op.
 }
-
-
-
-// --- AverageAccumulator ---
-void AverageAccumulator::accumulate(ConstraintValue const& value) {
-    count++;
-    if (std::holds_alternative<double>(value)) {
-        sum += std::get<double>(value);
-    } else if (std::holds_alternative<int64_t>(value)) {
-        sum += static_cast<double>(std::get<int64_t>(value));
-    }
-}
-
-void AverageAccumulator::reverse(ConstraintValue const& value) {
-    count--;
-    if (std::holds_alternative<double>(value)) {
-        sum -= std::get<double>(value);
-    } else if (std::holds_alternative<int64_t>(value)) {
-        sum -= static_cast<double>(std::get<int64_t>(value));
-    }
-}
-
-ConstraintValue AverageAccumulator::get_result() const {
-    if (count == 0) {
-        return 0.0;   // Avoid division by zero
-    }
-    return sum / count;
-}
-
-void AverageAccumulator::clear() {
-    sum = 0.0;
-    count = 0;
-}
-
-
-
-// --- MinAccumulator ---
-void MinAccumulator::accumulate(ConstraintValue const& value) {
-    if (std::holds_alternative<double>(value)) {
-        is_double = true;
-        values.insert(std::get<double>(value));
-    } else if (std::holds_alternative<int64_t>(value)) {
-        values.insert(static_cast<double>(std::get<int64_t>(value)));
-    }
-}
-
-void MinAccumulator::reverse(ConstraintValue const& value) {
-    double val_to_remove = 0.0;
-    if (std::holds_alternative<double>(value)) {
-        val_to_remove = std::get<double>(value);
-    } else if (std::holds_alternative<int64_t>(value)) {
-        val_to_remove = static_cast<double>(std::get<int64_t>(value));
-    }
-
-    auto it = values.find(val_to_remove);
-    if (it != values.end()) { values.erase(it); }
-}
-
-ConstraintValue MinAccumulator::get_result() const {
-    if (values.empty()) { return is_double ? std::numeric_limits<double>::infinity() : static_cast<int64_t>(0); }
-    double result = *values.begin();
-    return is_double ? result : static_cast<int64_t>(result);
-}
-
-void MinAccumulator::clear() {
-    values.clear();
-    is_double = false;
-}
-
-
-
-// --- MaxAccumulator ---
-void MaxAccumulator::accumulate(ConstraintValue const& value) {
-    if (std::holds_alternative<double>(value)) {
-        is_double = true;
-        values.insert(std::get<double>(value));
-    } else if (std::holds_alternative<int64_t>(value)) {
-        values.insert(static_cast<double>(std::get<int64_t>(value)));
-    }
-}
-
-void MaxAccumulator::reverse(ConstraintValue const& value) {
-    double val_to_remove = 0.0;
-    if (std::holds_alternative<double>(value)) {
-        val_to_remove = std::get<double>(value);
-    } else if (std::holds_alternative<int64_t>(value)) {
-        val_to_remove = static_cast<double>(std::get<int64_t>(value));
-    }
-
-    auto it = values.find(val_to_remove);
-    if (it != values.end()) { values.erase(it); }
-}
-
-ConstraintValue MaxAccumulator::get_result() const {
-    if (values.empty()) { return is_double ? -std::numeric_limits<double>::infinity() : static_cast<int64_t>(0); }
-    double result = *values.rbegin();
-    return is_double ? result : static_cast<int64_t>(result);
-}
-
-void MaxAccumulator::clear() {
-    values.clear();
-    is_double = false;
-}
-
-
-
-// --- CollectSetAccumulator ---
-void CollectSetAccumulator::accumulate(ConstraintValue const& value) {
-    // No-op. The AccumulateNode itself will store the unique contributing facts.
-}
-
-void CollectSetAccumulator::reverse(ConstraintValue const& value) {
-    // No-op. supports_reverse() is false.
-}
-
-// This method is technically no longer called by the special-cased AccumulateNode,
-// but we implement it for completeness.
-ConstraintValue CollectSetAccumulator::get_result() const {
-    return FactList{};   // Return an empty list
-}
-
-void CollectSetAccumulator::clear() {
-    // No-op.
-}
-
-
-
-

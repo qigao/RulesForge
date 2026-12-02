@@ -29,8 +29,12 @@ export("assess_plan");
 
 // Aggregation/expiry belongs to RETE. Only derived arithmetic is performed here.
 func summarize_window(tick, validFrames, highFrames, recentFrames, priorFrames,
-    meanRisk, peakRisk, recentMean, priorMean, lastBreak, oldestTick, lastValidTick, currentValid, model) {
+    totalRisk, peakRisk, recentRisk, priorRisk, lastBreak, oldestTick, lastValidTick, currentValid, model) {
     coverage = 100.0 * validFrames * model.frameMs / model.spanMs;
+    meanRisk = 0.0; recentMean = 0.0; priorMean = 0.0;
+    if (validFrames > 0) { meanRisk = totalRisk / validFrames; };
+    if (recentFrames > 0) { recentMean = recentRisk / recentFrames; };
+    if (priorFrames > 0) { priorMean = priorRisk / priorFrames; };
     ready = false; trendReady = false; continuous = 0.0; delta = 0.0; slope = 0.0;
     if (currentValid && validFrames >= model.minSamples && tick - lastValidTick <= model.freshMs) {
         ready = true;

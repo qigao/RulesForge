@@ -81,7 +81,7 @@ end
 rule "Price from window"
 when
     $amount: WindowAmount(result > 0) from accumulate(
-        $order: Order() over window:time(100) from entry-point "orders",
+        $order: Order() over window:time(100ms) from entry-point "orders",
         sum($order.amount)
     )
 then
@@ -162,11 +162,11 @@ export("calculate");
     auto session = f.continuous_session();
 
     auto later = push_order(session, "later", 200);
-    check_equal(window_price(later.get()), 20.0);
+    check_equal(ruleforge_continuous_result_get_output_count(later.get()), 0);
     ok(ruleforge_continuous_acknowledge(
         session, ruleforge_continuous_result_get_batch_id(later.get())));
     auto earlier = push_order(session, "earlier", 100);
-    check_equal(window_price(earlier.get()), 35.0);
+    check_equal(ruleforge_continuous_result_get_output_count(earlier.get()), 0);
 
     ruleforge_continuous_result_t watermark = nullptr;
     check_equal(ruleforge_continuous_advance_watermark(session, 201, &watermark),
@@ -218,6 +218,13 @@ export("calculate");
     auto second = f.continuous_session();
     ok(ruleforge_program_close(f.program));
     check_equal(ruleforge_program_destroy(f.program), RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    for (auto clocked : {first, second}) {
+      ruleforge_continuous_result_t result = nullptr;
+      ok(ruleforge_continuous_advance_watermark(clocked, 100, &result));
+      ContinuousResult clock(result, ruleforge_continuous_result_destroy);
+      check_equal(ruleforge_continuous_result_get_output_count(result), 0);
+      ok(ruleforge_continuous_acknowledge(clocked, ruleforge_continuous_result_get_batch_id(result)));
+    }
     check_equal(window_price(push_order(first, "old", 100).get()), 20.0);
     check_equal(window_price(push_order(second, "new", 100).get()), 25.0);
   }

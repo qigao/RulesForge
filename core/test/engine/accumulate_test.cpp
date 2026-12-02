@@ -65,6 +65,64 @@ void verify_all_values(StatefulSession& sess, double sum, int64_t count, double 
 }
 
 suite("Accumulate Functions") {
+    it("preserves integers and removes empty extrema and averages") {
+        AccumulateTestFixture fixture;
+        fixture.build_session(R"(
+            declare Sample n: long end
+            declare Total result: long end
+            declare Minimum result: long end
+            declare Maximum result: long end
+            declare Mean result: double end
+            declare Count result: int end
+
+            rule "Total" when Total() from accumulate(Sample(), sum(n)) then end
+            rule "Minimum" when Minimum() from accumulate(Sample(), min(n)) then end
+            rule "Maximum" when Maximum() from accumulate(Sample(), max(n)) then end
+            rule "Mean" when Mean() from accumulate(Sample(), avg(n)) then end
+            rule "Count" when Count() from accumulate(Sample(), count()) then end
+
+            query "Total" $r: Total() end
+            query "Minimum" $r: Minimum() end
+            query "Maximum" $r: Maximum() end
+            query "Mean" $r: Mean() end
+            query "Count" $r: Count() end
+        )");
+        auto& session = *fixture.session;
+        auto verify_empty = [&] {
+            check_equal(get_single_query_value<int64_t>(session, "Total"), int64_t{0});
+            check_equal(get_single_query_value<int64_t>(session, "Count"), int64_t{0});
+            check(session.execute_query("Minimum").empty());
+            check(session.execute_query("Maximum").empty());
+            check(session.execute_query("Mean").empty());
+        };
+        verify_empty();
+
+        constexpr int64_t large = 9007199254740993LL;
+        auto* first = session.create_fact("Sample");
+        first->fields["n"] = large;
+        auto* second = session.create_fact("Sample");
+        second->fields["n"] = int64_t{2};
+        session.add_facts(std::vector<Fact*>{first, second});
+        session.fire_all_rules();
+
+        check_equal(get_single_query_value<int64_t>(session, "Total"), large + 2);
+        check_equal(get_single_query_value<int64_t>(session, "Minimum"), int64_t{2});
+        check_equal(get_single_query_value<int64_t>(session, "Maximum"), large);
+        check_equal(get_single_query_value<int64_t>(session, "Maximum", "$r", "longValue"), large);
+        check_equal(get_single_query_value<int64_t>(session, "Count"), int64_t{2});
+        check_equal(session.execute_query("Mean").size(), 1u);
+
+        session.retract_fact(second);
+        check_equal(get_single_query_value<int64_t>(session, "Minimum"), large);
+        session.retract_fact(first);
+        verify_empty();
+
+        auto* resumed = session.create_fact("Sample");
+        resumed->fields["n"] = int64_t{7};
+        session.add_fact(resumed);
+        check_equal(get_single_query_value<int64_t>(session, "Maximum"), int64_t{7});
+    }
+
     group("sum, average, min, max") {
         it("calculates all aggregate functions correctly") {
             AccumulateTestFixture fixture;
@@ -89,7 +147,7 @@ rule "Calculate Average"
 when
     $a: AverageResult() from accumulate(
         $p: Purchase(),
-        average($p.value)
+        avg($p.value)
     )
 then end
 
@@ -113,7 +171,7 @@ rule "Calculate Count"
 when
     $c: CountResult() from accumulate(
         $p: Purchase(),
-        count($p.value)
+        count()
     )
 then end
 

@@ -13,7 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iosfwd>
-#include <chrono>
+#include <limits>
 
 #include <sstream>
 #include <span>
@@ -32,183 +32,25 @@ using namespace rulesforge::rete_detail;
 namespace {
     std::optional<ConstraintValue> get_accumulate_value(
         std::optional<LhsArgumentPlan> const& argument, Fact const& fact, Token const* token) {
-        if (!argument) return std::nullopt;
+        if (!argument) return ConstraintValue{NilValue{}};
         return evaluate_lhs_argument(*argument, &fact, token);
     }
 
-    bool uses_numeric_accumulate(std::string const& function, std::optional<LhsArgumentPlan> const& argument) {
-        if (function == "count") {
-            return !argument ||
-                !std::holds_alternative<LhsExpressionPlan>(*argument);
+    bool apply_collect_accumulate(NetworkMemory::AccumulateMem::LeftMemoryItem& item,
+                                  Fact* fact, bool retract) {
+        auto& values = item.contributing_facts_list;
+        auto position = std::lower_bound(values.begin(), values.end(), fact->id,
+            [](Fact const* value, int64_t id) { return value->id < id; });
+        bool const present = position != values.end() && *position == fact;
+        if (retract) {
+            if (present) values.erase(position);
+            return present;
         }
-        if (function != "sum" && function != "average"
-            && function != "min" && function != "max") {
-            return false;
-        }
-        return argument.has_value();
+        if (present) return false;
+        values.insert(position, fact);
+        return true;
     }
 
-    bool uses_collect_accumulate(std::string const& function, std::optional<LhsArgumentPlan> const& argument) {
-        return (!argument ||
-            !std::holds_alternative<LhsExpressionPlan>(*argument))
-            && (function == "collect" || function == "collectList" || function == "collectSet");
-    }
-
-    void reset_collect_accumulate(NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
-        item.contributing_facts_list.clear();
-        item.contributing_facts_set.clear();
-    }
-
-    bool apply_collect_accumulate(
-        StatefulSession& session,
-        std::string const& function,
-        NetworkMemory::AccumulateMem::LeftMemoryItem& item,
-        Fact* fact,
-        std::int64_t direction) {
-        (void)session;
-        if (function == "collectSet") {
-            if (direction >= 0) {
-                return item.contributing_facts_set.insert(fact).second;
-            }
-            return item.contributing_facts_set.erase(fact) > 0;
-        } else if (function == "collect" || function == "collectList") {
-            if (direction >= 0) {
-                item.contributing_facts_list.push_back(fact);
-                return true;
-            }
-            auto it = std::find(item.contributing_facts_list.begin(), item.contributing_facts_list.end(), fact);
-            if (it == item.contributing_facts_list.end()) {
-                return false;
-            }
-            item.contributing_facts_list.erase(it);
-            return true;
-        } else {
-            throw_lhs_runtime_not_lowered("collect accumulate kernel");
-        }
-    }
-
-    FactList collect_accumulate_result(
-        StatefulSession& session,
-        std::string const& function,
-        NetworkMemory::AccumulateMem::LeftMemoryItem const& item) {
-        (void)session;
-        FactList result;
-        if (function == "collectSet") {
-            result.facts.assign(item.contributing_facts_set.begin(), item.contributing_facts_set.end());
-        } else if (function == "collect" || function == "collectList") {
-            result.facts = item.contributing_facts_list;
-        } else {
-            throw_lhs_runtime_not_lowered("collect accumulate result");
-        }
-        return result;
-    }
-
-    void reset_numeric_accumulate(NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
-        item.numeric_sum = 0.0;
-        item.numeric_extreme = 0.0;
-        item.aggregate_count = 0;
-        item.sum_is_double = false;
-        item.numeric_values.clear();
-    }
-
-    bool apply_numeric_accumulate(
-        std::string const& function,
-        std::optional<LhsArgumentPlan> const& argument,
-        NetworkMemory::AccumulateMem::LeftMemoryItem& item,
-        Fact const& fact,
-        Token const* token,
-        std::int64_t direction) {
-        if (function == "count") {
-            item.aggregate_count += direction;
-            return true;
-        }
-
-        if (function == "sum" || function == "average") {
-            auto value_opt = get_accumulate_value(argument, fact, token);
-            if (!value_opt) {
-                return false;
-            }
-            if (!std::holds_alternative<int64_t>(*value_opt) && !std::holds_alternative<double>(*value_opt)) {
-                return false;
-            }
-            double numeric_value = std::holds_alternative<int64_t>(*value_opt)
-                ? static_cast<double>(std::get<int64_t>(*value_opt))
-                : std::get<double>(*value_opt);
-            item.numeric_sum += numeric_value * static_cast<double>(direction);
-            if (function == "average") {
-                item.aggregate_count += direction;
-            }
-            if (std::holds_alternative<double>(*value_opt)) {
-                item.sum_is_double = true;
-            }
-            return true;
-        }
-
-        if (function == "min" || function == "max") {
-            auto value_opt = get_accumulate_value(argument, fact, token);
-            if (!value_opt) {
-                return false;
-            }
-            double numeric_value = 0.0;
-            if (std::holds_alternative<int64_t>(*value_opt)) {
-                numeric_value = static_cast<double>(std::get<int64_t>(*value_opt));
-            } else if (std::holds_alternative<double>(*value_opt)) {
-                numeric_value = std::get<double>(*value_opt);
-                item.sum_is_double = true;
-            } else {
-                return false;
-            }
-
-            if (direction >= 0) {
-                item.numeric_values.insert(numeric_value);
-            } else {
-                auto it = item.numeric_values.find(numeric_value);
-                if (it != item.numeric_values.end()) {
-                    item.numeric_values.erase(it);
-                }
-            }
-
-            if (item.numeric_values.empty()) {
-                item.numeric_extreme = 0.0;
-                return true;
-            }
-
-            double result = *item.numeric_values.begin();
-            for (auto it = std::next(item.numeric_values.begin());
-                 it != item.numeric_values.end();
-                 ++it) {
-                result = (function == "min") ? std::min(result, *it) : std::max(result, *it);
-            }
-            item.numeric_extreme = result;
-            return true;
-        }
-
-        throw_lhs_runtime_not_lowered("accumulate kernel");
-    }
-
-    ConstraintValue numeric_accumulate_result(
-        std::string const& function,
-        NetworkMemory::AccumulateMem::LeftMemoryItem const& item) {
-        if (function == "count") {
-            return item.aggregate_count;
-        }
-        if (function == "average") {
-            if (item.aggregate_count == 0) {
-                return 0.0;
-            }
-            return item.numeric_sum / static_cast<double>(item.aggregate_count);
-        }
-        if (function == "min" || function == "max") {
-            if (item.sum_is_double) {
-                return item.numeric_extreme;
-            }
-            return static_cast<int64_t>(item.numeric_extreme);
-        }
-        if (item.sum_is_double) {
-            return item.numeric_sum;
-        }
-        return static_cast<int64_t>(item.numeric_sum);
-    }
 }
 
 // --- AccumulateNode ---
@@ -257,15 +99,11 @@ void AccumulateNode::left_activate(StatefulSession& session, Token const& token)
     NetworkMemory::AccumulateMem::LeftMemoryItem new_item;
     new_item.wme = wme;
     new_item.accumulator = accumulator_prototype->clone();
-    new_item.result_fact = session.create_fact(result_fact_type);
-    bool is_numeric_accumulate = uses_numeric_accumulate(function_, value_argument_);
-    bool is_collect_accumulate = uses_collect_accumulate(function_, value_argument_);
+    bool is_collect_accumulate = function_ == "collect";
     for (auto const& [fact_id, fact_ptr] : mem.right) {
         if (check_source(session, token, *fact_ptr)) {
-            if (is_numeric_accumulate) {
-                apply_numeric_accumulate(function_, value_argument_, new_item, *fact_ptr, &token, 1);
-            } else if (is_collect_accumulate) {
-                apply_collect_accumulate(session, function_, new_item, fact_ptr, 1);
+            if (is_collect_accumulate) {
+                apply_collect_accumulate(new_item, fact_ptr, false);
             } else {
                 if (auto value_opt = get_accumulate_value(value_argument_, *fact_ptr, &token)) {
                     new_item.accumulator->accumulate(*value_opt);
@@ -286,9 +124,7 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
             return;
         }
     }
-
-    bool is_numeric_accumulate = uses_numeric_accumulate(function_, value_argument_);
-    bool is_collect_accumulate = uses_collect_accumulate(function_, value_argument_);
+    bool is_collect_accumulate = function_ == "collect";
 
     // MODIFY requires full rebuild — the old field values are unknown
     if (p_type == PropagationType::MODIFY) {
@@ -296,14 +132,11 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
         for (auto& [wme_ptr, item] : mem.left) {
             Token current_token{item.wme, PropagationType::ASSERT};
             item.accumulator->clear();
-            reset_numeric_accumulate(item);
-            reset_collect_accumulate(item);
+            item.contributing_facts_list.clear();
             for (auto const& [fact_id, f_ptr] : mem.right) {
                 if (check_source(session, current_token, *f_ptr)) {
-                    if (is_numeric_accumulate) {
-                        apply_numeric_accumulate(function_, value_argument_, item, *f_ptr, &current_token, 1);
-                    } else if (is_collect_accumulate) {
-                        apply_collect_accumulate(session, function_, item, f_ptr, 1);
+                    if (is_collect_accumulate) {
+                        apply_collect_accumulate(item, f_ptr, false);
                     } else {
                         if (auto value_opt = get_accumulate_value(value_argument_, *f_ptr, &current_token)) {
                             item.accumulator->accumulate(*value_opt);
@@ -322,12 +155,8 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
         for (auto& [wme_ptr, item] : mem.left) {
             Token token{item.wme, PropagationType::ASSERT};
             if (check_source(session, token, *fact)) {
-                if (is_numeric_accumulate) {
-                    if (apply_numeric_accumulate(function_, value_argument_, item, *fact, &token, 1)) {
-                        update_and_propagate_result(session, item);
-                    }
-                } else if (is_collect_accumulate) {
-                    if (apply_collect_accumulate(session, function_, item, fact, 1)) {
+                if (is_collect_accumulate) {
+                    if (apply_collect_accumulate(item, fact, false)) {
                         update_and_propagate_result(session, item);
                     }
                 } else {
@@ -346,12 +175,8 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
     for (auto& [wme_ptr, item] : mem.left) {
         Token token{item.wme, PropagationType::ASSERT};
         if (check_source(session, token, *fact)) {
-            if (is_numeric_accumulate) {
-                if (apply_numeric_accumulate(function_, value_argument_, item, *fact, &token, -1)) {
-                    update_and_propagate_result(session, item);
-                }
-            } else if (is_collect_accumulate) {
-                if (apply_collect_accumulate(session, function_, item, fact, -1)) {
+            if (is_collect_accumulate) {
+                if (apply_collect_accumulate(item, fact, true)) {
                     update_and_propagate_result(session, item);
                 }
             } else {
@@ -366,9 +191,12 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
 }
 
 void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
+    if (p_type != PropagationType::ASSERT) {
+        for (Fact* fact : facts) right_activate(session, fact, p_type);
+        return;
+    }
     auto& mem = session.net_mem().accumulate[mem_slot];
-    bool is_numeric_accumulate = uses_numeric_accumulate(function_, value_argument_);
-    bool is_collect_accumulate = uses_collect_accumulate(function_, value_argument_);
+    bool is_collect_accumulate = function_ == "collect";
 
     // Store all facts into right memory first
     for (auto& fact : facts) {
@@ -381,12 +209,8 @@ void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<
         bool changed = false;
         for (auto& fact : facts) {
             if (check_source(session, token, *fact)) {
-                if (is_numeric_accumulate) {
-                    if (apply_numeric_accumulate(function_, value_argument_, item, *fact, &token, 1)) {
-                        changed = true;
-                    }
-                } else if (is_collect_accumulate) {
-                    if (apply_collect_accumulate(session, function_, item, fact, 1)) {
+                if (is_collect_accumulate) {
+                    if (apply_collect_accumulate(item, fact, false)) {
                         changed = true;
                     }
                 } else {
@@ -428,54 +252,54 @@ bool AccumulateNode::flush_pending(StatefulSession& session) {
 }
 
 void AccumulateNode::update_and_propagate_result(StatefulSession& session, NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
-    bool is_new_fact = (item.result_fact->id == 0);
-    auto modifier = [&](Fact& f) {
-        if (uses_collect_accumulate(function_, value_argument_)) {
-            f.fields["result"] = collect_accumulate_result(session, function_, item);
-        } else if (uses_numeric_accumulate(function_, value_argument_)) {
-            ConstraintValue result_val = numeric_accumulate_result(function_, item);
-            f.fields["result"] = result_val;
+    bool const collect = function_ == "collect";
+    ConstraintValue result = collect
+        ? ConstraintValue{FactList{item.contributing_facts_list}}
+        : item.accumulator->get_result();
+    bool const absent = std::holds_alternative<NilValue>(result) &&
+        (function_ == "avg" || function_ == "min" || function_ == "max");
 
-            double numeric_result = 0.0;
-            if (std::holds_alternative<int64_t>(result_val)) {
-                numeric_result = static_cast<double>(std::get<int64_t>(result_val));
-            } else if (std::holds_alternative<double>(result_val)) {
-                numeric_result = std::get<double>(result_val);
-            }
-            f.fields["intValue"] = static_cast<int64_t>(numeric_result);
-            f.fields["longValue"] = static_cast<int64_t>(numeric_result);
-            f.fields["doubleValue"] = numeric_result;
-            f.fields["floatValue"] = numeric_result;
-            f.fields["value"] = numeric_result;
-        } else {
-            ConstraintValue result_val = item.accumulator->get_result();
-            f.fields["result"] = result_val;
-
-            // For Number type, provide Java-like accessor methods (intValue, doubleValue, etc.)
-            // This fulfills the contract promised by the Number type schema
-            double numeric_result = 0.0;
-            if (std::holds_alternative<int64_t>(result_val)) {
-                numeric_result = static_cast<double>(std::get<int64_t>(result_val));
-            } else if (std::holds_alternative<double>(result_val)) {
-                numeric_result = std::get<double>(result_val);
-            }
-            f.fields["intValue"] = static_cast<int64_t>(numeric_result);
-            f.fields["longValue"] = static_cast<int64_t>(numeric_result);
-            f.fields["doubleValue"] = numeric_result;
-            f.fields["floatValue"] = numeric_result;
-            f.fields["value"] = numeric_result;
+    if (item.result_propagated) {
+        item.result_propagated = false;
+        auto result_wme = session.get_or_create_wme(item.wme, item.result_fact);
+        Token retract_token{result_wme, PropagationType::RETRACT};
+        for (auto* child : children_raw) child->left_activate(session, retract_token);
+    }
+    if (absent) {
+        if (item.result_fact) {
+            session.retract_fact(item.result_fact);
+            item.result_fact = nullptr;
         }
+        return;
+    }
+
+    auto modifier = [&](Fact& fact) {
+        fact.fields["result"] = result;
+        if (collect) return;
+
+        double real = 0.0;
+        ConstraintValue integral = NilValue{};
+        if (auto const* integer = std::get_if<int64_t>(&result)) {
+            integral = *integer;
+            real = static_cast<double>(*integer);
+        } else if (auto const* number = std::get_if<double>(&result)) {
+            real = *number;
+            constexpr double lower = static_cast<double>(std::numeric_limits<int64_t>::min());
+            constexpr double upper = -lower;
+            if (real >= lower && real < upper) integral = static_cast<int64_t>(real);
+        }
+        fact.fields["intValue"] = integral;
+        fact.fields["longValue"] = integral;
+        fact.fields["doubleValue"] = real;
+        fact.fields["floatValue"] = real;
+        fact.fields["value"] = result;
     };
-    if (is_new_fact) {
+
+    if (!item.result_fact) {
+        item.result_fact = session.create_fact(result_fact_type);
         modifier(*item.result_fact);
         session.add_fact(item.result_fact);
     } else {
-        if (item.result_propagated) {
-            item.result_propagated = false;
-            auto result_wme = session.get_or_create_wme(item.wme, item.result_fact);
-            Token retract_token{result_wme, PropagationType::RETRACT};
-            for (auto* c : children_raw) { c->left_activate(session, retract_token); }
-        }
         session.update_fact(item.result_fact, modifier);
     }
     auto result_wme = session.get_or_create_wme(item.wme, item.result_fact);
@@ -484,7 +308,7 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
             result_program_, *item.result_fact, session.fact_slots_for(item.result_fact),
             &assert_token, &session.net_mem().fact_slots)) {
         item.result_propagated = true;
-        for (auto* c : children_raw) { c->left_activate(session, assert_token); }
+        for (auto* child : children_raw) child->left_activate(session, assert_token);
     }
 }
 
@@ -509,107 +333,105 @@ void AccumulateNode::print_node(std::ostream& os) const {
 // === WINDOW NODE =========================================================
 // =========================================================================
 
-WindowNode::WindowNode(ParsedWindow const& window_info)
-    : ReteNode(NodeKind::Window), info(window_info) {}
-
-void WindowNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    if (mem_slot < 0 || static_cast<size_t>(mem_slot) >= session.net_mem().window.size()) {
-        throw std::runtime_error("WindowNode memory slot is not initialized");
+namespace {
+std::optional<int64_t> window_start(int64_t watermark, int64_t duration) {
+    if (watermark < std::numeric_limits<int64_t>::min() + duration) {
+        return std::nullopt;
     }
-    auto& mem = session.net_mem().window[mem_slot];
+    return watermark - duration;
+}
 
-    if (p_type == PropagationType::RETRACT) {
-        auto position = std::find(mem.facts.begin(), mem.facts.end(), fact);
-        if (position != mem.facts.end()) {
-            mem.facts.erase(position);
-            for (auto* child : children_raw) {
-                child->right_activate(session, fact, p_type);
-            }
-        }
+int64_t window_timestamp(StatefulSession const& session, Fact const& fact) {
+    if (auto timestamp = session.fact_event_time(&fact)) return *timestamp;
+    auto timestamp = fact.get_field("timestamp");
+    if (timestamp && std::holds_alternative<int64_t>(*timestamp)) {
+        return std::get<int64_t>(*timestamp);
+    }
+    throw std::invalid_argument("Time-window fact requires an event timestamp in milliseconds");
+}
+} // namespace
+
+WindowNode::WindowNode(ParsedWindow const& window_info)
+    : ReteNode(NodeKind::Window), info(window_info) {
+    if (info.size <= 0) throw std::invalid_argument("Window size must be positive");
+}
+
+void WindowNode::right_activate(StatefulSession& session, Fact* fact, PropagationType operation) {
+    auto& entries = session.net_mem().window.at(mem_slot).entries;
+    auto propagate = [&](PropagationType type) {
+        for (auto* child : children_raw) child->right_activate(session, fact, type);
+    };
+
+    if (operation != PropagationType::ASSERT) {
+        auto found = std::find_if(entries.begin(), entries.end(),
+                                  [fact](auto const& item) { return item.fact == fact; });
+        if (found == entries.end()) return;
+        bool const visible = found->visible;
+        if (operation == PropagationType::RETRACT) entries.erase(found);
+        if (visible) propagate(operation);
         return;
     }
 
-    if (p_type == PropagationType::ASSERT) {
-        if (info.type == WindowType::TIME) {
-            auto timestamp_of = [](Fact const* item) {
-                auto ts = item ? item->get_field("timestamp") : std::nullopt;
-                return ts && std::holds_alternative<int64_t>(*ts)
-                    ? std::get<int64_t>(*ts)
-                    : std::numeric_limits<int64_t>::max();
-            };
-            auto const fact_ts = session.fact_event_time(fact).value_or(timestamp_of(fact));
-            auto position = std::upper_bound(
-                mem.facts.begin(), mem.facts.end(), fact_ts,
-                [&](int64_t timestamp, Fact const* item) {
-                    return timestamp < session.fact_event_time(item).value_or(timestamp_of(item));
-                });
-            mem.facts.insert(position, fact);
-        } else {
-            mem.facts.push_back(fact);
-        }
+    if (info.type == WindowType::LENGTH) {
+        entries.push_back({fact, 0, true});
         evaluate_expiration(session);
-        if (std::find(mem.facts.begin(), mem.facts.end(), fact) != mem.facts.end()) {
-            for (auto* child : children_raw) {
-                child->right_activate(session, fact, p_type);
-            }
-        }
-    } else if (p_type == PropagationType::MODIFY) {
-        evaluate_expiration(session);
-        for (auto* child : children_raw) {
-            child->right_activate(session, fact, p_type);
-        }
+        propagate(PropagationType::ASSERT);
+        return;
     }
+
+    auto const watermark = session.event_time_watermark();
+    if (!watermark && !session.is_event_time_mode()) {
+        throw std::invalid_argument("Time windows require an explicit event-time watermark");
+    }
+    auto const timestamp = window_timestamp(session, *fact);
+    auto const start = watermark ? window_start(*watermark, info.size) : std::nullopt;
+    if (start && timestamp <= *start) return;
+
+    // Time membership follows the timestamp captured on admission. The
+    // session retains the fact through pending, visible, and retract states.
+    bool const visible = watermark && timestamp <= *watermark;
+    auto position = std::upper_bound(entries.begin(), entries.end(), timestamp,
+        [](int64_t time, auto const& item) { return time < item.timestamp; });
+    entries.insert(position, {fact, timestamp, visible});
+    if (visible) propagate(PropagationType::ASSERT);
 }
 
 std::size_t WindowNode::evaluate_expiration(StatefulSession& session) {
-    if (mem_slot < 0 || static_cast<size_t>(mem_slot) >= session.net_mem().window.size()) {
-        throw std::runtime_error("WindowNode memory slot is not initialized");
-    }
-    auto& mem = session.net_mem().window[mem_slot];
-    std::size_t expired_count = 0;
-
+    auto& entries = session.net_mem().window.at(mem_slot).entries;
+    auto first_retained = entries.begin();
+    auto const watermark = session.event_time_watermark();
     if (info.type == WindowType::LENGTH) {
-        while (mem.facts.size() > static_cast<size_t>(info.size)) {
-            Fact* expired_fact = mem.facts.front();
-            mem.facts.erase(mem.facts.begin());
+        auto const limit = static_cast<std::uint64_t>(info.size);
+        if (entries.size() > limit) first_retained += entries.size() - limit;
+    } else {
+        if (!watermark) return 0;
+        if (auto const start = window_start(*watermark, info.size)) {
+            first_retained = std::upper_bound(entries.begin(), entries.end(), *start,
+                [](int64_t time, auto const& item) { return time < item.timestamp; });
+        }
+    }
+
+    auto const expired = static_cast<std::size_t>(first_retained - entries.begin());
+    for (auto it = entries.begin(); it != first_retained; ++it) {
+        if (it->visible) {
             for (auto* child : children_raw) {
-                child->right_activate(session, expired_fact, PropagationType::RETRACT);
-            }
-            ++expired_count;
-        }
-    } else if (info.type == WindowType::TIME) {
-        if (session.is_event_time_mode() && !session.event_time_watermark()) {
-            return expired_count;
-        }
-        int64_t current_time = session.event_time_watermark().value_or(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count());
-
-        auto it = mem.facts.begin();
-        while (it != mem.facts.end()) {
-            Fact* f = *it;
-            // Eager eviction relying on an implicit "timestamp" field.
-            auto event_ts = session.fact_event_time(f);
-            auto ts_opt = f->get_field("timestamp");
-            int64_t fact_ts = current_time;
-            if (event_ts) {
-                fact_ts = *event_ts;
-            } else if (ts_opt && std::holds_alternative<int64_t>(*ts_opt)) {
-                fact_ts = std::get<int64_t>(*ts_opt);
-            }
-
-            if (current_time - fact_ts > info.size) {
-                for (auto* child : children_raw) {
-                    child->right_activate(session, f, PropagationType::RETRACT);
-                }
-                it = mem.facts.erase(it);
-                ++expired_count;
-            } else {
-                break;
+                child->right_activate(session, it->fact, PropagationType::RETRACT);
             }
         }
     }
-    return expired_count;
+    entries.erase(entries.begin(), first_retained);
+
+    if (info.type == WindowType::TIME) {
+        for (auto& entry : entries) {
+            if (entry.timestamp > *watermark) break;
+            if (entry.visible) continue;
+            entry.visible = true;
+            for (auto* child : children_raw) {
+                child->right_activate(session, entry.fact, PropagationType::ASSERT);
+            }
+        }
+    }
+    return expired;
 }
 
 void WindowNode::print_node(std::ostream& os) const {

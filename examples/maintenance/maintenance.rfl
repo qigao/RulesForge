@@ -68,7 +68,7 @@ when
         Observation(cell == "press-7") over window:length(4), count()
     )
     $mean: WindowMean() from accumulate(
-        $observation: Observation(cell == "press-7") over window:length(4), average($observation.risk)
+        $observation: Observation(cell == "press-7") over window:length(4), avg($observation.risk)
     )
     $peak: WindowPeak() from accumulate(
         $observation: Observation(cell == "press-7") over window:length(4), max($observation.risk)

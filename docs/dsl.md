@@ -417,17 +417,18 @@ $recent: Number() from accumulate(
 )
 
 $recentMs: Number() from accumulate(
-    Event() over window:time(50),
+    Event() over window:time(50ms),
     count()
 )
 ```
 
 Window notes:
 - `over window:length(N)` keeps the latest `N` matching facts.
-- `over window:time(X)` accepts either a duration literal such as `60s` or a bare integer in milliseconds such as `50`.
-- Time windows use the fact `timestamp` field when present.
+- Use a positive duration with a unit, such as `over window:time(50ms)`.
+- A time window includes event timestamps strictly after the watermark minus the duration
+  through the watermark. Continuous ingestion supplies event times. A stateful C++
+  session uses an explicit watermark and an integer `timestamp` field.
 - `count()` counts matching source facts directly.
-- `count(1)` is also accepted and is equivalent for counting matches.
 
 Also supports arithmetic expression in accumulate argument:
 
@@ -497,7 +498,9 @@ Aggregate arguments also use the shared scalar IR, compiled once from original
 tokens. Literal and direct field arguments keep their specialized access path;
 computed arguments resolve source-local and enclosing lexical bindings without
 reparsing source. Unqualified aggregate fields belong to the source fact.
-Count/collect semantics and aggregate numeric precision are addressed in DSL.6.
+Count and sum of an empty source produce zero. Average, min, and max wait
+for a value. A sum over signed integers uses checked 64-bit arithmetic.
+Collected facts are ordered by session fact identity.
 Signed relational literal tokens remain until the relational grammar is migrated.
 
 ### 5.1 Action Types

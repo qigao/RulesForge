@@ -70,9 +70,7 @@ KnowledgeBase::KnowledgeBase(private_key) {
     accumulator_registry_->register_accumulator("count", std::make_unique<CountAccumulator>());
     accumulator_registry_->register_accumulator("sum", std::make_unique<SumAccumulator>());
     accumulator_registry_->register_accumulator("collect", std::make_unique<CollectAccumulator>());
-    accumulator_registry_->register_accumulator("collectList", std::make_unique<CollectAccumulator>());
-    accumulator_registry_->register_accumulator("collectSet", std::make_unique<CollectSetAccumulator>());
-    accumulator_registry_->register_accumulator("average", std::make_unique<AverageAccumulator>());
+    accumulator_registry_->register_accumulator("avg", std::make_unique<AverageAccumulator>());
     accumulator_registry_->register_accumulator("min", std::make_unique<MinAccumulator>());
     accumulator_registry_->register_accumulator("max", std::make_unique<MaxAccumulator>());
 }

@@ -221,7 +221,7 @@ rule "Signal - Rapid Fire Transactions"
                 timestamp > ($ts - 60000),
                 timestamp < $ts
             ) from entry-point "transaction-stream",
-            count(1)
+            count()
         )
         not FraudSignal(transactionId == $id, signalType == "RAPID_FIRE")
     then
@@ -246,7 +246,7 @@ rule "Signal - High Frequency"
                 timestamp > ($ts - 600000),
                 timestamp < $ts
             ) from entry-point "transaction-stream",
-            count(1)
+            count()
         )
         not FraudSignal(transactionId == $id, signalType == "HIGH_FREQUENCY")
     then
@@ -272,7 +272,7 @@ rule "Signal - ATM Hammering"
                 timestamp > ($ts - 1800000),
                 timestamp < $ts
             ) from entry-point "transaction-stream",
-            count(1)
+            count()
         )
         not FraudSignal(transactionId == $id, signalType == "ATM_HAMMERING")
     then

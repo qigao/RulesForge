@@ -16,7 +16,7 @@ declare Delivery sink: String, body: String end
 rule "Dispatch window amount"
 when
     $amount: WindowAmount(result > 0) from accumulate(
-        $order: Order() over window:time(100) from entry-point "orders",
+        $order: Order() over window:time(100ms) from entry-point "orders",
         sum($order.amount)
     )
 then
@@ -74,16 +74,20 @@ class WorkerTest(unittest.TestCase):
 
     def test_window_outputs_and_ordered_acknowledgement(self):
         result = self.run_worker(
-            push(200, b"later") + push(100, b"earlier") + ack(2) + ack(1) +
-            watermark(201) + ack(2) + ack(3) + frame(b"D") + ack(4)
+            watermark(100) + push(200, b"later") + push(110, b"earlier") +
+            ack(2) + ack(1) + ack(2) + ack(3) +
+            watermark(110) + ack(4) + watermark(200) + ack(5) +
+            watermark(210) + ack(6) + frame(b"D") + ack(7)
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout,
-            frame(b"R") + batch(1, body=b"normal") + batch(2, body=b"high") +
-            frame(b"E" + struct.pack(">I", 2)) + frame(b"K") +
-            batch(3, expired=1, body=b"normal") + frame(b"K") + frame(b"K") +
-            batch(4) + frame(b"K"),
+            frame(b"R") + batch(1) + batch(2) + batch(3) +
+            frame(b"E" + struct.pack(">I", 2)) + frame(b"K") * 3 +
+            batch(4, body=b"normal") + frame(b"K") +
+            batch(5, body=b"high") + frame(b"K") +
+            batch(6, expired=1, body=b"normal") + frame(b"K") +
+            batch(7) + frame(b"K"),
         )
 
     def test_oversize_and_unsettled_shutdown_fail(self):
@@ -92,9 +96,9 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(result.stdout, frame(b"R"))
         self.assertIn(b"invalid request size", result.stderr)
 
-        result = self.run_worker(push(100, b"event"))
+        result = self.run_worker(watermark(100) + ack(1) + push(100, b"event"))
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, frame(b"R") + batch(1, body=b"normal"))
+        self.assertEqual(result.stdout, frame(b"R") + batch(1) + frame(b"K") + batch(2, body=b"normal"))
         self.assertIn(b"unacknowledged batches", result.stderr)
 
     def test_missing_program_cannot_become_ready(self):

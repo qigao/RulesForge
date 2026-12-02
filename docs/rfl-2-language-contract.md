@@ -265,6 +265,24 @@ the source, so the knowledge base holds one analyzed rule representation.
 Pair any rollback of this migration with the matching rule sources, generated
 decision tables, and editor templates.
 
+Time windows keep one membership entry per retained source fact. The session
+owns each fact while RETE holds its address and captured timestamp. A watermark
+step retracts expired facts before publishing newly eligible entries. Existing
+event retention and backpressure limits bound the pending entries. Stateful
+callers provide the clock before admitting time-window facts. Advance, retract,
+and reset retire memberships on the owning session thread.
+
+RETE uses one accumulator implementation for scalar contributions in both
+single and batched propagation. Integer results retain their exact representation
+and an empty average or extremum retracts its prior aggregate match.
+
+File and virtual workspace adapters supply source text and normalized source
+identity to the same import traversal. The active import chain detects cycles
+before deduplication of previously loaded files. DataBind resolves schemas
+through the matching storage adapter. All entry points then use one semantic
+stage and one KnowledgeBase publisher, including optional Studio verification.
+CSV input generates canonical RFL before the shared traversal.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |
