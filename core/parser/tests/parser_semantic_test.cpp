@@ -592,6 +592,28 @@ suite("Semantic Analysis") {
         check(rule.rhs_binding_projections[0].at(index) == output.id);
     }
 
+    it("rejects recursive queries and undeclared or wrongly typed return columns") {
+        auto cycle = run_semantic_analysis(R"(
+            query first($input: int) returns ($value: int)
+                query second($input) into ($value)
+            end
+            query second($input: int) returns ($value: int)
+                query first($input) into ($value)
+            end
+        )");
+        check(!cycle.success);
+        if (!cycle.errors.empty()) check_contains(cycle.errors[0].message.c_str(), "recursive query");
+        for (auto const* body : {
+            "query Q($v: int) returns ($not_bound: int) end",
+            "query Q($v: int) returns ($v: String) end",
+            "query Q($v: int) returns ($v: int, $v: int) end",
+            "query Q($v: int) returns ($v: int) end rule \"bad\" when query Q(1) into ($a, $b) then end"
+        }) {
+            auto result = run_semantic_analysis(body);
+            check(!result.success);
+        }
+    }
+
     it("rejects wrong fact types and field aliases as query fact arguments") {
         const std::string declarations = R"(
             declare Customer id: long end

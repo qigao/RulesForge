@@ -100,6 +100,8 @@ public:
   bool empty() const { return rows_.empty(); }
   std::vector<std::string> const& columns() const { return columns_; }
 
+  QueryResultRow at(std::size_t row) const { return QueryResultRow(columns_, rows_.at(row)); }
+
   std::optional<QueryResultRow> first() const {
     if (empty()) return std::nullopt;
     return QueryResultRow(columns_, rows_.front());

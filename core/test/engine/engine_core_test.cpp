@@ -1253,6 +1253,71 @@ suite("RFL Engine") {
     }
 
     group("Conditional Join") {
+        it("uses the same typed columns for host queries and rule joins without collapsing tuples") {
+            auto session = build_session(R"(
+                declare Order amount: int end
+                declare Tag id: int end
+                declare Limit floor: int end
+                declare Result amount: int end
+                query qualifying($floor: int) returns ($amount: int, $order: Order)
+                    $order: Order($amount: amount && amount >= $floor)
+                    Tag()
+                end
+                query composed($limit: int) returns ($o: Order, $amount: int)
+                    query qualifying($limit + 1) into ($amount, $o)
+                end
+                query total($floor: int) returns ($sum: int)
+                    $sum: Number() from accumulate(Order(amount >= $floor), sum(amount))
+                end
+                query outputs() returns ($result: Result)
+                    $result: Result()
+                end
+                rule "Use typed query" when
+                    $limit: Limit()
+                    query composed($limit.floor) into ($order, $amount)
+                then
+                    insertLogical Result { amount = $amount }
+                end
+            )");
+            auto add = [&](char const* type, char const* name, int64_t value) {
+                auto* fact = session->create_fact(type);
+                fact->fields[name] = value;
+                session->add_fact(fact);
+                return fact;
+            };
+            auto* order = add("Order", "amount", 7);
+            auto* first = add("Tag", "id", 1);
+            auto* second = add("Tag", "id", 2);
+            add("Limit", "floor", 6);
+
+            auto result = session->execute_query("qualifying", {ConstraintValue{int64_t{7}}});
+            check(result.success());
+            check_equal(result.size(), 2u);
+            check_equal(result.columns().at(0), std::string("$amount"));
+            check_equal(result.columns().at(1), std::string("$order"));
+            for (auto row : result) {
+                check(row.get("$order") == order);
+                check(row.getValue("$amount") == ConstraintValue{int64_t{7}});
+            }
+            check(!session->execute_query("qualifying").success());
+            check(!session->execute_query("qualifying", {ConstraintValue{std::string("7")}}).success());
+            check(session->execute_query("qualifying", {ConstraintValue{int64_t{8}}}).empty());
+
+            auto fact_count = session->get_fact_count();
+            for (int i = 0; i < 16; ++i) {
+                auto total = session->execute_query("total", {ConstraintValue{int64_t{7}}});
+                check(total.single().getValue("$sum") == ConstraintValue{int64_t{7}});
+            }
+            check_equal(session->get_fact_count(), fact_count);
+
+            check_equal(session->fire_all_rules(), 2);
+            check_equal(session->execute_query("outputs").size(), 1u);
+            session->retract_fact(first);
+            check_equal(session->execute_query("outputs").size(), 1u);
+            session->retract_fact(second);
+            check(session->execute_query("outputs").empty());
+        }
+
         it("runs parameterized rule-side query call orchestration") {
             auto session = build_session(R"(
                 declare Customer

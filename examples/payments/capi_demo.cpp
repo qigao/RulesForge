@@ -669,7 +669,7 @@ int main(int argc, char *argv[]) {
       }
 
       auto &query_result = resources.query;
-      if (!check_result(ruleforge_session_query(session, query_name.c_str(), &query_result),
+      if (!check_result(ruleforge_session_query(session, query_name.c_str(), nullptr, 0, &query_result),
                         "Execute query")) {
 
         return 1;

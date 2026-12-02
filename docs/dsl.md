@@ -343,9 +343,8 @@ The semantic analyzer assigns unique lexical declaration BindingIds to named
 facts, field aliases, query parameters and caller-local query outputs. Each OR
 branch projects its declarations to the common RHS binding order; the compiler
 lowers that projection by declaration ID rather than rediscovering names.
-Query calls validate the declared fact argument type and lower the selected
-declarations to input token slots; Unnest similarly lowers its source by ID.
-The external named query result API remains unchanged.
+Query arguments use the same typed expression and binding layout as other LHS
+operands. Each declared return column binds to a fresh name in the caller.
 
 All LHS comparison, temporal, scalar, Eval and aggregate operands carry
 a normalized owner-relative path and a lexical declaration ID (or an explicit
@@ -464,10 +463,13 @@ host API before matching it; see [`DATA_INGESTION.md`](./DATA_INGESTION.md).
 
 ### 4.7 Query Call Pattern (LHS)
 
-Query invocation pattern is supported using quoted query name:
+A query call evaluates its arguments in the caller's scope and joins each
+matching tuple. The bindings after `into` follow the callee's declared column
+order.
 
 ```rfl
-"FindAdults"($person)
+$p: Person()
+query findPerson($p.name) into ($matched, $age)
 ```
 
 ## 5. RHS (`then`) Actions
@@ -617,32 +619,34 @@ responsibilities rather than pattern-source behavior.
 
 ## 6. Queries
 
-Query declaration supports identifier or string name:
+Use an identifier, typed parameters, and one or more typed return columns.
 
 ```rfl
-query findPerson(NameHolder $name)
-    $p: Person(name == $name.value)
+query findPerson($name: String) returns ($p: Person, $age: int)
+    $p: Person($age: age && name == $name)
 end
 ```
 
-```rfl
-query "findPerson"(NameHolder $name)
-    $p: Person(name == $name.value)
-end
-```
+A query reads current working memory. Each matching tuple contributes one row.
+Return columns name visible bindings and keep their declared order. Fact
+columns retain working-memory identity. Value columns can be read or passed to
+another query. Calls must supply matching argument and return arity, and the
+compiler rejects recursive query dependencies.
 
-Query params are typed and bound as variables in query body.
+C hosts call `ruleforge_session_query` with arguments in parameter order. Pass
+a null argument array and a count of zero for a parameterless query. An
+argument can refer to a live fact, a DataBind value, or a value borrowed from
+another query result. Read ordered columns with
+`ruleforge_query_result_get_column_name` and `ruleforge_query_result_get_cell`.
+`ruleforge_query_value_read` reads scalar content and the size of a collection.
+`ruleforge_query_value_get_element` reads collection elements, including map
+keys. Destroy the result with `ruleforge_query_result_destroy` after consuming
+its borrowed names and values. Returned facts follow their session lifetime.
 
-## 7. Important Runtime Notes
+## 7. Runtime Notes
 
-1. `update` triggers immediate rete propagation/re-evaluation.
-2. `while` has a safety cap (`max_iterations = 1000` in rulesforge/parser output).
-3. Semantic analyzer enforces:
-   - undeclared bindings are errors
-   - undeclared types/fields are errors
-   - duplicate bindings are errors
-   - `extends` target must exist
-4. `function` declarations are parsed into rulesforge/parser state; keep expectations aligned with actual runtime usage in your version.
+An update propagates immediately through RETE. Compilation rejects undeclared
+types, fields and bindings, and duplicate bindings in the same scope.
 
 ## 8. Minimal End-to-End Example
 
@@ -667,7 +671,7 @@ then
     }
 end
 
-query "VipOrders"
+query VipOrders() returns ($o: Order)
     $o: Order(tier == "VIP")
 end
 ```

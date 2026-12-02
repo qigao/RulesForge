@@ -375,12 +375,24 @@ void KnowledgeBase::compile_network() {
         }
     }
 
+    std::shared_ptr<QueryInputNode> shared_query_root;
     for (auto const& query : parser_state_.parsed_queries) {
         std::vector<QueryInputNode::Parameter> parameters;
         for (auto const& field : query.parameters) {
             parameters.push_back({field.name, field.projection.fact_type, field.scalar});
         }
-        auto input = compiled_network_->create_node<QueryInputNode>(std::move(parameters));
+        bool const live = parameters.empty() && std::none_of(
+            query.patterns.begin(), query.patterns.end(), [](auto const& pattern) {
+                return std::holds_alternative<ParsedQueryCall>(pattern.source) ||
+                       std::holds_alternative<ParsedAccumulate>(pattern.source);
+            });
+        if (live && !shared_query_root) {
+            shared_query_root = compiled_network_->create_node<QueryInputNode>(
+                std::vector<QueryInputNode::Parameter>{});
+            compiled_network_->beta_root_nodes.push_back(shared_query_root.get());
+        }
+        auto input = live ? shared_query_root :
+            compiled_network_->create_node<QueryInputNode>(std::move(parameters));
         BetaNetworkBuilder builder(*compiled_network_, *this, query.patterns, query.parameters.size());
         auto last_node = builder.build(input);
         std::vector<QueryTerminalNode::Column> columns;
@@ -390,8 +402,11 @@ void KnowledgeBase::compile_network() {
         }
         auto terminal = compiled_network_->create_node<QueryTerminalNode>(std::move(columns));
         last_node->add_child(terminal);
-        compiled_network_->queries.emplace(query.name,
-            CompiledNetwork::QueryPlan{input.get(), terminal.get()});
+        CompiledNetwork::QueryPlan plan{live ? nullptr : input.get(), terminal.get()};
+        compiled_network_->queries.emplace(query.name, plan);
+        if (!query.source_package.empty()) {
+            compiled_network_->queries.emplace(query.source_package + "." + query.name, plan);
+        }
     }
 
     compiled_network_->compile_mir_predicates();

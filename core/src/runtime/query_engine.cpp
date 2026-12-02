@@ -19,7 +19,8 @@ QueryResult QueryEngine::execute(std::string const& query_name,
     }
 
     auto const& [input, terminal] = found->second;
-    auto const& parameters = input->parameters();
+    std::span<QueryInputNode::Parameter const> parameters;
+    if (input) parameters = input->parameters();
     if (args.size() != parameters.size()) {
         return QueryResult::error("Query '" + query_name + "' expects " +
                                   std::to_string(parameters.size()) + " argument(s).");
@@ -46,37 +47,10 @@ QueryResult QueryEngine::execute(std::string const& query_name,
         }
     }
 
-    // A fresh left token isolates the invocation. Right-side memories remain
-    // indexed by the running session across calls.
-    auto work = session.query_workspaces_.emplace(session.query_workspaces_.end());
-    auto* enclosing = std::exchange(session.query_scratch_, &*work);
-    auto const* root = session.get_dummy_wme();
-    bool asserted = false;
-    auto release = [&] {
-        session.query_scratch_ = enclosing;
-        for (auto const& fact : work->facts) session.net_mem().fact_slots.erase_temporary(fact.get());
-        for (auto* token : work->tokens) session.token_pool_.destroy_token(token);
-        session.query_workspaces_.erase(work);
-    };
-
     std::vector<std::string> columns;
+    for (auto const& column : terminal->columns()) columns.push_back(column.name);
     std::vector<QueryRow> rows;
-    try {
-        for (std::size_t i = 0; i < inputs.size(); ++i) {
-            Fact* fact;
-            if (auto* value = std::get_if<ConstraintValue>(&inputs[i])) {
-                fact = session.make_query_fact(parameters[i].fact_type);
-                fact->fields["value"] = std::move(*value);
-                session.sync_temporary_slots(*fact);
-            } else {
-                fact = std::get<Fact*>(inputs[i]);
-            }
-            root = session.create_wme_uncached(root, fact);
-        }
-        asserted = true;
-        input->left_activate(session, {root, PropagationType::ASSERT});
-
-        for (auto const& column : terminal->columns()) columns.push_back(column.name);
+    auto project = [&] {
         auto const& matches = terminal->get_results(session);
         rows.reserve(matches.size());
         for (auto const& [identity, token] : matches) {
@@ -95,6 +69,40 @@ QueryResult QueryEngine::execute(std::string const& query_name,
             }
             rows.push_back(std::move(row));
         }
+    };
+    if (!input) {
+        project();
+        return QueryResult(std::move(columns), std::move(rows), kb_);
+    }
+
+    // A fresh left token isolates the invocation. Right-side memories remain
+    // indexed by the running session across calls.
+    auto work = session.query_workspaces_.emplace(session.query_workspaces_.end());
+    auto* enclosing = std::exchange(session.query_scratch_, &*work);
+    auto const* root = session.get_dummy_wme();
+    bool asserted = false;
+    auto release = [&] {
+        session.query_scratch_ = enclosing;
+        for (auto const& fact : work->facts) session.net_mem().fact_slots.erase_temporary(fact.get());
+        for (auto* token : work->tokens) session.token_pool_.destroy_token(token);
+        session.query_workspaces_.erase(work);
+    };
+
+    try {
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            Fact* fact;
+            if (auto* value = std::get_if<ConstraintValue>(&inputs[i])) {
+                fact = session.make_query_fact(parameters[i].fact_type);
+                fact->fields["value"] = std::move(*value);
+                session.sync_temporary_slots(*fact);
+            } else {
+                fact = std::get<Fact*>(inputs[i]);
+            }
+            root = session.create_wme_uncached(root, fact);
+        }
+        asserted = true;
+        input->left_activate(session, {root, PropagationType::ASSERT});
+        project();
     } catch (...) {
         auto error = std::current_exception();
         try {

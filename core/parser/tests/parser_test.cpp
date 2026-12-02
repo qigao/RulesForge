@@ -419,7 +419,7 @@ suite("Parser") {
 
         it("rejects implementation-specific schema import qualifiers") {
             std::string drl = R"(
-                import databind "market.schema";
+                import databind "market.schema"
                 rule "schema import only"
                 when
                 then

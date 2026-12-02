@@ -203,16 +203,30 @@ parser_state rfl_parse_lemon(std::string_view input,
     bool in_conditions = false;
     bool reading_query_returns = false;
     bool reading_query_arguments = false;
+    bool reading_query_name = false;
     // The comma at depth one separates the aggregate source pattern from
     // its function. Inner pattern constraints/window arguments stay Lemon tokens.
     std::optional<size_t> aggregate_source_depth;
     std::optional<RflToken> pending;
     for (;;) {
         RflToken tok = pending ? *std::exchange(pending, std::nullopt) : lexer.next_token();
+        if ((reading_query_name || reading_query_arguments) && !tok.text.empty()) {
+            auto identifier_start = [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+            };
+            if (identifier_start(tok.text.front()) &&
+                std::all_of(tok.text.begin() + 1, tok.text.end(), [&](char c) {
+                    return identifier_start(c) || (c >= '0' && c <= '9');
+                })) {
+                tok.type = TokenType::TK_IDENTIFIER;
+            }
+            reading_query_name = false;
+        }
         if (tok.type == TokenType::TK_WHEN) {
             in_conditions = true;
-        } else if (tok.type == TokenType::TK_QUERY && in_conditions) {
-            reading_query_arguments = true;
+        } else if (tok.type == TokenType::TK_QUERY) {
+            reading_query_arguments = in_conditions;
+            reading_query_name = !in_conditions;
         } else if (tok.type == TokenType::TK_RETURNS) {
             reading_query_returns = true;
         } else if (tok.type == TokenType::TK_RPAREN && reading_query_returns) {

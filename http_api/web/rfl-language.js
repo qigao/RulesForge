@@ -21,7 +21,7 @@
     'after', 'before', 'coincides', 'during', 'within', 'of',
     // RHS actions & control flow
     'insert', 'insertLogical', 'update', 'retract', 'halt',
-    'setFocus', 'call', 'into', 'if', 'else',
+    'setFocus', 'call', 'into', 'returns', 'if', 'else',
     // Misc keywords
     'binary', 'codec'
   ];
@@ -72,7 +72,7 @@
     'declare': 'Declares an internal derived fact type produced inside the rule session.',
     'enum': 'Defines a fixed set of symbolic enum values usable in constraints and RHS assignments.',
     'rule': 'Defines a production rule with optional attributes, `when` (LHS) patterns, and `then` (RHS) actions.',
-    'query': 'Defines a named query over working memory (`query "Name"(Type $param) ... end`).',
+    'query': 'Defines a named query over working memory (`query Name($arg: Type) returns ($row: FactType) ... end`).',
     'salience': 'Integer priority for rule conflict resolution (higher fires first).',
     'agenda-group': 'Assigns this rule to a named agenda focus group (`setFocus("group")`).',
     'activation-group': 'At most one rule in the same activation-group fires per match cycle.',
@@ -395,7 +395,7 @@
           {
             label: 'query',
             detail: 'Named query over working memory',
-            insertText: 'query "${1:FindItems}"\n    \\$${2:item}: ${3:FactType}(${4:active == true})\nend'
+            insertText: 'query ${1:FindItems}() returns (\\$${2:item}: ${3:FactType})\n    \\$${2:item}: ${3:FactType}(${4:active == true})\nend'
           },
           {
             label: 'from accumulate (window:time)',

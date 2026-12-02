@@ -55,8 +55,8 @@ suite("Declared nested scalar constraint admission") {
             Request($m: metrics)
             $row: Snapshot(metrics.tick after $m.tick, metrics.tick before $row.deadline)
         end
-        query Missing() returns ($row: Snapshot)
-            Request($m: metrics)
+        query Missing() returns ($request: Request)
+            $request: Request($m: metrics)
             not ($row: Snapshot(metrics.tick == $m.tick, expected == $row.metrics.tick))
         end
     )", parsed);
@@ -168,12 +168,12 @@ suite("Declared nested scalar constraint admission") {
             $s: Snapshot(metrics.tick == $m.tick + $offset)
             eval($m.tick + $s.metrics.tick == 247)
         end
-        query Witness() returns ($s: Snapshot)
-            Request($m: metrics)
+        query Witness() returns ($request: Request)
+            $request: Request($m: metrics)
             exists ($s: Snapshot(metrics.tick == $m.tick + $s.offset))
         end
-        query Missing() returns ($s: Snapshot)
-            Request($m: metrics)
+        query Missing() returns ($request: Request)
+            $request: Request($m: metrics)
             not ($s: Snapshot(metrics.tick == $m.tick + $s.offset))
         end
     )", parsed);

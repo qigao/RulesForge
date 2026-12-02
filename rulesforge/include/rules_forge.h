@@ -66,6 +66,43 @@ typedef struct ruleforge_knowledge_base_handle_s *ruleforge_knowledge_base_t;
 typedef struct ruleforge_program_handle_s *ruleforge_program_t;
 typedef struct ruleforge_stateful_session_handle_s *ruleforge_stateful_session_t;
 typedef struct ruleforge_query_result_handle_s *ruleforge_query_result_t;
+typedef const struct ruleforge_query_value_handle_s *ruleforge_query_value_t;
+
+// Each argument supplies one live fact from the session or one borrowed value.
+// A projected value can be passed to another query while its result is alive.
+typedef struct {
+  ruleforge_fact_t fact;
+  const DataBindValue *value;
+  ruleforge_query_value_t projected;
+} ruleforge_query_argument_t;
+
+typedef struct {
+  ruleforge_fact_t fact;
+  ruleforge_query_value_t value;
+} ruleforge_query_cell_t;
+
+// Scalar payloads use the matching DataBind value kind. Integer-backed enums
+// also carry their canonical type and optional member name. Collection sizes
+// count elements or map entries, and their children are read by index.
+typedef struct {
+  DataBindValueKind kind;
+  const char *enum_type;
+  const char *enum_member;
+  union {
+    int64_t signed_integer;
+    uint64_t unsigned_integer;
+    double real;
+    int boolean;
+    DataBindStringView text;
+    DataBindBytesView bytes;
+    DataBindDateTime datetime;
+    DataBindDate date;
+    DataBindTime time;
+    DataBindDecimal decimal;
+    DataBindMoney money;
+    size_t count;
+  } as;
+} ruleforge_query_value_view_t;
 typedef struct ruleforge_data_bind_object_handle_s *ruleforge_data_bind_object_t;
 typedef struct ruleforge_data_bind_stream_handle_s *ruleforge_data_bind_stream_t;
 typedef struct ruleforge_continuous_session_handle_s *ruleforge_continuous_session_t;
@@ -417,8 +454,8 @@ RULES_FORGE_C_API int ruleforge_session_get_fact_count(ruleforge_stateful_sessio
 // out_query_result: On success, set to a handle for the query results. Must be destroyed with
 // ruleforge_query_result_destroy(). Returns RULES_FORGE_OK on success.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_session_query(ruleforge_stateful_session_t session,
-                                                     const char *query_name,
-                                                     ruleforge_query_result_t *out_query_result);
+    const char *query_name, const ruleforge_query_argument_t *arguments,
+    size_t argument_count, ruleforge_query_result_t *out_query_result);
 
 // Destroys a Stateful Session and frees its associated resources.
 // The handle becomes invalid after this call.
@@ -476,6 +513,27 @@ ruleforge_session_get_memory_stats(ruleforge_stateful_session_t session, char *b
                                    size_t buffer_size, size_t *out_actual_length);
 
 // --- Query Result Access ---
+// Column names are in declaration order and valid until the result is destroyed.
+// A NULL name or -1 column count indicates an invalid argument.
+RULES_FORGE_C_API int ruleforge_query_result_get_column_count(ruleforge_query_result_t query_result);
+RULES_FORGE_C_API const char *ruleforge_query_result_get_column_name(
+    ruleforge_query_result_t query_result, size_t column);
+
+// Cells borrow the session's fact or the result's value. A returned fact
+// retains its working-memory identity and follows the session's fact lifetime.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_query_result_get_cell(
+    ruleforge_query_result_t query_result, size_t row, size_t column,
+    ruleforge_query_cell_t *out_cell);
+
+// Each view borrows text and bytes from its result. A mismatched collection
+// access or out-of-range index returns RULES_FORGE_ERROR_INVALID_ARGUMENT.
+// out_key is used by maps and is set to NULL for list and set elements.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_query_value_read(
+    ruleforge_query_value_t value, ruleforge_query_value_view_t *out_view);
+RULES_FORGE_C_API ruleforge_status_t ruleforge_query_value_get_element(
+    ruleforge_query_value_t value, size_t index, ruleforge_query_value_t *out_key,
+    ruleforge_query_cell_t *out_cell);
+
 // Gets the number of results (rows) in a query result.
 // Returns the number of results, or -1 on error.
 RULES_FORGE_C_API int ruleforge_query_result_get_size(ruleforge_query_result_t query_result);

@@ -3,6 +3,8 @@
 
 // Include C string handling
 #include <core/fmt.h>
+#include <climits>
+#include <iterator>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -2947,8 +2949,10 @@ int ruleforge_session_get_fact_count(ruleforge_stateful_session_t session) {
 }
 
 ruleforge_status_t ruleforge_session_query(ruleforge_stateful_session_t session,
-                                           const char *query_name,
-                                           ruleforge_query_result_t *out_query_result) {
+                                          const char *query_name,
+                                          const ruleforge_query_argument_t *arguments,
+                                          size_t argument_count,
+                                          ruleforge_query_result_t *out_query_result) {
   if (!session) {
     set_error("Session handle is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
@@ -2967,20 +2971,39 @@ ruleforge_status_t ruleforge_session_query(ruleforge_stateful_session_t session,
     if (!admit_program_session(session_wrapper))
       return RULES_FORGE_ERROR_INVALID_ARGUMENT;
 
-    // Execute query
-    QueryResult query_result = session_wrapper->session->execute_query(query_name);
+    if (!arguments && argument_count != 0) {
+      set_error("Query arguments are NULL");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    std::vector<QueryValue> inputs;
+    inputs.reserve(argument_count);
+    for (size_t i = 0; i < argument_count; ++i) {
+      auto const& argument = arguments[i];
+      if ((argument.fact != nullptr) + (argument.value != nullptr) + (argument.projected != nullptr) != 1) {
+        set_error("Each query argument requires exactly one fact or value");
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+      }
+      if (argument.fact) {
+        inputs.emplace_back(reinterpret_cast<Fact*>(argument.fact));
+      } else if (argument.value) {
+        inputs.emplace_back(data_bind_value_to_constraint(argument.value));
+      } else {
+        inputs.emplace_back(*reinterpret_cast<ConstraintValue const*>(argument.projected));
+      }
+    }
+    QueryResult query_result = session_wrapper->session->execute_query(query_name, inputs);
     if (!query_result.success()) {
       set_error(query_result.error_message().c_str());
       return RULES_FORGE_ERROR_QUERY_FAILED;
     }
 
-    // Wrap in QueryResultWrapper for safe C interop
-    auto result_wrapper = new QueryResultWrapper();
-    result_wrapper->query_result = std::make_unique<QueryResult>(query_result);
-
-    *out_query_result = reinterpret_cast<ruleforge_query_result_t>(result_wrapper);
+    auto result_wrapper = std::make_unique<QueryResultWrapper>();
+    result_wrapper->query_result = std::make_unique<QueryResult>(std::move(query_result));
+    *out_query_result = reinterpret_cast<ruleforge_query_result_t>(result_wrapper.release());
     last_error[0] = '\0';
     return RULES_FORGE_OK;
+  } catch (SessionInconsistentException const &e) {
+    return map_session_inconsistent(e);
   } catch (const std::exception &e) {
     set_error_fmt("Failed to execute query: ", e.what());
     return RULES_FORGE_ERROR_QUERY_FAILED;
@@ -3053,6 +3076,174 @@ ruleforge_status_t ruleforge_session_set_validation_mode(ruleforge_stateful_sess
 }
 
 // Query result functions
+static ruleforge_query_value_t query_value_handle(ConstraintValue const& value) {
+  return reinterpret_cast<ruleforge_query_value_t>(&value);
+}
+
+int ruleforge_query_result_get_column_count(ruleforge_query_result_t result) {
+  auto const* wrapper = reinterpret_cast<QueryResultWrapper const*>(result);
+  if (!wrapper || wrapper->query_result->columns().size() > INT_MAX) {
+    set_error("Invalid query result or column count");
+    return -1;
+  }
+  last_error[0] = '\0';
+  return static_cast<int>(wrapper->query_result->columns().size());
+}
+
+const char *ruleforge_query_result_get_column_name(ruleforge_query_result_t result, size_t column) {
+  auto const* wrapper = reinterpret_cast<QueryResultWrapper const*>(result);
+  if (!wrapper || column >= wrapper->query_result->columns().size()) {
+    set_error("Invalid query result or column index");
+    return nullptr;
+  }
+  last_error[0] = '\0';
+  return wrapper->query_result->columns()[column].c_str();
+}
+
+ruleforge_status_t ruleforge_query_result_get_cell(ruleforge_query_result_t result, size_t row,
+                                                  size_t column, ruleforge_query_cell_t *out_cell) {
+  auto const* wrapper = reinterpret_cast<QueryResultWrapper const*>(result);
+  if (!wrapper || !out_cell || row >= wrapper->query_result->size() ||
+      column >= wrapper->query_result->columns().size()) {
+    set_error("Invalid query result, row, column, or cell output");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  auto const& cell = wrapper->query_result->at(row).at(column);
+  if (auto const* fact = std::get_if<Fact*>(&cell)) {
+    *out_cell = {reinterpret_cast<ruleforge_fact_t>(*fact), nullptr};
+  } else {
+    *out_cell = {nullptr, query_value_handle(std::get<ConstraintValue>(cell))};
+  }
+  last_error[0] = '\0';
+  return RULES_FORGE_OK;
+}
+
+ruleforge_status_t ruleforge_query_value_read(ruleforge_query_value_t value,
+                                               ruleforge_query_value_view_t *out_view) {
+  if (!value || !out_view) {
+    set_error("Query value or view output is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  ruleforge_query_value_view_t view{};
+  auto text = [&](DataBindValueKind kind, std::string const& s) {
+    view.kind = kind;
+    view.as.text = {sizeof(DataBindStringView), s.data(), s.size()};
+  };
+  auto bytes = [&](DataBindValueKind kind, auto const& buffer) {
+    view.kind = kind;
+    view.as.bytes = {sizeof(DataBindBytesView), buffer.data(), buffer.size()};
+  };
+  bool const valid = std::visit([&](auto const& cell) {
+    using T = std::decay_t<decltype(cell)>;
+    if constexpr (std::is_same_v<T, NilValue>) {
+      view.kind = DATA_BIND_VALUE_NULL;
+    } else if constexpr (std::is_same_v<T, int64_t>) {
+      view.kind = DATA_BIND_VALUE_INT64;
+      view.as.signed_integer = cell;
+    } else if constexpr (std::is_same_v<T, uint64_t>) {
+      view.kind = DATA_BIND_VALUE_UINT64;
+      view.as.unsigned_integer = cell;
+    } else if constexpr (std::is_same_v<T, double>) {
+      view.kind = DATA_BIND_VALUE_DOUBLE;
+      view.as.real = cell;
+    } else if constexpr (std::is_same_v<T, bool>) {
+      view.kind = DATA_BIND_VALUE_BOOL;
+      view.as.boolean = cell;
+    } else if constexpr (std::is_same_v<T, std::string>) {
+      text(DATA_BIND_VALUE_STRING, cell);
+    } else if constexpr (std::is_same_v<T, BigIntValue>) {
+      text(DATA_BIND_VALUE_BIGINT, cell.digits);
+    } else if constexpr (std::is_same_v<T, BytesValue>) {
+      bytes(DATA_BIND_VALUE_BYTES, cell.bytes);
+    } else if constexpr (std::is_same_v<T, UuidValue>) {
+      bytes(DATA_BIND_VALUE_UUID, cell);
+    } else if constexpr (std::is_same_v<T, EnumValue>) {
+      view.enum_type = cell.type_name.c_str();
+      view.enum_member = cell.item_name.empty() ? nullptr : cell.item_name.c_str();
+      if (auto const* ordinal = std::get_if<uint64_t>(&cell.value)) {
+        view.kind = DATA_BIND_VALUE_UINT64;
+        view.as.unsigned_integer = *ordinal;
+      } else {
+        view.kind = DATA_BIND_VALUE_INT64;
+        view.as.signed_integer = std::get<int64_t>(cell.value);
+      }
+    } else if constexpr (std::is_same_v<T, DateTimeValue>) {
+      view.kind = DATA_BIND_VALUE_DATETIME;
+      view.as.datetime = {cell.year, cell.month, cell.day, cell.hour, cell.minute, cell.second,
+                          cell.millisecond, cell.tz_offset_minutes, cell.has_timezone, -1};
+    } else if constexpr (std::is_same_v<T, DateValue>) {
+      view.kind = DATA_BIND_VALUE_DATE;
+      view.as.date = {cell.year, cell.month, cell.day};
+    } else if constexpr (std::is_same_v<T, TimeValue>) {
+      view.kind = DATA_BIND_VALUE_TIME;
+      view.as.time = {cell.hour, cell.minute, cell.second, cell.millisecond};
+    } else if constexpr (std::is_same_v<T, DurationValue>) {
+      view.kind = DATA_BIND_VALUE_DURATION;
+      view.as.signed_integer = cell.milliseconds;
+    } else if constexpr (std::is_same_v<T, DecimalValue>) {
+      view.kind = DATA_BIND_VALUE_DECIMAL;
+      view.as.decimal = {cell.mantissa, cell.scale};
+    } else if constexpr (std::is_same_v<T, MoneyValue>) {
+      view.kind = DATA_BIND_VALUE_MONEY;
+      view.as.money = {{cell.amount.mantissa, cell.amount.scale}, {}};
+      if (cell.currency.size() != sizeof(view.as.money.currency) - 1) return false;
+      std::memcpy(view.as.money.currency, cell.currency.data(), cell.currency.size());
+    } else if constexpr (std::is_same_v<T, FactList>) {
+      view.kind = DATA_BIND_VALUE_LIST;
+      view.as.count = cell.facts.size();
+    } else if constexpr (std::is_same_v<T, std::shared_ptr<TypedList>>) {
+      view.kind = DATA_BIND_VALUE_LIST;
+      view.as.count = cell ? cell->values.size() : 0;
+    } else if constexpr (std::is_same_v<T, std::shared_ptr<ValueSet>>) {
+      view.kind = DATA_BIND_VALUE_SET;
+      view.as.count = cell ? cell->values.size() : 0;
+    } else if constexpr (std::is_same_v<T, std::shared_ptr<ValueMap>>) {
+      view.kind = DATA_BIND_VALUE_MAP;
+      view.as.count = cell ? cell->entries.size() : 0;
+    }
+    return true;
+  }, *reinterpret_cast<ConstraintValue const*>(value));
+  if (!valid) {
+    set_error("Invalid currency in query result");
+    return RULES_FORGE_ERROR_QUERY_FAILED;
+  }
+
+  *out_view = view;
+  last_error[0] = '\0';
+  return RULES_FORGE_OK;
+}
+
+ruleforge_status_t ruleforge_query_value_get_element(ruleforge_query_value_t value, size_t index,
+    ruleforge_query_value_t *out_key, ruleforge_query_cell_t *out_cell) {
+  if (!value || !out_key || !out_cell) {
+    set_error("Query value, key output, or cell output is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  *out_key = nullptr;
+  *out_cell = {};
+  auto const& collection = *reinterpret_cast<ConstraintValue const*>(value);
+  if (auto const* facts = std::get_if<FactList>(&collection); facts && index < facts->facts.size()) {
+    out_cell->fact = reinterpret_cast<ruleforge_fact_t>(facts->facts[index]);
+  } else if (auto const* list = std::get_if<std::shared_ptr<TypedList>>(&collection);
+      list && *list && index < (*list)->values.size()) {
+    out_cell->value = query_value_handle((*list)->values[index]);
+  } else if (auto const* set = std::get_if<std::shared_ptr<ValueSet>>(&collection);
+      set && *set && index < (*set)->values.size()) {
+    out_cell->value = query_value_handle(*std::next((*set)->values.begin(), static_cast<std::ptrdiff_t>(index)));
+  } else if (auto const* map = std::get_if<std::shared_ptr<ValueMap>>(&collection);
+      map && *map && index < (*map)->entries.size()) {
+    auto const& [key, item] = *std::next((*map)->entries.begin(), static_cast<std::ptrdiff_t>(index));
+    *out_key = query_value_handle(key);
+    out_cell->value = query_value_handle(item);
+  } else {
+    set_error("Query value is not a collection or the index is out of bounds");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  last_error[0] = '\0';
+  return RULES_FORGE_OK;
+}
+
 int ruleforge_query_result_get_size(ruleforge_query_result_t query_result) {
   if (!query_result) {
     set_error("Query Result handle is NULL");

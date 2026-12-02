@@ -438,7 +438,7 @@ suite("CAPI") {
 
             for (auto const* name : {"SellOrders", "BuyOrders"}) {
                 ruleforge_query_result_t orders = nullptr;
-                check_equal(ruleforge_session_query(session, name, &orders), RULES_FORGE_OK);
+                check_equal(ruleforge_session_query(session, name, nullptr, 0, &orders), RULES_FORGE_OK);
                 check_equal(ruleforge_query_result_get_size(orders),
                             std::string_view(name) == "SellOrders" ? 1 : 0);
                 check_equal(ruleforge_query_result_destroy(orders), RULES_FORGE_OK);
@@ -459,7 +459,7 @@ suite("CAPI") {
                 "enum Code <uint64> { Max64 = 18446744073709551615; } "
                 "message Order { list<Side> history; set<Code> codes; map<string, Side> regions; }");
             std::string const rfl = std::string("import schema \"") + schema_path.generic_string()
-                + "\"\nquery \"MatchingOrders\"\n"
+                + "\"\nquery MatchingOrders() returns ($o: Order)\n"
                   "$o: Order(history[1] == Side.Sell, codes contains Code.Max64, regions[\"west\"] == Side.Sell)\n"
                   "end\n";
 
@@ -485,7 +485,7 @@ suite("CAPI") {
             }
 
             ruleforge_query_result_t result = nullptr;
-            check_equal(ruleforge_session_query(session, "MatchingOrders", &result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "MatchingOrders", nullptr, 0, &result), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(result), 1);
             check_equal(ruleforge_query_result_destroy(result), RULES_FORGE_OK);
             check_equal(ruleforge_session_destroy(session), RULES_FORGE_OK);
@@ -612,7 +612,7 @@ end
             check_equal(static_cast<int>(value), 17);
             ruleforge_query_result_t result = nullptr;
             check_equal(ruleforge_session_query(
-                             session, "FindObjectFact", &result), RULES_FORGE_OK);
+                             session, "FindObjectFact", nullptr, 0, &result), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(result), 1);
 
             check_equal(ruleforge_query_result_destroy(result), RULES_FORGE_OK);
@@ -677,7 +677,7 @@ end
             check(std::abs(score - 98.5) < 1e-12);
 
             ruleforge_query_result_t query_result = nullptr;
-            check_equal(ruleforge_session_query(session, "FindCustomer", &query_result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "FindCustomer", nullptr, 0, &query_result), RULES_FORGE_OK);
             check_not_null(query_result);
             check_equal(ruleforge_query_result_get_size(query_result), 1);
 
@@ -787,7 +787,7 @@ end
             check_equal(complete_fired, 1);
             ruleforge_query_result_t complete_query = nullptr;
             check_equal(ruleforge_session_query(
-                             complete_session, "Adults", &complete_query), RULES_FORGE_OK);
+                             complete_session, "Adults", nullptr, 0, &complete_query), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(complete_query), 1);
 
             ruleforge_stateful_session_t stream_session = nullptr;
@@ -812,7 +812,7 @@ end
             check_equal(stream_fired, complete_fired);
             ruleforge_query_result_t stream_query = nullptr;
             check_equal(ruleforge_session_query(
-                             stream_session, "Adults", &stream_query), RULES_FORGE_OK);
+                             stream_session, "Adults", nullptr, 0, &stream_query), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(stream_query), 1);
 
             ruleforge_stateful_session_t first_session = nullptr;
@@ -1114,14 +1114,14 @@ end
             check_equal(text_buffer, "USD 123.45");
 
             ruleforge_query_result_t query_result = nullptr;
-            check_equal(ruleforge_session_query(session, "FindScalar", &query_result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "FindScalar", nullptr, 0, &query_result), RULES_FORGE_OK);
             check_not_null(query_result);
             check_equal(ruleforge_query_result_get_size(query_result), 1);
 
             check_equal(ruleforge_query_result_destroy(query_result), RULES_FORGE_OK);
             query_result = nullptr;
             check_equal(
-                ruleforge_session_query(session, "StringUuidDoesNotMatch", &query_result),
+                ruleforge_session_query(session, "StringUuidDoesNotMatch", nullptr, 0, &query_result),
                 RULES_FORGE_OK);
             check_not_null(query_result);
             check_equal(ruleforge_query_result_get_size(query_result), 0);
@@ -1172,7 +1172,7 @@ end
                 RULES_FORGE_OK);
 
             ruleforge_query_result_t query_result = nullptr;
-            check_equal(ruleforge_session_query(session, "FindSubscribeTask", &query_result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "FindSubscribeTask", nullptr, 0, &query_result), RULES_FORGE_OK);
             check_not_null(query_result);
             check_equal(ruleforge_query_result_get_size(query_result), 1);
 
@@ -1251,7 +1251,7 @@ end
             check_equal((int)c, 300);
 
             ruleforge_query_result_t query_result = nullptr;
-            check_equal(ruleforge_session_query(session, "FindBinary", &query_result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "FindBinary", nullptr, 0, &query_result), RULES_FORGE_OK);
             check_not_null(query_result);
             check_equal(ruleforge_query_result_get_size(query_result), 1);
 
@@ -1541,7 +1541,7 @@ end
             check_equal(side_name, "Sell");
 
             ruleforge_query_result_t query_result = nullptr;
-            check_equal(ruleforge_session_query(session, "FindOrder", &query_result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "FindOrder", nullptr, 0, &query_result), RULES_FORGE_OK);
             check_not_null(query_result);
             check_equal(ruleforge_query_result_get_size(query_result), 1);
 
@@ -1562,7 +1562,7 @@ end
             check_equal(stream_loaded, loaded);
             ruleforge_query_result_t stream_query = nullptr;
             check_equal(ruleforge_session_query(
-                             stream_session, "FindOrder", &stream_query), RULES_FORGE_OK);
+                             stream_session, "FindOrder", nullptr, 0, &stream_query), RULES_FORGE_OK);
             check_equal(ruleforge_query_result_get_size(stream_query), 1);
 
             check_equal(ruleforge_query_result_destroy(stream_query), RULES_FORGE_OK);
@@ -1670,7 +1670,7 @@ end
             check_equal(ruleforge_session_fire_all_rules(session, -1, nullptr), RULES_FORGE_OK);
 
             ruleforge_query_result_t query_result = nullptr;
-            check_equal(ruleforge_session_query(session, "AdultPersons", &query_result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_query(session, "AdultPersons", nullptr, 0, &query_result), RULES_FORGE_OK);
             check_not_null(query_result);
 
             int result_size = ruleforge_query_result_get_size(query_result);
@@ -1723,6 +1723,62 @@ end
             ruleforge_cleanup();
         }
 
+        it("queries typed DataBind arguments and reads ordered scalar values through the C ABI") {
+            check_equal(ruleforge_init(), RULES_FORGE_OK);
+            ruleforge_knowledge_base_t kb = nullptr;
+            check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
+            char const rfl[] = R"(
+                query Echo($n: long, $tags: List<String>) returns ($tags: List<String>, $n: long)
+                end
+            )";
+            check_equal(ruleforge_kb_load_drl(kb, rfl), RULES_FORGE_OK);
+            ruleforge_stateful_session_t session = nullptr;
+            check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
+            char const schema[] = "message Params { int64 n; list<string> tags; }";
+            char const json[] = R"({"n":9007199254740993,"tags":["one","two"]})";
+            DataBindError error = DATA_BIND_ERROR_INIT;
+            DataBind* codec = nullptr;
+            DataBindValue* input = nullptr;
+            check_equal(data_bind_create_from_text(schema, sizeof(schema) - 1, &codec, &error), DATA_BIND_OK);
+            check_equal(data_bind_parse_json(codec, "Params", json, sizeof(json) - 1, &input, &error), DATA_BIND_OK);
+            ruleforge_query_argument_t arguments[] = {
+                {nullptr, data_bind_value_get(input, "n"), nullptr},
+                {nullptr, data_bind_value_get(input, "tags"), nullptr}
+            };
+            ruleforge_query_result_t result = nullptr;
+            check_equal(ruleforge_session_query(session, "Echo", arguments, 2, &result), RULES_FORGE_OK);
+            check_equal(ruleforge_query_result_get_size(result), 1);
+            check_equal(ruleforge_query_result_get_column_count(result), 2);
+            check_equal(std::string(ruleforge_query_result_get_column_name(result, 0)), std::string("$tags"));
+            data_bind_value_free(input);
+            data_bind_free(codec);
+
+            ruleforge_query_cell_t tags{}, number{}, element{};
+            ruleforge_query_value_view_t view{};
+            ruleforge_query_value_t key = nullptr;
+            check_equal(ruleforge_query_result_get_cell(result, 0, 0, &tags), RULES_FORGE_OK);
+            check_equal(ruleforge_query_value_read(tags.value, &view), RULES_FORGE_OK);
+            check_equal(view.kind, DATA_BIND_VALUE_LIST);
+            check_equal(view.as.count, size_t{2});
+            check_equal(ruleforge_query_value_get_element(tags.value, 1, &key, &element), RULES_FORGE_OK);
+            check_equal(ruleforge_query_value_read(element.value, &view), RULES_FORGE_OK);
+            check_equal(view.kind, DATA_BIND_VALUE_STRING);
+            check_equal(std::string(view.as.text.data, view.as.text.length), std::string("two"));
+
+            check_equal(ruleforge_query_result_get_cell(result, 0, 1, &number), RULES_FORGE_OK);
+            check_equal(ruleforge_query_value_read(number.value, &view), RULES_FORGE_OK);
+            check_equal(view.kind, DATA_BIND_VALUE_INT64);
+            check_equal(view.as.signed_integer, int64_t{9007199254740993});
+            ruleforge_query_argument_t reused[] = {{nullptr, nullptr, number.value}, {nullptr, nullptr, tags.value}};
+            ruleforge_query_result_t again = nullptr;
+            check_equal(ruleforge_session_query(session, "Echo", reused, 2, &again), RULES_FORGE_OK);
+            check_equal(ruleforge_query_result_destroy(again), RULES_FORGE_OK);
+            check_equal(ruleforge_query_result_destroy(result), RULES_FORGE_OK);
+            check_equal(ruleforge_session_destroy(session), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_destroy(kb), RULES_FORGE_OK);
+            check_equal(ruleforge_cleanup(), RULES_FORGE_OK);
+        }
+
         it("returns query error when query does not exist") {
             ruleforge_init();
             ruleforge_knowledge_base_t kb = nullptr;
@@ -1741,7 +1797,7 @@ end
 
             ruleforge_query_result_t query_result = reinterpret_cast<ruleforge_query_result_t>(0x1);
             check_equal(
-                ruleforge_session_query(session, "NoSuchQuery", &query_result),
+                ruleforge_session_query(session, "NoSuchQuery", nullptr, 0, &query_result),
                 RULES_FORGE_ERROR_QUERY_FAILED);
             check(query_result == nullptr);
             check_contains(ruleforge_get_last_error_message(), "not found");
