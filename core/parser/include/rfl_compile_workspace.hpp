@@ -4,15 +4,12 @@
 #include "model/rfl_parser_state.hpp"
 
 #include <functional>
-#include <memory>
 #include <optional>
 #include <map>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-class KnowledgeBase;
 
 namespace rulesforge::detail {
 
@@ -45,8 +42,5 @@ bool analyze_rfl_workspace(parser_state& state, std::string const& source,
 
 std::optional<std::string> generate_decision_table_rfl(
     std::string_view csv, std::string const& source, std::vector<StructuredError>& errors);
-
-std::shared_ptr<KnowledgeBase> publish_rfl_workspace(
-    parser_state state, std::string const& source, std::vector<StructuredError>& errors);
 
 } // namespace rulesforge::detail

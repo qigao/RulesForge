@@ -9,6 +9,12 @@
 #include <string>
 #include <vector>
 
+namespace rulesforge::detail {
+
+std::shared_ptr<KnowledgeBase> publish_rfl_workspace(
+    parser_state state, std::string const& source, std::vector<StructuredError>& errors);
+
+} // namespace rulesforge::detail
 
 /**
  * @brief Parses a RFL string, analyzes it, and builds a KnowledgeBase.

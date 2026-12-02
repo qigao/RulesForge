@@ -1,8 +1,7 @@
 #include "rulesforge/http_api_service.hpp"
 
 #include "rfl_frontend.hpp"
-#include "rfl_compile_workspace.hpp"
-#include "runtime/knowledge_base.hpp"
+#include "rfl_parser.hpp"
 
 #include <json_parser.h>
 
