@@ -1311,7 +1311,7 @@ suite("RFL Engine") {
             check_equal(session->get_fact_count(), fact_count);
 
             check_equal(session->fire_all_rules(), 2);
-            check_equal(session->execute_query("outputs").size(), 1u);
+            check_equal(session->execute_query("outputs").size(), 2u);
             session->retract_fact(first);
             check_equal(session->execute_query("outputs").size(), 1u);
             session->retract_fact(second);

@@ -450,7 +450,8 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_session_reset(ruleforge_stateful_
 RULES_FORGE_C_API int ruleforge_session_get_fact_count(ruleforge_stateful_session_t session);
 
 // Executes a query on the Stateful Session.
-// query_name: The name of the query to execute.
+// query_name: The name of the query to execute. Arguments follow parameter order.
+// Pass NULL and a zero count for a parameterless query.
 // out_query_result: On success, set to a handle for the query results. Must be destroyed with
 // ruleforge_query_result_destroy(). Returns RULES_FORGE_OK on success.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_session_query(ruleforge_stateful_session_t session,

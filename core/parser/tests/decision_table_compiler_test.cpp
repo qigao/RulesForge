@@ -23,7 +23,7 @@ suite("Decision table RFL generation") {
             "PACKAGE,com.example.dt\n"
             "IMPORT,com.example.shared.*\n"
             "DECLARE,Customer,\"name: String, balance: double\"\n"
-            "QUERY,find_customers,$c: Customer()\n"
+            "QUERY,find_customers() returns ($c: Customer),$c: Customer()\n"
             ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
             "High Balance Offer,5000,Approved\n";
 

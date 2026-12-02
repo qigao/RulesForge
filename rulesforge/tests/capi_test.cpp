@@ -365,7 +365,7 @@ suite("CAPI") {
                 "Side side; Code32 code; Code64 serial; }");
             std::string rfl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + "\"\nquery \"SellOrders\"\n$o : Order(side == Side.Sell, code == Code32.Max32,"
+                + "\"\nquery SellOrders() returns ($o: Order)\n$o : Order(side == Side.Sell, code == Code32.Max32,"
                   " serial == Code64.Max64)\nend\n"
                   "query BuyOrders() returns ($o: Order)\n$o : Order(side == Side.Buy)\nend\n";
 

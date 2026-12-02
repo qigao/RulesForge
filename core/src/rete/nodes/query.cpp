@@ -302,7 +302,9 @@ bool equal_query_rows(std::vector<QueryValue> const& a, std::vector<QueryValue> 
 }
 
 void retract_query_row(StatefulSession& session, std::vector<ReteNode*> const& children, QueryCallRow const& row) {
-    for (auto* child : children) child->left_activate(session, {row.token, PropagationType::RETRACT});
+    if (row.token) {
+        for (auto* child : children) child->left_activate(session, {row.token, PropagationType::RETRACT});
+    }
     for (auto const& scalar : row.scalars) session.net_mem().fact_slots.erase_temporary(scalar.get());
 }
 
@@ -380,12 +382,17 @@ void QueryCallNode::update_rows(StatefulSession& session, Token const& token, Fa
             next.push_back({std::move(row.values), {}, nullptr});
         }
     }
-    for (std::size_t i = 0; i < previous.size(); ++i) {
-        if (!matched[i]) retract_query_row(session, children_raw, previous[i]);
+    // Logical retraction can change working memory and refresh this node.
+    // Commit the surviving rows before emitting any RETE transitions.
+    auto retired = std::exchange(previous, std::move(next));
+    for (std::size_t i = 0; i < retired.size(); ++i) {
+        if (!matched[i]) retract_query_row(session, children_raw, retired[i]);
     }
 
-    previous = std::move(next);
-    for (auto& row : previous) {
+    for (std::size_t i = 0; ; ++i) {
+        auto match = left.find(token.wme);
+        if (match == left.end() || i >= match->second.rows.size()) return;
+        auto& row = match->second.rows[i];
         if (row.token) continue;
         auto const* projected = token.wme;
         for (std::size_t i = 0; i < row.values.size(); ++i) {
