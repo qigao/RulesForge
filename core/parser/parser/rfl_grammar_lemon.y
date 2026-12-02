@@ -386,12 +386,10 @@ enum_stmt ::= ENUM IDENTIFIER(N) LT IDENTIFIER(T) GT enum_body END. {
 
 enum_body ::= .
 enum_body ::= enum_body IDENTIFIER(V). {
-    ctx->current_enum.values.push_back({V.as_string(),
-        static_cast<int64_t>(ctx->current_enum.values.size())});
+    ctx->current_enum.values.push_back({V.as_string()});
 }
 enum_body ::= enum_body IDENTIFIER(V) COMMA. {
-    ctx->current_enum.values.push_back({V.as_string(),
-        static_cast<int64_t>(ctx->current_enum.values.size())});
+    ctx->current_enum.values.push_back({V.as_string()});
 }
 
 rule_stmt ::= opt_annotations RULE STRING(N) opt_attrs when_block THEN END. {

@@ -82,17 +82,16 @@ TypeParameter make_type_parameter(std::string const& type_name)
 }
 
 TypeParameter make_type_parameter(std::string const& type_name,
-                                  std::map<std::string, std::string> const& enum_underlying_types)
+                                  std::set<std::string> const& enum_names)
 {
-  auto enum_it = enum_underlying_types.find(type_name);
-  if (enum_it != enum_underlying_types.end()) {
+  if (enum_names.contains(type_name)) {
     return TypeParameter(FT_Enum, type_name);
   }
   return make_type_parameter(type_name);
 }
 
 ParsedField convert_field(DataBindSchemaField const& field,
-                          std::map<std::string, std::string> const& enum_underlying_types)
+                          std::set<std::string> const& enum_names)
 {
   ParsedField out;
   out.name = copy_string(field.name);
@@ -110,7 +109,7 @@ ParsedField convert_field(DataBindSchemaField const& field,
     out.type = FT_List;
     std::string inner_type = copy_string(field.inner_type);
     if (!inner_type.empty()) {
-      out.type_params.push_back(make_type_parameter(inner_type, enum_underlying_types));
+      out.type_params.push_back(make_type_parameter(inner_type, enum_names));
     }
     return out;
   }
@@ -118,7 +117,7 @@ ParsedField convert_field(DataBindSchemaField const& field,
     out.type = FT_Set;
     std::string inner_type = copy_string(field.inner_type);
     if (!inner_type.empty()) {
-      out.type_params.push_back(make_type_parameter(inner_type, enum_underlying_types));
+      out.type_params.push_back(make_type_parameter(inner_type, enum_names));
     }
     return out;
   }
@@ -127,10 +126,10 @@ ParsedField convert_field(DataBindSchemaField const& field,
     std::string key_type = copy_string(field.key_type);
     std::string value_type = copy_string(field.value_type);
     if (!key_type.empty()) {
-      out.type_params.push_back(make_type_parameter(key_type, enum_underlying_types));
+      out.type_params.push_back(make_type_parameter(key_type, enum_names));
     }
     if (!value_type.empty()) {
-      out.type_params.push_back(make_type_parameter(value_type, enum_underlying_types));
+      out.type_params.push_back(make_type_parameter(value_type, enum_names));
     }
     return out;
   }
@@ -154,7 +153,7 @@ ParsedField convert_field(DataBindSchemaField const& field,
 void append_declaration(DataBind* codec,
                         DataBindSchemaType const& type,
                         std::filesystem::path const& schema_path,
-                        std::map<std::string, std::string> const& enum_underlying_types,
+                        std::set<std::string> const& enum_names,
                         std::vector<ParsedDeclaration>& declarations)
 {
   ParsedDeclaration decl;
@@ -167,7 +166,7 @@ void append_declaration(DataBind* codec,
   for (std::size_t field_index = 0; field_index < field_count; ++field_index) {
     DataBindSchemaField field = DATA_BIND_SCHEMA_FIELD_INIT;
     if (data_bind_schema_field_at(codec, type.name, field_index, &field)) {
-      decl.fields.push_back(convert_field(field, enum_underlying_types));
+      decl.fields.push_back(convert_field(field, enum_names));
     }
   }
 
@@ -176,43 +175,35 @@ void append_declaration(DataBind* codec,
   }
 }
 
-std::string enum_underlying_type(std::string const& schema_underlying_type)
-{
-  FieldType field_type = schema_type_to_field_type(schema_underlying_type);
-  switch (field_type) {
-    case FT_Long:
-      return "long";
-    case FT_UInt64:
-      return "uint64";
-    case FT_Int:
-      return "int";
-    default:
-      return schema_underlying_type.empty() ? "int" : schema_underlying_type;
-  }
-}
-
 bool append_enums(DataBind* codec,
                   std::filesystem::path const& schema_path,
-                  std::map<std::string, std::string>& enum_underlying_types,
+                  std::set<std::string>& enum_names,
                   std::vector<ParsedEnum>& enums,
                   std::vector<StructuredError>& errors)
 {
   std::size_t enum_count = data_bind_schema_enum_count(codec);
   for (std::size_t i = 0; i < enum_count; ++i) {
     DataBindSchemaType enum_type = DATA_BIND_SCHEMA_TYPE_INIT;
-    if (!data_bind_schema_enum_at(codec, i, &enum_type)) {
-      continue;
+    if (!data_bind_schema_enum_at(codec, i, &enum_type) || !enum_type.name || !*enum_type.name) {
+      errors.push_back({.file_name = schema_path.string(),
+                        .message = "Cannot inspect DataBind enum declaration at index " +
+                                   std::to_string(i)});
+      return false;
     }
 
     ParsedEnum parsed;
-    parsed.enum_name = copy_string(enum_type.name);
+    parsed.enum_name = enum_type.name;
     parsed.pos.source = schema_path.string();
-    parsed.underlying_type = enum_underlying_type(copy_string(enum_type.underlying_type));
+    parsed.underlying_type = copy_string(enum_type.underlying_type);
+    auto backing = parse_enum_backing_type(parsed.underlying_type);
+    if (!backing) {
+      errors.push_back({.file_name = schema_path.string(),
+                        .message = "Unsupported backing type '" + parsed.underlying_type +
+                                   "' for DataBind enum '" + parsed.enum_name + "'"});
+      return false;
+    }
     parsed.annotations["schema_source"] = schema_path.string();
     parsed.annotations["schema_decl_kind"] = data_bind_schema_kind_name(enum_type.kind);
-    if (!parsed.enum_name.empty()) {
-      enum_underlying_types[parsed.enum_name] = parsed.underlying_type;
-    }
 
     std::size_t item_count = data_bind_schema_enum_item_count(codec, enum_type.name);
     parsed.values.reserve(item_count);
@@ -224,7 +215,7 @@ bool append_enums(DataBind* codec,
         return false;
       }
       std::string item_name = copy_string(item.name);
-      auto numeric = parse_enum_numeric(item.value, parsed.underlying_type == "uint64");
+      auto numeric = parse_enum_numeric(item.value, *backing == EnumBackingType::UInt64);
       if (item_name.empty() || !numeric) {
         errors.push_back({.file_name = schema_path.string(),
                           .message = "Invalid member metadata for DataBind enum '" +
@@ -234,9 +225,8 @@ bool append_enums(DataBind* codec,
       parsed.values.push_back({std::move(item_name), *numeric});
     }
 
-    if (!parsed.enum_name.empty()) {
-      enums.push_back(std::move(parsed));
-    }
+    enum_names.insert(parsed.enum_name);
+    enums.push_back(std::move(parsed));
   }
   return true;
 }
@@ -311,15 +301,15 @@ bool populate_state_from_codec(std::shared_ptr<DataBind> codec,
                                std::filesystem::path const& schema_path,
                                parser_state& state,
                                std::vector<StructuredError>& errors) {
-  std::map<std::string, std::string> enum_underlying_types;
-  if (!append_enums(codec.get(), schema_path, enum_underlying_types, state.parsed_enums, errors))
+  std::set<std::string> enum_names;
+  if (!append_enums(codec.get(), schema_path, enum_names, state.parsed_enums, errors))
     return false;
 
   std::size_t type_count = data_bind_schema_type_count(codec.get());
   for (std::size_t i = 0; i < type_count; ++i) {
     DataBindSchemaType type = DATA_BIND_SCHEMA_TYPE_INIT;
     if (data_bind_schema_type_at(codec.get(), i, &type) && is_declaration_kind(type.kind)) {
-      append_declaration(codec.get(), type, schema_path, enum_underlying_types,
+      append_declaration(codec.get(), type, schema_path, enum_names,
                          state.parsed_declarations);
     }
   }

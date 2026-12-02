@@ -211,13 +211,17 @@ end
 Qualify members with their enum type, such as `OrderStatus.PENDING`. Use the
 package-qualified type name when needed, such as `catalog.OrderStatus.PENDING`.
 Native enum values start at zero in declaration order. Imported DataBind enums
-retain their explicit integer values. Trailing commas in declarations are optional.
+retain their explicit integer values and their exact backing types, such as
+`uint8` and `int16`. Trailing commas in declarations are optional.
 
 The compiler resolves member references before publishing rules. A value owns
 its canonical type name, exact signed or unsigned integer, and display name.
 Comparisons and assignments with declared enum types require compatible types.
-For host-created facts, supply an `EnumValue` for a native enum field. C callers
-can read enum fields with `ruleforge_fact_get_field_as_enum`.
+For host-created facts, supply an `EnumValue` for a named enum field. Use a
+`uint64_t` value for `uint64` backing and `int64_t` for every other backing
+type. Warn and Strict fact admission check the canonical type name, storage
+alternative, and numeric range against the declaration. C callers can read
+enum fields with `ruleforge_fact_get_field_as_enum`.
 
 ## 3. Rule Definition
 

@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -79,6 +80,17 @@ struct MoneyValue {
 };
 
 using EnumNumericValue = std::variant<int64_t, uint64_t>;
+
+enum class EnumBackingType { Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64 };
+
+// DataBind reflects exact integer names. Native RFL uses int and long for
+// its signed 32-bit and 64-bit declarations.
+std::optional<EnumBackingType> parse_enum_backing_type(std::string_view name);
+
+// Check representability and use the same variant alternative as DataBind
+// and RFL literals. Only uint64 backing uses the unsigned alternative.
+std::optional<EnumNumericValue> normalize_enum_numeric(EnumNumericValue const& value,
+                                                       EnumBackingType backing);
 
 // DataBind enum introspection supplies an integer spelling. Preserve the
 // signed/unsigned value and reject overflow or trailing input.

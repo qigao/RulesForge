@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -70,7 +71,46 @@ std::string format_datetime(DateTimeValue const& value) {
     return result;
 }
 
+template <class Backing, class Integer>
+std::optional<EnumNumericValue> fit_enum_numeric(Integer value) {
+    if (!std::in_range<Backing>(value))
+        return std::nullopt;
+    if constexpr (std::is_same_v<Backing, uint64_t>)
+        return EnumNumericValue{static_cast<uint64_t>(value)};
+    else
+        return EnumNumericValue{static_cast<int64_t>(value)};
+}
+
 } // namespace
+
+std::optional<EnumBackingType> parse_enum_backing_type(std::string_view name) {
+    if (name == "int8") return EnumBackingType::Int8;
+    if (name == "uint8") return EnumBackingType::UInt8;
+    if (name == "int16") return EnumBackingType::Int16;
+    if (name == "uint16") return EnumBackingType::UInt16;
+    if (name == "int32" || name == "int") return EnumBackingType::Int32;
+    if (name == "uint32") return EnumBackingType::UInt32;
+    if (name == "int64" || name == "long") return EnumBackingType::Int64;
+    if (name == "uint64") return EnumBackingType::UInt64;
+    return std::nullopt;
+}
+
+std::optional<EnumNumericValue> normalize_enum_numeric(EnumNumericValue const& value,
+                                                       EnumBackingType backing) {
+    return std::visit([backing](auto number) -> std::optional<EnumNumericValue> {
+        switch (backing) {
+            case EnumBackingType::Int8: return fit_enum_numeric<int8_t>(number);
+            case EnumBackingType::UInt8: return fit_enum_numeric<uint8_t>(number);
+            case EnumBackingType::Int16: return fit_enum_numeric<int16_t>(number);
+            case EnumBackingType::UInt16: return fit_enum_numeric<uint16_t>(number);
+            case EnumBackingType::Int32: return fit_enum_numeric<int32_t>(number);
+            case EnumBackingType::UInt32: return fit_enum_numeric<uint32_t>(number);
+            case EnumBackingType::Int64: return fit_enum_numeric<int64_t>(number);
+            case EnumBackingType::UInt64: return fit_enum_numeric<uint64_t>(number);
+        }
+        return std::nullopt;
+    }, value);
+}
 
 std::optional<EnumNumericValue> parse_enum_numeric(char const* text, bool unsigned_value) {
     if (!text || !*text || std::isspace(static_cast<unsigned char>(*text)))
