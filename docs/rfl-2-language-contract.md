@@ -276,6 +276,13 @@ RETE uses one accumulator implementation for scalar contributions in both
 single and batched propagation. Integer results retain their exact representation
 and an empty average or extremum retracts its prior aggregate match.
 
+File and virtual workspace adapters supply source text and normalized source
+identity to the same import traversal. The active import chain detects cycles
+before deduplication of previously loaded files. DataBind resolves schemas
+through the matching storage adapter. All entry points then use one semantic
+stage and one KnowledgeBase publisher, including optional Studio verification.
+CSV input generates canonical RFL before the shared traversal.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |

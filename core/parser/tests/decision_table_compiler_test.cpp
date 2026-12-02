@@ -1,9 +1,23 @@
-#include "decision_table_compiler.hpp"
+#include "decision_table_converter.hpp"
+#include "rfl_parser_impl.hpp"
+#include <stdexcept>
 #include "decision_table_parser.hpp"
 #include "tinytest.hpp"
 #include "expression_descriptor.hpp"
 
-suite("DecisionTableCompiler") {
+namespace {
+parser_state parse_generated_table(DecisionTable const& table, std::string const& source,
+                                  std::vector<StructuredError>& errors) {
+    try {
+        return rfl_parse_lemon(DecisionTableConverter(table).generate_drl(), source, errors);
+    } catch (std::invalid_argument const& error) {
+        errors.push_back({.file_name = source, .message = error.what()});
+        return {};
+    }
+}
+} // namespace
+
+suite("Decision table RFL generation") {
     it("compiles supported decision table directly into rulesforge/parser state") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
@@ -20,7 +34,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test", errors);
+            parse_generated_table(table, "decision_table_compiler_test", errors);
 
         check(errors.empty());
         check(state.package_name == "com.example.dt");
@@ -92,7 +106,7 @@ suite("DecisionTableCompiler") {
 
         for (auto const& tc : cases) {
             std::vector<StructuredError> errors;
-            parser_state state = DecisionTableCompiler::compile(tc.table, tc.source_name, errors);
+            parser_state state = parse_generated_table(tc.table, tc.source_name, errors);
             (void)state;
             if (tc.expect_success) {
                 check(errors.empty());
@@ -115,7 +129,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_binding", errors);
+            parse_generated_table(table, "decision_table_compiler_test_binding", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -138,7 +152,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_and", errors);
+            parse_generated_table(table, "decision_table_compiler_test_and", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -161,7 +175,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_or", errors);
+            parse_generated_table(table, "decision_table_compiler_test_or", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -184,7 +198,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_in", errors);
+            parse_generated_table(table, "decision_table_compiler_test_in", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -217,7 +231,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_not_in", errors);
+            parse_generated_table(table, "decision_table_compiler_test_not_in", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -250,7 +264,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_inline_binding", errors);
+            parse_generated_table(table, "decision_table_compiler_test_inline_binding", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -273,7 +287,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_bare_field", errors);
+            parse_generated_table(table, "decision_table_compiler_test_bare_field", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -298,7 +312,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_paren_single", errors);
+            parse_generated_table(table, "decision_table_compiler_test_paren_single", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -328,7 +342,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_paren_and", errors);
+            parse_generated_table(table, "decision_table_compiler_test_paren_and", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -351,7 +365,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_mixed_prec", errors);
+            parse_generated_table(table, "decision_table_compiler_test_mixed_prec", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -374,7 +388,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_nested_mixed", errors);
+            parse_generated_table(table, "decision_table_compiler_test_nested_mixed", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -399,7 +413,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_comma", errors);
+            parse_generated_table(table, "decision_table_compiler_test_comma", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -422,7 +436,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_comma_mixed", errors);
+            parse_generated_table(table, "decision_table_compiler_test_comma_mixed", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -445,7 +459,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_rhs_binding", errors);
+            parse_generated_table(table, "decision_table_compiler_test_rhs_binding", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -468,7 +482,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_rhs_arith", errors);
+            parse_generated_table(table, "decision_table_compiler_test_rhs_arith", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -494,7 +508,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_not_pattern", errors);
+            parse_generated_table(table, "decision_table_compiler_test_not_pattern", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -516,7 +530,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_exists_pattern", errors);
+            parse_generated_table(table, "decision_table_compiler_test_exists_pattern", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -538,7 +552,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_uppercase_keywords", errors);
+            parse_generated_table(table, "decision_table_compiler_test_uppercase_keywords", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -569,7 +583,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_uppercase_ops", errors);
+            parse_generated_table(table, "decision_table_compiler_test_uppercase_ops", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -609,7 +623,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_bang_negation", errors);
+            parse_generated_table(table, "decision_table_compiler_test_bang_negation", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);
@@ -639,7 +653,7 @@ suite("DecisionTableCompiler") {
 
         std::vector<StructuredError> errors;
         parser_state state =
-            DecisionTableCompiler::compile(table, "decision_table_compiler_test_header_case", errors);
+            parse_generated_table(table, "decision_table_compiler_test_header_case", errors);
 
         check(errors.empty());
         check(state.parsed_rules.size() == 1);

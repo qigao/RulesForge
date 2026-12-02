@@ -1,6 +1,7 @@
 #include "rulesforge/http_api_service.hpp"
 
 #include "rfl_frontend.hpp"
+#include "rfl_compile_workspace.hpp"
 #include "runtime/knowledge_base.hpp"
 
 #include <json_parser.h>
@@ -171,20 +172,7 @@ void maybe_verify_knowledge_base(FrontendCompileResult& result,
     if (!verify_kb || !result.ok) {
         return;
     }
-    try {
-        parser_state state_copy = result.state;
-        auto kb = KnowledgeBase::create(std::move(state_copy));
-        if (!kb) {
-            result.ok = false;
-            result.errors.push_back({.file_name = source_name,
-                                     .message = "KnowledgeBase::create returned null."});
-        }
-    } catch (std::exception const& err) {
-        result.ok = false;
-        result.errors.push_back({.file_name = source_name,
-                                 .message = "KnowledgeBase build failed: " +
-                                            std::string(err.what())});
-    }
+    result.ok = static_cast<bool>(detail::publish_rfl_workspace(result.state, source_name, result.errors));
 }
 
 } // namespace

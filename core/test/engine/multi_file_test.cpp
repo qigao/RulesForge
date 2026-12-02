@@ -1,8 +1,10 @@
 #include "rfl_parser.hpp"
+#include "rfl_frontend.hpp"
 #include "runtime/knowledge_base.hpp"
 #include "runtime/stateful_session.hpp"
 #include "runtime/query_result.hpp"
 #include "tinytest.hpp"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
@@ -11,6 +13,61 @@ static std::string test_path(std::string const& relative) {
 }
 
 suite("Engine Multi-File Loading") {
+    it("reports the same source error for file, memory and editor inputs") {
+        auto const source = std::string(R"(
+            declare Item value: int end
+            rule "Bad" when $item: Item(unknown == 1)
+            then halt end
+        )");
+        auto path = std::filesystem::temp_directory_path() /
+            ("rulesforge-frontend-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".rfl");
+        struct TempSource {
+            std::filesystem::path path;
+            ~TempSource() {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            }
+        } cleanup{path};
+        {
+            std::ofstream file(path, std::ios::binary);
+            file << source;
+            check(static_cast<bool>(file));
+        }
+        auto const name = path.generic_string();
+        ParsingResult disk;
+        check(build_knowledge_base(disk, name) == nullptr);
+        check(!disk.success);
+        check_equal(disk.errors.size(), 1u);
+
+        ParsingResult memory;
+        check(build_knowledge_base(source, memory, name, false) == nullptr);
+        check(!memory.success);
+        check_equal(memory.errors.size(), 1u);
+        auto editor = rulesforge::compile_rfl_frontend(source, name);
+        check(!editor.ok);
+        check_equal(editor.errors.size(), 1u);
+        check_equal(memory.errors.front().to_string(), disk.errors.front().to_string());
+        check_equal(editor.errors.front().to_string(), disk.errors.front().to_string());
+        check_equal(editor.errors.front().file_name, name);
+    }
+
+    it("uses the same generated RFL validation for CSV and the editor") {
+        std::string const csv =
+            "DECLARE,Item,value: int\n"
+            "DECLARE,Result,value: int\n"
+            ",CONDITION: Item(value > $1),\"ACTION: insert Result { value = $missing.value }\"\n"
+            "Invalid,3,value\n";
+        ParsingResult runtime;
+        check(build_knowledge_base_from_csv_string(csv, runtime, "parity.csv") == nullptr);
+        check(!runtime.success);
+        check_equal(runtime.errors.size(), 1u);
+        auto editor = rulesforge::compile_decision_table_frontend(csv, "parity.csv");
+        check(!editor.ok);
+        check_equal(editor.errors.size(), 1u);
+        check_equal(editor.errors.front().to_string(), runtime.errors.front().to_string());
+        check_contains(editor.errors.front().message.c_str(), "$missing");
+    }
+
     group("Multi-File Loading (API)") {
         it("loads multiple files") {
             std::vector<std::string> files = {
