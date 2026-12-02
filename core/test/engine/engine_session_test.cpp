@@ -667,7 +667,7 @@ suite("Engine Session") {
                     update $o { marker = 1, status = $input.values[0] }
                 end
                 query Pending() returns ($o: Order)
-                    $o: Order(marker == 0, status == Status.Pending)
+                    $o: Order(marker == 0 && status == Status.Pending)
                 end
             )");
             fixture.session->set_validation_mode(ValidationMode::Strict);

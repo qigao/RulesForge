@@ -857,7 +857,7 @@ private:
 
         for (AlphaNode const* child : alpha_children) {
             auto const& c1 = child->get_constraint();
-            if (c1.right_arith_program || !c1.cached_left_field_path.empty()
+            if (c1.negated || c1.right_arith_program || !c1.cached_left_field_path.empty()
                 || !is_simple_layout_field(c1.left_field) || !c1.right_literal
                 || !std::holds_alternative<int64_t>(*c1.right_literal)) {
                 continue;
@@ -884,7 +884,7 @@ private:
                 }
                 if (alpha_count == 1 && only_alpha) {
                     auto const& c2 = only_alpha->get_constraint();
-                    if (c2.op == CompareOp::LT && !c2.right_arith_program
+                    if (!c2.negated && c2.op == CompareOp::LT && !c2.right_arith_program
                         && c2.cached_left_field_path.empty()
                         && c2.left_field == c1.left_field
                         && c2.right_literal && std::holds_alternative<int64_t>(*c2.right_literal)) {
@@ -978,6 +978,17 @@ private:
 
     // Emits test for one AlphaNode constraint: falls through if TRUE, jumps to fail_label if FALSE.
     void emit_alpha_constraint(ParsedConstraint const& c, MIR_label_t fail_label) {
+        if (!c.negated) {
+            emit_alpha_positive(c, fail_label);
+            return;
+        }
+        auto pass_label = MIR_new_label(ctx_);
+        emit_alpha_positive(c, pass_label);
+        jump(fail_label);
+        mark(pass_label);
+    }
+
+    void emit_alpha_positive(ParsedConstraint const& c, MIR_label_t fail_label) {
         if (c.op == CompareOp::None) {
             if (!c.right_literal.has_value()) {
                 return; // pure binding always passes
@@ -1775,10 +1786,6 @@ private:
                 emit(MIR_BNE, label(fail_label), reg(r0_), reg(r1_));
                 jump(pass_label);
                 break;
-            case TemporalOp::During:
-                emit(MIR_BLT, label(fail_label), reg(r0_), reg(r1_));
-                jump(pass_label);
-                break;
             case TemporalOp::Within: {
                 auto lhs_ge = MIR_new_label(ctx_);
                 auto check_diff = MIR_new_label(ctx_);
@@ -1982,6 +1989,7 @@ private:
     }
 
     void emit_constraint(ParsedConstraint const& c, MIR_label_t pass_label, MIR_label_t fail_label) {
+        if (c.negated) std::swap(pass_label, fail_label);
         if (c.temporal_constraint) {
             emit_temporal(*c.temporal_constraint, pass_label, fail_label);
             return;
@@ -2606,13 +2614,13 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
             }
             case NodeKind::CrossProductJoin: {
                 auto& cpj = static_cast<CrossProductJoinNode&>(*node);
-                if (cpj.join_constraints_.empty()) {
+                if (cpj.is_unconstrained()) {
                     break; // Unconstrained root/cross-product join needs zero MIR codegen.
                 }
                 PredicateMirCompiler compiler(
                     ctx, helpers, "rete_join_" + std::to_string(cpj.id), cpj.join_program_,
                     network, cpj.right_fact_type_, cpj.binding_layout_, false);
-                pending_predicates.push_back({&cpj.join_program_, compiler.compile_flat(cpj.join_constraints_)});
+                pending_predicates.push_back({&cpj.join_program_, compiler.compile_tree(cpj.predicate_tree_.get(), cpj.join_constraints_)});
                 break;
             }
             case NodeKind::Not:
@@ -2634,7 +2642,7 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
                 PredicateMirCompiler compiler(
                     ctx, helpers, "rete_cond_" + std::to_string(bc.id), bc.join_program_,
                     network, bc.right_fact_type_, bc.binding_layout_, false);
-                pending_predicates.push_back({&bc.join_program_, compiler.compile_flat(bc.join_constraints)});
+                pending_predicates.push_back({&bc.join_program_, compiler.compile_tree(bc.predicate_tree_.get(), bc.join_constraints)});
                 break;
             }
             case NodeKind::Accumulate: {
@@ -2665,7 +2673,7 @@ std::unique_ptr<ReteMirPlan> ReteMirPlan::compile(CompiledNetwork& network) {
                 PredicateMirCompiler compiler(
                     ctx, helpers, "rete_unnest_" + std::to_string(unnest.id), unnest.unnest_program_,
                     network, unnest.target_fact_type_, unnest.binding_layout_, true);
-                pending_predicates.push_back({&unnest.unnest_program_, compiler.compile_flat(unnest.constraints_)});
+                pending_predicates.push_back({&unnest.unnest_program_, compiler.compile_tree(unnest.predicate_tree_.get(), unnest.constraints_)});
                 break;
             }
             default:

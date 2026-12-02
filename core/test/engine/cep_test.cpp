@@ -17,7 +17,6 @@ struct CepTestFixture {
             package com.example.cep
 
             declare LoginAttempt
-                @role( event )
                 id: long
                 username: String
                 ipAddress: String
@@ -32,17 +31,17 @@ struct CepTestFixture {
             when
                 $e1: LoginAttempt(status == "fail")
                 $e2: LoginAttempt(
-                    status == "fail",
-                    username == $e1.username,
-                    ipAddress == $e1.ipAddress,
-                    timestamp after $e1.timestamp,
+                    status == "fail" &&
+                    username == $e1.username &&
+                    ipAddress == $e1.ipAddress &&
+                    timestamp after $e1.timestamp &&
                     within 10s of $e1
                 )
                 $e3: LoginAttempt(
-                    status == "fail",
-                    username == $e1.username,
-                    ipAddress == $e1.ipAddress,
-                    timestamp after $e2.timestamp,
+                    status == "fail" &&
+                    username == $e1.username &&
+                    ipAddress == $e1.ipAddress &&
+                    timestamp after $e2.timestamp &&
                     within 10s of $e1
                 )
             then

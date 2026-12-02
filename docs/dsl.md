@@ -185,7 +185,7 @@ end
 
 rule "HighPriorityOrders"
 when
-    $o: Order(priority == Priority.HIGH, status == OrderStatus.PENDING)
+    $o: Order(priority == Priority.HIGH && status == OrderStatus.PENDING)
 then
     update $o { status = OrderStatus.CONFIRMED }
 end
@@ -245,10 +245,6 @@ end
 - `enabled true|false`
 - `auto-focus true|false`
 
-Notes:
-- `extends` merges parent LHS conditions into child rules.
-- `duration` and `timer` are separate attributes.
-
 ## 4. LHS (`when`) Syntax
 
 The engine supports OR groups of AND patterns:
@@ -298,14 +294,12 @@ eval($a.value > 10 && $b.value < 20)
 
 ### 4.2 Constraints
 
-Supported constraint composition:
-- AND: `,` or `&&`
-- OR: `||`
+Use `&&` for conjunction, `||` for disjunction and `!` for negation.
 
 Inline field binding:
 
 ```rfl
-Person($n: name, age > 18)
+Person($n: name && age > 18)
 ```
 
 ### 4.3 Field Reference
@@ -358,22 +352,21 @@ while different owner slots and paths cannot share it accidentally.
 ### 4.4 Comparison Operators
 
 - `==`, `!=`, `>`, `<`, `>=`, `<=`
-- `contains`, `not contains`
-- `containsKey`, `not containsKey`
-- `matches`, `not matches`
-- `startsWith`, `endsWith`, `lengthIs`
-- `memberOf`, `not memberOf`
-- `in (...)`, `not in (...)`
+- `contains`, `containsKey`, `matches`, `startsWith`, `endsWith`, `lengthIs`
+- `in (...)`
 
-For collections, `contains` tests a List or Set element, `memberOf` tests the
-same relation with reversed operands, and `containsKey` tests a Map key.
-Their negative forms invert a valid lookup; an absent or invalid receiver
-does not become an empty collection. Lookup uses the existing
-`ConstraintValue` storage identity (no relational numeric/text coercion);
-Set and Map use their ordered container lookup. Native FactList membership
-uses a positive fact ID. Known incompatible declared element and key types
-are rejected during semantic analysis, including mismatched named enum
-types. Dynamic values are resolved at execution.
+`contains` checks a List or Set element. `containsKey` checks a Map key.
+A bound collection can appear on the left, as in `Probe($bag.names contains label)`.
+Use `!` to negate a predicate, including membership and string matching.
+
+```rfl
+Person(!(status in ("inactive", "closed")) && !(name matches "test.*"))
+```
+
+Collection lookup uses the storage type of the element or key. The compiler
+checks declared element and key types, including named enum identity. A native
+FactList uses a positive fact ID for membership. The engine resolves dynamic
+values when evaluating the predicate.
 
 ### 4.5 Temporal Operators
 
@@ -383,7 +376,6 @@ Supported temporal constraints:
 timestamp after $e1.timestamp
 timestamp before $e1.timestamp
 timestamp coincides $e1.timestamp
-timestamp during $e1.timestamp
 within 60s of $e1
 ```
 

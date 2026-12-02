@@ -16,7 +16,7 @@ end
 // Explicit cargo partition, matching the maintenance example's supported window contract.
 rule "Wait for three cargo observations"
 when
-    $request: Review(shipment == "cargo-1", done == false)
+    $request: Review(shipment == "cargo-1" && done == false)
     WindowCount(result < 3) from accumulate(Exposure(shipment == "cargo-1") over window:length(3), count())
 then
     insert Decision { id = $request.id, action = "WAIT", reason = "window-warmup", target = $request.shipment, metric = 0.0 }
@@ -24,7 +24,7 @@ then
 end
 rule "Hold a cargo with excessive recent exposure"
 when
-    $request: Review(shipment == "cargo-1", done == false)
+    $request: Review(shipment == "cargo-1" && done == false)
     $shipment: Shipment(id == "cargo-1")
     WindowCount(result >= 3) from accumulate(Exposure(shipment == "cargo-1") over window:length(3), count())
     $dose: WindowDose(result > $shipment.budget) from accumulate($point: Exposure(shipment == "cargo-1") over window:length(3), sum($point.degreeMinutes))
@@ -34,7 +34,7 @@ then
 end
 rule "Continue when recent exposure is within budget"
 when
-    $request: Review(shipment == "cargo-1", done == false)
+    $request: Review(shipment == "cargo-1" && done == false)
     $shipment: Shipment(id == "cargo-1")
     WindowCount(result >= 3) from accumulate(Exposure(shipment == "cargo-1") over window:length(3), count())
     $dose: WindowDose(result <= $shipment.budget) from accumulate($point: Exposure(shipment == "cargo-1") over window:length(3), sum($point.degreeMinutes))

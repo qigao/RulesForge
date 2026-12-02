@@ -272,7 +272,7 @@ suite("RFL Engine") {
 
                 rule "Copy USD"
                 when
-                    $price : Price(currency in (Currency.USD), priority > Priority.LOW)
+                    $price : Price(currency in (Currency.USD) && priority > Priority.LOW)
                     eval($price.currency == catalog.Currency.USD)
                     not Result(currency == $price.currency)
                 then
@@ -289,7 +289,7 @@ suite("RFL Engine") {
                 end
 
                 query Results() returns ($result: Result)
-                    $result : Result(currency != Currency.CNY, priority not in (Priority.LOW))
+                    $result : Result(currency != Currency.CNY && !(priority in (Priority.LOW)))
                 end
             )");
 
@@ -515,7 +515,7 @@ suite("RFL Engine") {
                 end
                 rule "Classify With Audit"
                 when
-                    $p : Person(age >= 18, processed == 0)
+                    $p : Person(age >= 18 && processed == 0)
                 then
                     if $p.age >= 65 {
                         update $p { tier = "senior", processed = 1 }
@@ -710,7 +710,7 @@ suite("RFL Engine") {
                     update $p { left = $p.right, right = $p.left + 0, pending = false }
                 end
                 query Swapped() returns ($p: Pair)
-                    $p: Pair(left == 11, right == 7, pending == false)
+                    $p: Pair(left == 11 && right == 7 && pending == false)
                 end
             )");
 
@@ -1252,6 +1252,38 @@ suite("RFL Engine") {
         }
     }
 
+    group("Boolean predicate trees") {
+        it("matches compound negation and keeps disjunctions inside query and quantified patterns") {
+            auto session = build_session(R"(
+                declare Pair left: int right: int end
+                declare Gate id: int end
+                query selected() returns ($pair: Pair)
+                    $pair: Pair(!(left == 1 && right == 2))
+                end
+                query overlapping() returns ($pair: Pair)
+                    $pair: Pair(left == 1 || right == 2)
+                end
+                query absent() returns ($gate: Gate)
+                    $gate: Gate()
+                    not Pair(left == 1 || right == 2)
+                end
+            )");
+            auto* gate = session->create_fact("Gate");
+            gate->fields["id"] = int64_t{1};
+            session->add_fact(gate);
+            check_equal(session->execute_query("absent").size(), 1u);
+            for (auto const& [left, right] : {std::pair{1, 2}, std::pair{1, 3}, std::pair{4, 2}, std::pair{4, 3}}) {
+                auto* pair = session->create_fact("Pair");
+                pair->fields["left"] = static_cast<int64_t>(left);
+                pair->fields["right"] = static_cast<int64_t>(right);
+                session->add_fact(pair);
+            }
+            check_equal(session->execute_query("selected").size(), 3u);
+            check_equal(session->execute_query("overlapping").size(), 3u);
+            check(session->execute_query("absent").empty());
+        }
+    }
+
     group("Conditional Join") {
         it("uses the same typed columns for host queries and rule joins without collapsing tuples") {
             auto session = build_session(R"(
@@ -1487,7 +1519,7 @@ suite("RFL Engine") {
                 rule "No Discount"
                     no-loop
                 when
-                    $order : Order(quantity >= 1, quantity <= 2, finalPrice <= 0.01)
+                    $order : Order(quantity >= 1 && quantity <= 2 && finalPrice <= 0.01)
                 then
                     update $order { finalPrice = $order.quantity * $order.unitPrice }
                 end
@@ -1496,7 +1528,7 @@ suite("RFL Engine") {
                     salience -10
                     no-loop
                 when
-                    $order : Order(quantity > 2, finalPrice > 0.01)
+                    $order : Order(quantity > 2 && finalPrice > 0.01)
                 then
                     update $order { finalPrice = floor($order.finalPrice) }
                 end
@@ -1695,7 +1727,7 @@ suite("RFL Engine") {
                     $c1 : Customer( status == "Gold" )
                     or
                     $c2 : Customer( $id : id )
-                    Order( customerId == $id, amount > 500.0 )
+                    Order( customerId == $id && amount > 500.0 )
                 then
                     insert PremiumCustomer { }
                 end
@@ -1730,7 +1762,7 @@ suite("RFL Engine") {
                     $c1 : Customer( status == "Gold" )
                     or
                     $c2 : Customer( $id : id )
-                    Order( customerId == $id, amount > 500.0 )
+                    Order( customerId == $id && amount > 500.0 )
                 then
                     insert PremiumCustomer { }
                 end
@@ -1771,7 +1803,7 @@ suite("RFL Engine") {
                     $c1 : Customer( status == "Gold" )
                     or
                     $c2 : Customer( $id : id )
-                    Order( customerId == $id, amount > 500.0 )
+                    Order( customerId == $id && amount > 500.0 )
                 then
                     insert PremiumCustomer { }
                 end

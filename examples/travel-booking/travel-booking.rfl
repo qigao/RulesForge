@@ -117,9 +117,9 @@ end
 rule "Flight Quote - Platinum Member"
     salience 100
     when
-        $req: TravelRequest($reqId: requestId, $origin: origin, $dest: destination, $class: cabinClass, $travelers: travelers, loyaltyTier == "platinum")
-        $flight: FlightOption(origin == $origin, destination == $dest, cabinClass == $class, seatsAvailable >= $travelers)
-        not FlightQuote(requestId == $reqId, flightId == $flight.flightId)
+        $req: TravelRequest($reqId: requestId && $origin: origin && $dest: destination && $class: cabinClass && $travelers: travelers && loyaltyTier == "platinum")
+        $flight: FlightOption(origin == $origin && destination == $dest && cabinClass == $class && seatsAvailable >= $travelers)
+        not FlightQuote(requestId == $reqId && flightId == $flight.flightId)
     then
         insert FlightQuote {
             requestId = $req.requestId,
@@ -136,9 +136,9 @@ end
 rule "Flight Quote - Gold Member"
     salience 99
     when
-        $req: TravelRequest($reqId: requestId, $origin: origin, $dest: destination, $class: cabinClass, $travelers: travelers, loyaltyTier == "gold")
-        $flight: FlightOption(origin == $origin, destination == $dest, cabinClass == $class, seatsAvailable >= $travelers)
-        not FlightQuote(requestId == $reqId, flightId == $flight.flightId)
+        $req: TravelRequest($reqId: requestId && $origin: origin && $dest: destination && $class: cabinClass && $travelers: travelers && loyaltyTier == "gold")
+        $flight: FlightOption(origin == $origin && destination == $dest && cabinClass == $class && seatsAvailable >= $travelers)
+        not FlightQuote(requestId == $reqId && flightId == $flight.flightId)
     then
         insert FlightQuote {
             requestId = $req.requestId,
@@ -155,9 +155,9 @@ end
 rule "Flight Quote - Silver Member"
     salience 98
     when
-        $req: TravelRequest($reqId: requestId, $origin: origin, $dest: destination, $class: cabinClass, $travelers: travelers, loyaltyTier == "silver")
-        $flight: FlightOption(origin == $origin, destination == $dest, cabinClass == $class, seatsAvailable >= $travelers)
-        not FlightQuote(requestId == $reqId, flightId == $flight.flightId)
+        $req: TravelRequest($reqId: requestId && $origin: origin && $dest: destination && $class: cabinClass && $travelers: travelers && loyaltyTier == "silver")
+        $flight: FlightOption(origin == $origin && destination == $dest && cabinClass == $class && seatsAvailable >= $travelers)
+        not FlightQuote(requestId == $reqId && flightId == $flight.flightId)
     then
         insert FlightQuote {
             requestId = $req.requestId,
@@ -174,9 +174,9 @@ end
 rule "Flight Quote - Standard Member"
     salience 97
     when
-        $req: TravelRequest($reqId: requestId, $origin: origin, $dest: destination, $class: cabinClass, $travelers: travelers)
-        $flight: FlightOption(origin == $origin, destination == $dest, cabinClass == $class, seatsAvailable >= $travelers)
-        not FlightQuote(requestId == $reqId, flightId == $flight.flightId)
+        $req: TravelRequest($reqId: requestId && $origin: origin && $dest: destination && $class: cabinClass && $travelers: travelers)
+        $flight: FlightOption(origin == $origin && destination == $dest && cabinClass == $class && seatsAvailable >= $travelers)
+        not FlightQuote(requestId == $reqId && flightId == $flight.flightId)
     then
         insert FlightQuote {
             requestId = $req.requestId,
@@ -193,9 +193,9 @@ end
 rule "Flight Issue - No Seats Available"
     salience 100
     when
-        $req: TravelRequest($reqId: requestId, $origin: origin, $dest: destination, $class: cabinClass, $travelers: travelers)
-        not FlightOption(origin == $origin, destination == $dest, cabinClass == $class, seatsAvailable >= $travelers)
-        not BookingIssue(requestId == $reqId, issueType == "NO_FLIGHTS")
+        $req: TravelRequest($reqId: requestId && $origin: origin && $dest: destination && $class: cabinClass && $travelers: travelers)
+        not FlightOption(origin == $origin && destination == $dest && cabinClass == $class && seatsAvailable >= $travelers)
+        not BookingIssue(requestId == $reqId && issueType == "NO_FLIGHTS")
     then
         insert BookingIssue {
             requestId = $req.requestId,
@@ -212,10 +212,10 @@ end
 rule "Hotel Quote - Platinum Member"
     salience 90
     when
-        $req: TravelRequest($reqId: requestId, $dest: destination, $stars: hotelStars, loyaltyTier == "platinum", $depDate: departureDate, $retDate: returnDate)
-        $hotel: HotelOption(destinationCity == $dest, stars >= $stars, availableRooms > 0)
+        $req: TravelRequest($reqId: requestId && $dest: destination && $stars: hotelStars && loyaltyTier == "platinum" && $depDate: departureDate && $retDate: returnDate)
+        $hotel: HotelOption(destinationCity == $dest && stars >= $stars && availableRooms > 0)
         FlightQuote(requestId == $reqId)
-        not HotelQuote(requestId == $reqId, hotelId == $hotel.hotelId)
+        not HotelQuote(requestId == $reqId && hotelId == $hotel.hotelId)
     then
         insert HotelQuote {
             requestId = $req.requestId,
@@ -233,10 +233,10 @@ end
 rule "Hotel Quote - Gold Member"
     salience 89
     when
-        $req: TravelRequest($reqId: requestId, $dest: destination, $stars: hotelStars, loyaltyTier == "gold", $depDate: departureDate, $retDate: returnDate)
-        $hotel: HotelOption(destinationCity == $dest, stars >= $stars, availableRooms > 0)
+        $req: TravelRequest($reqId: requestId && $dest: destination && $stars: hotelStars && loyaltyTier == "gold" && $depDate: departureDate && $retDate: returnDate)
+        $hotel: HotelOption(destinationCity == $dest && stars >= $stars && availableRooms > 0)
         FlightQuote(requestId == $reqId)
-        not HotelQuote(requestId == $reqId, hotelId == $hotel.hotelId)
+        not HotelQuote(requestId == $reqId && hotelId == $hotel.hotelId)
     then
         insert HotelQuote {
             requestId = $req.requestId,
@@ -254,10 +254,10 @@ end
 rule "Hotel Quote - Standard Member"
     salience 85
     when
-        $req: TravelRequest($reqId: requestId, $dest: destination, $stars: hotelStars, $depDate: departureDate, $retDate: returnDate)
-        $hotel: HotelOption(destinationCity == $dest, stars >= $stars, availableRooms > 0)
+        $req: TravelRequest($reqId: requestId && $dest: destination && $stars: hotelStars && $depDate: departureDate && $retDate: returnDate)
+        $hotel: HotelOption(destinationCity == $dest && stars >= $stars && availableRooms > 0)
         FlightQuote(requestId == $reqId)
-        not HotelQuote(requestId == $reqId, hotelId == $hotel.hotelId)
+        not HotelQuote(requestId == $reqId && hotelId == $hotel.hotelId)
     then
         insert HotelQuote {
             requestId = $req.requestId,
@@ -279,8 +279,8 @@ end
 rule "Visa Check - Required"
     salience 85
     when
-        $req: TravelRequest($reqId: requestId, $nat: nationality, $dest: destination)
-        $visa: VisaRequirement(nationality == $nat, destinationCountry == $dest, required == true)
+        $req: TravelRequest($reqId: requestId && $nat: nationality && $dest: destination)
+        $visa: VisaRequirement(nationality == $nat && destinationCountry == $dest && required == true)
         not VisaAlert(requestId == $reqId)
     then
         insert VisaAlert {
@@ -296,8 +296,8 @@ end
 rule "Visa Check - Not Required"
     salience 85
     when
-        $req: TravelRequest($reqId: requestId, $nat: nationality, $dest: destination)
-        $visa: VisaRequirement(nationality == $nat, destinationCountry == $dest, required == false)
+        $req: TravelRequest($reqId: requestId && $nat: nationality && $dest: destination)
+        $visa: VisaRequirement(nationality == $nat && destinationCountry == $dest && required == false)
         not VisaAlert(requestId == $reqId)
     then
         insert VisaAlert {
@@ -313,8 +313,8 @@ end
 rule "Visa Check - No Data"
     salience 80
     when
-        $req: TravelRequest($reqId: requestId, $nat: nationality, $dest: destination)
-        not VisaRequirement(nationality == $nat, destinationCountry == $dest)
+        $req: TravelRequest($reqId: requestId && $nat: nationality && $dest: destination)
+        not VisaRequirement(nationality == $nat && destinationCountry == $dest)
         not VisaAlert(requestId == $reqId)
     then
         insert VisaAlert {
@@ -334,7 +334,7 @@ end
 rule "Insurance Quote - Standard"
     salience 80
     when
-        $req: TravelRequest($reqId: requestId, $travelers: travelers, includeInsurance == true)
+        $req: TravelRequest($reqId: requestId && $travelers: travelers && includeInsurance == true)
         FlightQuote(requestId == $reqId)
         not InsuranceQuote(requestId == $reqId)
     then
@@ -349,7 +349,7 @@ end
 rule "Insurance Quote - Declined"
     salience 80
     when
-        $req: TravelRequest($reqId: requestId, includeInsurance == false)
+        $req: TravelRequest($reqId: requestId && includeInsurance == false)
         FlightQuote(requestId == $reqId)
         not InsuranceQuote(requestId == $reqId)
     then
@@ -368,11 +368,11 @@ end
 rule "Create Package Quote - With Points Redemption"
     salience 70
     when
-        $req: TravelRequest($reqId: requestId, loyaltyPoints >= 10000)
-        $flight: FlightQuote(requestId == $reqId, $flightTotal: totalAllTravelers, $flightPoints: pointsEarned)
-        $hotel: HotelQuote(requestId == $reqId, $hotelTotal: totalPrice, $hotelPoints: pointsEarned)
-        $insurance: InsuranceQuote(requestId == $reqId, $insuranceTotal: totalPrice)
-        $visa: VisaAlert(requestId == $reqId, $visaCost: cost)
+        $req: TravelRequest($reqId: requestId && loyaltyPoints >= 10000)
+        $flight: FlightQuote(requestId == $reqId && $flightTotal: totalAllTravelers && $flightPoints: pointsEarned)
+        $hotel: HotelQuote(requestId == $reqId && $hotelTotal: totalPrice && $hotelPoints: pointsEarned)
+        $insurance: InsuranceQuote(requestId == $reqId && $insuranceTotal: totalPrice)
+        $visa: VisaAlert(requestId == $reqId && $visaCost: cost)
         not PackageQuote(requestId == $reqId)
     then
         insert PackageQuote {
@@ -390,11 +390,11 @@ end
 rule "Create Package Quote - No Points Redemption"
     salience 69
     when
-        $req: TravelRequest($reqId: requestId, loyaltyPoints < 10000)
-        $flight: FlightQuote(requestId == $reqId, $flightTotal: totalAllTravelers, $flightPoints: pointsEarned)
-        $hotel: HotelQuote(requestId == $reqId, $hotelTotal: totalPrice, $hotelPoints: pointsEarned)
-        $insurance: InsuranceQuote(requestId == $reqId, $insuranceTotal: totalPrice)
-        $visa: VisaAlert(requestId == $reqId, $visaCost: cost)
+        $req: TravelRequest($reqId: requestId && loyaltyPoints < 10000)
+        $flight: FlightQuote(requestId == $reqId && $flightTotal: totalAllTravelers && $flightPoints: pointsEarned)
+        $hotel: HotelQuote(requestId == $reqId && $hotelTotal: totalPrice && $hotelPoints: pointsEarned)
+        $insurance: InsuranceQuote(requestId == $reqId && $insuranceTotal: totalPrice)
+        $visa: VisaAlert(requestId == $reqId && $visaCost: cost)
         not PackageQuote(requestId == $reqId)
     then
         insert PackageQuote {
@@ -416,9 +416,9 @@ end
 rule "Issue - Visa Processing Time Warning"
     salience 60
     when
-        $req: TravelRequest($reqId: requestId, $depDate: departureDate)
-        $visa: VisaAlert(requestId == $reqId, required == true, processingDays > 5)
-        not BookingIssue(requestId == $reqId, issueType == "VISA_TIME")
+        $req: TravelRequest($reqId: requestId && $depDate: departureDate)
+        $visa: VisaAlert(requestId == $reqId && required == true && processingDays > 5)
+        not BookingIssue(requestId == $reqId && issueType == "VISA_TIME")
     then
         insert BookingIssue {
             requestId = $req.requestId,
@@ -432,8 +432,8 @@ end
 rule "Issue - Insufficient Points for Redemption"
     salience 60
     when
-        $req: TravelRequest($reqId: requestId, loyaltyPoints < 10000, loyaltyPoints > 0)
-        not BookingIssue(requestId == $reqId, issueType == "LOW_POINTS")
+        $req: TravelRequest($reqId: requestId && loyaltyPoints < 10000 && loyaltyPoints > 0)
+        not BookingIssue(requestId == $reqId && issueType == "LOW_POINTS")
     then
         insert BookingIssue {
             requestId = $req.requestId,

@@ -20,7 +20,7 @@ std::unique_ptr<StatefulSession> create_test_session() {
         end
         rule "Find High Earners"
         when
-            $p : Person(age > 25, salary > 50000.0)
+            $p : Person(age > 25 && salary > 50000.0)
         then
             insert HighEarner { name = $p.name }
         end
@@ -157,7 +157,7 @@ std::unique_ptr<StatefulSession> staged_plan_session(double margin) {
         when Request() $plan: Plan(stage == "NEW")
         then update $plan { stage = "SCORED" } end
         rule "Reject" salience 600
-        when $plan: Plan(stage == "SCORED", margin < 0.0)
+        when $plan: Plan(stage == "SCORED" && margin < 0.0)
         then update $plan { stage = "REJECTED" } end
         rule "Accept" salience 500
         when $plan: Plan(stage == "SCORED")

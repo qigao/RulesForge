@@ -14,12 +14,12 @@ rule "Price only qualified ready assignments"
 salience 100
 when
     $request: PlanRequest(done == false)
-    $operation: Operation(id == $request.operation, complete == false)
-    Operation(id == $operation.predecessor, complete == true)
-    Material(operation == $operation.id, ready == true)
-    $worker: Worker(skill == $operation.skill, available == true)
-    $machine: Machine(skill == $operation.skill, available == true)
-    not AssignmentCandidate(request == $request.id, worker == $worker.id, machine == $machine.id)
+    $operation: Operation(id == $request.operation && complete == false)
+    Operation(id == $operation.predecessor && complete == true)
+    Material(operation == $operation.id && ready == true)
+    $worker: Worker(skill == $operation.skill && available == true)
+    $machine: Machine(skill == $operation.skill && available == true)
+    not AssignmentCandidate(request == $request.id && worker == $worker.id && machine == $machine.id)
 then
     call "routing.estimate"($operation.hours, $machine.speed, $worker.hourlyCost, $machine.hourlyCost) into $estimate
     insert AssignmentCandidate { request = $request.id, worker = $worker.id, machine = $machine.id,
@@ -29,8 +29,8 @@ rule "Choose a qualified assignment"
 when
     $request: PlanRequest(done == false)
     $best: AssignmentCandidate(request == $request.id)
-    not AssignmentCandidate(request == $request.id, cost < $best.cost)
-    not AssignmentCandidate(request == $request.id, cost == $best.cost, rank < $best.rank)
+    not AssignmentCandidate(request == $request.id && cost < $best.cost)
+    not AssignmentCandidate(request == $request.id && cost == $best.cost && rank < $best.rank)
 then
     insert Decision { id = $request.id, action = "ASSIGN", reason = "qualified-minimum-cost", target = $best.machine, metric = $best.cost }
     update $request { done = true }

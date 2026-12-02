@@ -67,10 +67,10 @@ end
 rule "Signal - Large Transaction Amount"
     salience 100
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $amt: amount) from entry-point "transaction-stream"
-        $profile: AccountProfile(accountId == $acct, avgTransactionAmount > 0)
+        $txn: Transaction($id: transactionId && $acct: accountId && $amt: amount) from entry-point "transaction-stream"
+        $profile: AccountProfile(accountId == $acct && avgTransactionAmount > 0)
         eval($amt > $profile.avgTransactionAmount * 3)
-        not FraudSignal(transactionId == $id, signalType == "LARGE_AMOUNT")
+        not FraudSignal(transactionId == $id && signalType == "LARGE_AMOUNT")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -85,8 +85,8 @@ end
 rule "Signal - Very Large Transaction"
     salience 100
     when
-        $txn: Transaction($id: transactionId, amount > 5000) from entry-point "transaction-stream"
-        not FraudSignal(transactionId == $id, signalType == "VERY_LARGE_AMOUNT")
+        $txn: Transaction($id: transactionId && amount > 5000) from entry-point "transaction-stream"
+        not FraudSignal(transactionId == $id && signalType == "VERY_LARGE_AMOUNT")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -101,9 +101,9 @@ end
 rule "Signal - Round Amount Suspicious"
     salience 100
     when
-        $txn: Transaction($id: transactionId, $amt: amount) from entry-point "transaction-stream"
+        $txn: Transaction($id: transactionId && $amt: amount) from entry-point "transaction-stream"
         eval($amt >= 100 && $amt == floor($amt) && ($amt / 100) == floor($amt / 100))
-        not FraudSignal(transactionId == $id, signalType == "ROUND_AMOUNT")
+        not FraudSignal(transactionId == $id && signalType == "ROUND_AMOUNT")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -118,8 +118,8 @@ end
 rule "Signal - Just Under Reporting Threshold"
     salience 100
     when
-        $txn: Transaction($id: transactionId, amount >= 9000, amount < 10000) from entry-point "transaction-stream"
-        not FraudSignal(transactionId == $id, signalType == "STRUCTURING")
+        $txn: Transaction($id: transactionId && amount >= 9000 && amount < 10000) from entry-point "transaction-stream"
+        not FraudSignal(transactionId == $id && signalType == "STRUCTURING")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -138,9 +138,9 @@ end
 rule "Signal - High Risk Country"
     salience 95
     when
-        $txn: Transaction($id: transactionId, $country: merchantCountry) from entry-point "transaction-stream"
+        $txn: Transaction($id: transactionId && $country: merchantCountry) from entry-point "transaction-stream"
         HighRiskCountry(countryCode == $country)
-        not FraudSignal(transactionId == $id, signalType == "HIGH_RISK_COUNTRY")
+        not FraudSignal(transactionId == $id && signalType == "HIGH_RISK_COUNTRY")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -155,9 +155,9 @@ end
 rule "Signal - New Country"
     salience 95
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $country: merchantCountry) from entry-point "transaction-stream"
-        $profile: AccountProfile(accountId == $acct, primaryCountry != $country)
-        not FraudSignal(transactionId == $id, signalType == "NEW_COUNTRY")
+        $txn: Transaction($id: transactionId && $acct: accountId && $country: merchantCountry) from entry-point "transaction-stream"
+        $profile: AccountProfile(accountId == $acct && primaryCountry != $country)
+        not FraudSignal(transactionId == $id && signalType == "NEW_COUNTRY")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -172,14 +172,14 @@ end
 rule "Signal - Impossible Travel"
     salience 95
     when
-        $txn: Transaction($id: transactionId,
-                          $acct: accountId,
-                          $ts: timestamp,
-                          $lat: latitude,
+        $txn: Transaction($id: transactionId &&
+                          $acct: accountId &&
+                          $ts: timestamp &&
+                          $lat: latitude &&
                           $lon: longitude) from entry-point "transaction-stream"
-        AccountProfile(accountId == $acct,
-                       $prevTs: lastTransactionTime,
-                       $prevLat: lastKnownLatitude,
+        AccountProfile(accountId == $acct &&
+                       $prevTs: lastTransactionTime &&
+                       $prevLat: lastKnownLatitude &&
                        $prevLon: lastKnownLongitude)
         eval($ts >= $prevTs && ($ts - $prevTs) <= 3600000)
         eval(3959 * acos(
@@ -193,7 +193,7 @@ rule "Signal - Impossible Travel"
                 1
             )
         ) > 500)
-        not FraudSignal(transactionId == $id, signalType == "IMPOSSIBLE_TRAVEL")
+        not FraudSignal(transactionId == $id && signalType == "IMPOSSIBLE_TRAVEL")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -213,17 +213,17 @@ end
 rule "Signal - Rapid Fire Transactions"
     salience 90
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
         $count: Number(intValue >= 5) from accumulate(
             Transaction(
-                accountId == $acct,
-                transactionId != $id,
-                timestamp > ($ts - 60000),
+                accountId == $acct &&
+                transactionId != $id &&
+                timestamp > ($ts - 60000) &&
                 timestamp < $ts
             ) from entry-point "transaction-stream",
             count()
         )
-        not FraudSignal(transactionId == $id, signalType == "RAPID_FIRE")
+        not FraudSignal(transactionId == $id && signalType == "RAPID_FIRE")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -238,17 +238,17 @@ end
 rule "Signal - High Frequency"
     salience 90
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
         $count: Number(intValue >= 10) from accumulate(
             Transaction(
-                accountId == $acct,
-                transactionId != $id,
-                timestamp > ($ts - 600000),
+                accountId == $acct &&
+                transactionId != $id &&
+                timestamp > ($ts - 600000) &&
                 timestamp < $ts
             ) from entry-point "transaction-stream",
             count()
         )
-        not FraudSignal(transactionId == $id, signalType == "HIGH_FREQUENCY")
+        not FraudSignal(transactionId == $id && signalType == "HIGH_FREQUENCY")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -263,18 +263,18 @@ end
 rule "Signal - ATM Hammering"
     salience 90
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp, channel == "atm") from entry-point "transaction-stream"
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp && channel == "atm") from entry-point "transaction-stream"
         $count: Number(intValue >= 3) from accumulate(
             Transaction(
-                accountId == $acct,
-                transactionId != $id,
-                channel == "atm",
-                timestamp > ($ts - 1800000),
+                accountId == $acct &&
+                transactionId != $id &&
+                channel == "atm" &&
+                timestamp > ($ts - 1800000) &&
                 timestamp < $ts
             ) from entry-point "transaction-stream",
             count()
         )
-        not FraudSignal(transactionId == $id, signalType == "ATM_HAMMERING")
+        not FraudSignal(transactionId == $id && signalType == "ATM_HAMMERING")
     then
         insert FraudSignal {
             transactionId = $txn.transactionId,
@@ -293,9 +293,9 @@ end
 rule "Create Alert - Critical Risk"
     salience 80
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
         $totalScore: Number(intValue > 100) from accumulate(
-            FraudSignal(transactionId == $id, $score: score),
+            FraudSignal(transactionId == $id && $score: score),
             sum($score)
         )
         not FraudAlert(transactionId == $id)
@@ -314,9 +314,9 @@ end
 rule "Create Alert - Very High Risk"
     salience 79
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
-        $totalScore: Number(intValue > 75, intValue <= 100) from accumulate(
-            FraudSignal(transactionId == $id, $score: score),
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
+        $totalScore: Number(intValue > 75 && intValue <= 100) from accumulate(
+            FraudSignal(transactionId == $id && $score: score),
             sum($score)
         )
         not FraudAlert(transactionId == $id)
@@ -335,9 +335,9 @@ end
 rule "Create Alert - High Risk"
     salience 78
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
-        $totalScore: Number(intValue > 50, intValue <= 75) from accumulate(
-            FraudSignal(transactionId == $id, $score: score),
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
+        $totalScore: Number(intValue > 50 && intValue <= 75) from accumulate(
+            FraudSignal(transactionId == $id && $score: score),
             sum($score)
         )
         not FraudAlert(transactionId == $id)
@@ -356,9 +356,9 @@ end
 rule "Create Alert - Medium Risk"
     salience 77
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
-        $totalScore: Number(intValue > 25, intValue <= 50) from accumulate(
-            FraudSignal(transactionId == $id, $score: score),
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
+        $totalScore: Number(intValue > 25 && intValue <= 50) from accumulate(
+            FraudSignal(transactionId == $id && $score: score),
             sum($score)
         )
         not FraudAlert(transactionId == $id)
@@ -377,9 +377,9 @@ end
 rule "Create Alert - Low Risk"
     salience 76
     when
-        $txn: Transaction($id: transactionId, $acct: accountId, $ts: timestamp) from entry-point "transaction-stream"
-        $totalScore: Number(intValue > 0, intValue <= 25) from accumulate(
-            FraudSignal(transactionId == $id, $score: score),
+        $txn: Transaction($id: transactionId && $acct: accountId && $ts: timestamp) from entry-point "transaction-stream"
+        $totalScore: Number(intValue > 0 && intValue <= 25) from accumulate(
+            FraudSignal(transactionId == $id && $score: score),
             sum($score)
         )
         not FraudAlert(transactionId == $id)

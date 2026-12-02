@@ -50,10 +50,7 @@ std::string scalar::decode_string(std::string_view token) {
 
 namespace {
 
-// Adapt already-tokenized RFL to the scalar token vocabulary. The current
-// relational grammar still uses signed numeric tokens. Normalize these into
-// unary/binary minus plus magnitude here until its grammar migration; do not
-// scan or reconstruct expression source.
+// Adapt already-tokenized RFL to the scalar token vocabulary.
 class RflScalarReader {
 public:
     RflScalarReader(std::span<RflToken const> tokens, size_t& position)
@@ -62,21 +59,11 @@ public:
     Token next() {
         position_ = cursor_;
         auto const& raw = tokens_[cursor_];
-        if (signed_tail_) {
-            signed_tail_ = false;
-            ++cursor_;
-            return {Lexeme::Number, raw.text.substr(1)};
-        }
         if (raw.type == TokenType::TK_EOF) return {Lexeme::End, {}};
         // Charge raw expression tokens, not unrelated tokens later in the rule.
         if (raw.text.size() > Descriptor::max_source_bytes - bytes_)
             throw std::length_error("Scalar expression source limit exceeded");
         bytes_ += raw.text.size();
-        if ((raw.type == TokenType::TK_INTEGER || raw.type == TokenType::TK_DOUBLE)
-            && raw.text.starts_with("-")) {
-            signed_tail_ = true;
-            return {Lexeme::Minus, raw.text.substr(0, 1)};
-        }
         ++cursor_;
         auto emit = [&](Lexeme kind) { return Token{kind, raw.text, raw.line, raw.column}; };
         switch (raw.type) {
@@ -92,8 +79,7 @@ public:
             case TokenType::TK_STAR: return emit(Lexeme::Star);
             case TokenType::TK_SLASH: return emit(Lexeme::Slash);
             case TokenType::TK_BANG: return emit(Lexeme::Not);
-            case TokenType::TK_AND_AND:
-                return emit(raw.text == "&&" ? Lexeme::And : Lexeme::Identifier);
+            case TokenType::TK_AND_AND: return emit(Lexeme::And);
             case TokenType::TK_OR_OR: return emit(Lexeme::Or);
             case TokenType::TK_EQ: return emit(Lexeme::EQ);
             case TokenType::TK_NE: return emit(Lexeme::NE);
@@ -121,7 +107,6 @@ private:
     std::span<RflToken const> tokens_;
     size_t& position_;
     size_t cursor_ = 0, bytes_ = 0;
-    bool signed_tail_ = false;
 };
 
 template<class Reader>
@@ -272,14 +257,14 @@ class Parser {
         auto name = first.text;
         next();
         if constexpr (std::is_same_v<Reader, RflScalarReader>) {
-            if (scope_ == Descriptor::Scope::Lexical && token_.kind == Lexeme::Dot)
+            if (scope_ != Descriptor::Scope::CandidateFields && token_.kind == Lexeme::Dot)
                 return enum_member(first);
         }
         if (name == "true") return literal(true);
         if (name == "false") return literal(false);
-        if (name == "nil" || name == "null") return literal(NilValue{});
+        if (name == "nil") return literal(NilValue{});
         if (name == "pi") return literal(3.14159265358979323846);
-        if (scope_ == Descriptor::Scope::CandidateFields && token_.kind != Lexeme::Open)
+        if (scope_ != Descriptor::Scope::Lexical && token_.kind != Lexeme::Open)
             return variable(name, false);
         if constexpr (std::is_same_v<Reader, RflScalarReader>) {
             if (token_.kind != Lexeme::Open)

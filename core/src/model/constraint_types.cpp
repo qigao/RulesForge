@@ -34,6 +34,7 @@ ParsedConstraint::ParsedConstraint(ParsedConstraint const& other)
       field_binding_id(other.field_binding_id),
       left_field(other.left_field),
       op(other.op),
+      negated(other.negated),
       right_literal(other.right_literal),
       right_enum_member(other.right_enum_member),
       right_bound_field(other.right_bound_field),
@@ -51,6 +52,7 @@ ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
         field_binding_id = other.field_binding_id;
         left_field = other.left_field;
         op = other.op;
+        negated = other.negated;
         right_literal = other.right_literal;
         right_enum_member = other.right_enum_member;
         right_bound_field = other.right_bound_field;
@@ -65,7 +67,7 @@ ParsedConstraint& ParsedConstraint::operator=(ParsedConstraint const& other) {
 
 // Added equality operator
 bool ParsedConstraint::operator==(ParsedConstraint const& other) const {
-    if (op != other.op) return false;
+    if (op != other.op || negated != other.negated) return false;
     if (left_field != other.left_field) return false;
     if (field_binding != other.field_binding) return false;
     if (right_literal != other.right_literal) return false;
@@ -98,6 +100,7 @@ bool ParsedConstraint::operator==(ParsedConstraint const& other) const {
 // --- Implementation for constraint_to_string ---
 std::string constraint_to_string(ParsedConstraint const& c) {
     std::ostringstream oss;
+    if (c.negated) oss << "!";
     if (c.temporal_constraint) {
         auto const& tc = *c.temporal_constraint;
         oss << "temporal " << tc.lhs_field << " " << temporal_op_str(tc.op) << " "

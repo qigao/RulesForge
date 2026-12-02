@@ -127,7 +127,7 @@ suite("Semantic Analysis") {
             enum Status Pending, Paid end
             declare Order status: catalog.Status history: List<Status> end
             rule "Paid order" when
-                Order(status == Status.Paid, history contains catalog.Status.Paid)
+                Order(status == Status.Paid && history contains catalog.Status.Paid)
             then halt end
         )");
         check(result.success);
@@ -201,7 +201,7 @@ suite("Semantic Analysis") {
         auto valid = run_semantic_analysis(declarations + R"(
             rule "Valid" when
                 $probe: Probe()
-                Order(routes contains $probe.route, routes[0]["west"][0] == Status.Paid)
+                Order(routes contains $probe.route && routes[0]["west"][0] == Status.Paid)
             then halt end
         )");
         check(valid.success);
@@ -296,10 +296,10 @@ suite("Semantic Analysis") {
                 "Bag(lookup containsKey 7)",
                 "Bag(names containsKey \"a\")",
                 "Bag(lookup contains \"a\")",
-                "$b: Bag() Probe(amount memberOf $b.names)",
-                "$p: Probe() Bag(counts not contains $p.label)",
-                "$p: Probe() Bag(lookup not containsKey $p.amount)",
-                "$p: Probe() Probe(label memberOf $p.label)"
+                "$b: Bag() Probe($b.names contains amount)",
+                "$p: Probe() Bag(!(counts contains $p.label))",
+                "$p: Probe() Bag(!(lookup containsKey $p.amount))",
+                "$p: Probe() Probe($p.label contains label)"
             }) {
             auto result = run_semantic_analysis(declarations +
                 "rule \"Invalid\" when " + condition + " then halt end");
@@ -315,10 +315,10 @@ suite("Semantic Analysis") {
             declare Bag names: List<String> counts: Set<int> lookup: Map<String, int> end
             declare Probe label: String amount: int end
             rule "Valid" when
-                $b: Bag(names contains "a", counts contains (1 + 2),
+                $b: Bag(names contains "a" && counts contains (1 + 2) &&
                         lookup containsKey "a")
-                $p: Probe(label memberOf $b.names, amount not memberOf $b.counts)
-                Bag(names not contains $p.label, lookup not containsKey $p.label)
+                $p: Probe($b.names contains label && !($b.counts contains amount))
+                Bag(!(names contains $p.label) && !(lookup containsKey $p.label))
             then halt end
         )");
         check(result.success);
@@ -368,9 +368,9 @@ suite("Semantic Analysis") {
         auto result = run_semantic_analysis(R"(
             declare Event label: String flags: UInt64 timestamp: long labelSize: int end
             rule "Valid" when
-                $e: Event(label matches "a.*", has_flag(flags, 2))
-                Event(label contains $e.label, label lengthIs $e.labelSize,
-                      has_flag(flags, $e.flags), timestamp after $e.timestamp,
+                $e: Event(label matches "a.*" && has_flag(flags, 2))
+                Event(label contains $e.label && label lengthIs $e.labelSize &&
+                      has_flag(flags, $e.flags) && timestamp after $e.timestamp &&
                       within 1s of $e)
             then halt end
         )");
@@ -411,8 +411,8 @@ suite("Semantic Analysis") {
         auto result = run_semantic_analysis(R"(
             declare Item amount: long rate: double label: String active: boolean payload: Object end
             rule "Valid" when
-                $i: Item(amount in (1, 2), label >= "a", active == true)
-                Item(rate > $i.amount + 1, label == null)
+                $i: Item(amount in (1, 2) && label >= "a" && active == true)
+                Item(rate > $i.amount + 1 && label == null)
                 eval($i.amount < $i.rate && $i.label != "none")
                 eval($i.payload > 0)
             then
@@ -508,7 +508,7 @@ suite("Semantic Analysis") {
         auto result = run_semantic_analysis(R"(
             declare Item amount: long rate: double payload: Object end
             rule "Numeric" when
-                $i: Item($amount: amount, rate > $amount / 2)
+                $i: Item($amount: amount && rate > $amount / 2)
                 eval(sqrt($i.rate) + $amount > 0)
                 eval($i.payload + 1 > 0)
                 $total: Number() from accumulate(Item($local: amount), sum($local * 2))
@@ -523,8 +523,8 @@ suite("Semantic Analysis") {
             declare Event timestamp: long other: long end
             rule "Operands" when
                 $a: Event($stamp: timestamp)
-                $b: Event(timestamp == $stamp,
-                          timestamp after $a.other,
+                $b: Event(timestamp == $stamp &&
+                          timestamp after $a.other &&
                           other == $b.timestamp + $stamp)
                 eval(native.inspect($stamp, $b.other + $stamp))
                 $total: Number() from accumulate(
@@ -825,7 +825,7 @@ suite("Semantic Analysis") {
         it("detects duplicate inline binding name") {
             expect_one_error(R"(
                 declare Person name:String end
-                rule "x" when Person($n: name, $n: name) then end
+                rule "x" when Person($n: name && $n: name) then end
             )", "duplicate inline binding '$n' is declared");
         }
 

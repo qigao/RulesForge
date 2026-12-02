@@ -22,7 +22,7 @@ std::unique_ptr<StatefulSession> create_tracing_session() {
         rule "Classify Adults"
         salience 10
         when
-            $p : Person(age >= 18, age < 65, status == "Active")
+            $p : Person(age >= 18 && age < 65 && status == "Active")
         then
             insert Adult { name = $p.name }
         end
@@ -30,7 +30,7 @@ std::unique_ptr<StatefulSession> create_tracing_session() {
         rule "Classify Seniors"
         salience 5
         when
-            $p : Person(age >= 65, status == "Active")
+            $p : Person(age >= 65 && status == "Active")
         then
             insert Senior { name = $p.name, age = $p.age }
         end

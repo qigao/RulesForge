@@ -185,9 +185,9 @@ suite("Accumulate result constraints") {
     input(*session);
     check_equal(matches(*session), size_t{1});
   }
-  it("applies IN and NOT IN literals to source facts when they are modified") {
+  it("applies membership and negated membership to source facts when they are modified") {
     for (bool negate : {false, true}) {
-      auto kb = compile(std::string("Input(value ") + (negate ? "not in" : "in") + " (2, 3))");
+      auto kb = compile(negate ? "Input(!(value in (2, 3)))" : "Input(value in (2, 3))");
       auto session = kb->create_session();
       auto fact = input(*session);
       check_equal(matches(*session), negate ? size_t{1} : size_t{0});

@@ -50,7 +50,7 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
             if (join.left_field.find('.') != std::string::npos || join.left_field.find('[') != std::string::npos) {
                 join.cached_left_field_path = parse_field_path(join.left_field);
             }
-            if (!left_hash_key_ && join.op == CompareOp::EQ &&
+            if (!left_hash_key_ && !join.negated && join.op == CompareOp::EQ &&
                 join.right_bound_field && join.right_bound_field->declaration_id &&
                 !join.right_arith_program) {
                 left_hash_key_ = lower_lhs_field(*join.right_bound_field, binding_layout_);
@@ -60,7 +60,7 @@ BetaConditionNode::BetaConditionNode(NodeKind k, std::vector<ParsedConstraint> c
         pure_single_eq_hash_ =
             left_hash_key_.has_value()
             && join_constraints.size() == 1
-            && join_constraints[0].op == CompareOp::EQ
+            && !join_constraints[0].negated && join_constraints[0].op == CompareOp::EQ
             && !join_constraints[0].right_arith_program
             && !join_constraints[0].temporal_constraint.has_value();
     }

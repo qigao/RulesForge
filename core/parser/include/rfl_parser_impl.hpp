@@ -39,7 +39,6 @@ struct RflParserContext {
   ParsedQuery current_query;
 
   // Pending annotations — moved to current_rule or current_decl on reduction
-  std::map<std::string, std::string> pending_annotations;
 
   // Signals the driver to stop feeding tokens after a fatal parser error.
   bool failed = false;

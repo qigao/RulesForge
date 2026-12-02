@@ -135,7 +135,7 @@ inline std::string_view compare_op_str(CompareOp op) {
 /**
  * @brief Temporal operators as enum
  */
-enum class TemporalOp : uint8_t { None, After, Before, Within, Coincides, During };
+enum class TemporalOp : uint8_t { None, After, Before, Within, Coincides };
 
 TemporalOp parse_temporal_op(std::string_view s);
 
@@ -151,8 +151,6 @@ inline char const *temporal_op_str(TemporalOp op) {
     return "within";
   case TemporalOp::Coincides:
     return "coincides";
-  case TemporalOp::During:
-    return "during";
   }
   return "";
 }
@@ -174,6 +172,7 @@ struct ParsedConstraint {
   std::string left_field;
   std::vector<PathSegment> cached_left_field_path; // Optimization: parsed path
   CompareOp op = CompareOp::None;
+  bool negated = false;
   std::optional<ConstraintValue> right_literal;
   std::optional<rulesforge::EnumMemberReference> right_enum_member;
   std::optional<rulesforge::ScalarReference> right_bound_field;

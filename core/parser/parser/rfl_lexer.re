@@ -37,8 +37,6 @@ std::optional<RflToken> RflLexer::skip_whitespace_and_comments() {
             "\n"      { line_++; line_start_ = cursor_; continue; }
 
             "//" [^\n\x00]* { continue; }
-            "--" [^\n\x00]* { continue; }
-            "#"  [^\n\x00]* { continue; }
 
             "/*" {
                 auto const start_line = line_;
@@ -102,13 +100,13 @@ RflToken RflLexer::scan_normal() {
         "end" { return make_token(TokenType::TK_END, tok_); }
         "salience" { return make_token(TokenType::TK_SALIENCE, tok_); }
         "from" { return make_token(TokenType::TK_FROM, tok_); }
-        [nN][oO][tT] { return make_token(TokenType::TK_NOT, tok_); }
-        [eE][xX][iI][sS][tT][sS] { return make_token(TokenType::TK_EXISTS, tok_); }
+        "not" { return make_token(TokenType::TK_NOT, tok_); }
+        "exists" { return make_token(TokenType::TK_EXISTS, tok_); }
         "collect" { return make_token(TokenType::TK_COLLECT, tok_); }
         "accumulate" { return make_token(TokenType::TK_ACCUMULATE, tok_); }
-        [fF][oO][rR][aA][lL][lL] { return make_token(TokenType::TK_FORALL, tok_); }
+        "forall" { return make_token(TokenType::TK_FORALL, tok_); }
         "eval" { return make_token(TokenType::TK_EVAL, tok_); }
-        [iI][nN] { return make_token(TokenType::TK_IN, tok_); }
+        "in" { return make_token(TokenType::TK_IN, tok_); }
         "declare" { return make_token(TokenType::TK_DECLARE, tok_); }
         "enum" { return make_token(TokenType::TK_ENUM, tok_); }
         "query" { return make_token(TokenType::TK_QUERY, tok_); }
@@ -116,10 +114,10 @@ RflToken RflLexer::scan_normal() {
         "into" { return make_token(TokenType::TK_INTO, tok_); }
         "package" { return make_token(TokenType::TK_PACKAGE, tok_); }
         "import" { return make_token(TokenType::TK_IMPORT, tok_); }
-        [oO][rR] { return make_token(TokenType::TK_OR, tok_); }
+        "or" { return make_token(TokenType::TK_OR, tok_); }
         "nil" { return make_token(TokenType::TK_NIL, tok_); }
-        [tT][rR][uU][eE] { return make_token(TokenType::TK_TRUE, tok_); }
-        [fF][aA][lL][sS][eE] { return make_token(TokenType::TK_FALSE, tok_); }
+        "true" { return make_token(TokenType::TK_TRUE, tok_); }
+        "false" { return make_token(TokenType::TK_FALSE, tok_); }
         "this" { return make_token(TokenType::TK_THIS, tok_); }
         "unnest" { return make_token(TokenType::TK_UNNEST, tok_); }
         "binary" { return make_token(TokenType::TK_BINARY, tok_); }
@@ -127,15 +125,13 @@ RflToken RflLexer::scan_normal() {
         "enabled" { return make_token(TokenType::TK_ENABLED, tok_); }
 
         // --- Word operators ---
-        [aA][nN][dD] { return make_token(TokenType::TK_AND_AND, tok_); }
-        [sS][tT][aA][rR][tT][sS][wW][iI][tT][hH] { return make_token(TokenType::TK_STARTS_WITH, tok_); }
-        [eE][nN][dD][sS][wW][iI][tT][hH] { return make_token(TokenType::TK_ENDS_WITH, tok_); }
-        [lL][eE][nN][gG][tT][hH][iI][sS] { return make_token(TokenType::TK_LENGTH_IS, tok_); }
-        [cC][oO][nN][tT][aA][iI][nN][sS] { return make_token(TokenType::TK_CONTAINS, tok_); }
-        [cC][oO][nN][tT][aA][iI][nN][sS][kK][eE][yY] { return make_token(TokenType::TK_CONTAINS_KEY, tok_); }
+        "startsWith" { return make_token(TokenType::TK_STARTS_WITH, tok_); }
+        "endsWith" { return make_token(TokenType::TK_ENDS_WITH, tok_); }
+        "lengthIs" { return make_token(TokenType::TK_LENGTH_IS, tok_); }
+        "contains" { return make_token(TokenType::TK_CONTAINS, tok_); }
+        "containsKey" { return make_token(TokenType::TK_CONTAINS_KEY, tok_); }
         "has_flag" { return make_token(TokenType::TK_HAS_FLAG, tok_); }
-        [mM][aA][tT][cC][hH][eE][sS] { return make_token(TokenType::TK_MATCHES, tok_); }
-        [mM][eE][mM][bB][eE][rR][oO][fF] { return make_token(TokenType::TK_MEMBER_OF, tok_); }
+        "matches" { return make_token(TokenType::TK_MATCHES, tok_); }
 
         // --- Temporal keywords ---
         "after" { return make_token(TokenType::TK_AFTER, tok_); }
@@ -143,7 +139,6 @@ RflToken RflLexer::scan_normal() {
         "within" { return make_token(TokenType::TK_WITHIN, tok_); }
         "of" { return make_token(TokenType::TK_OF, tok_); }
         "coincides" { return make_token(TokenType::TK_COINCIDES, tok_); }
-        "during" { return make_token(TokenType::TK_DURING, tok_); }
 
         // --- Window Keywords ---
         "over" { return make_token(TokenType::TK_OVER, tok_); }
@@ -158,12 +153,11 @@ RflToken RflLexer::scan_normal() {
         [0-9]+ "h"  { return make_token(TokenType::TK_DURATION, tok_); }
 
         // --- Numeric literals ---
-        "-"? (([0-9]+ "." [0-9]* | "." [0-9]+) ([eE] [+-]? [0-9]+)? | [0-9]+ [eE] [+-]? [0-9]+) { return make_token(TokenType::TK_DOUBLE, tok_); }
-        "-"? [0-9]+            { return make_token(TokenType::TK_INTEGER, tok_); }
+        (([0-9]+ "." [0-9]* | "." [0-9]+) ([eE] [+-]? [0-9]+)? | [0-9]+ [eE] [+-]? [0-9]+) { return make_token(TokenType::TK_DOUBLE, tok_); }
+        [0-9]+            { return make_token(TokenType::TK_INTEGER, tok_); }
 
         // --- String literals ---
         ["] ([^"\x00\\] | [\\] .)* ["] { return make_token(TokenType::TK_STRING, tok_); }
-        ['] ([^'\x00\\] | [\\] .)* ['] { return make_token(TokenType::TK_STRING, tok_); }
 
         // --- Variable ($identifier) ---
         "$" [a-zA-Z_] [a-zA-Z0-9_]* { return make_token(TokenType::TK_VARIABLE, tok_); }
@@ -178,7 +172,6 @@ RflToken RflLexer::scan_normal() {
         ">=" { return make_token(TokenType::TK_GE, tok_); }
         "&&" { return make_token(TokenType::TK_AND_AND, tok_); }
         "||" { return make_token(TokenType::TK_OR_OR, tok_); }
-        ":=" { return make_token(TokenType::TK_COLON_EQ, tok_); }
         "?." { return make_token(TokenType::TK_OPTIONAL_DOT, tok_); }
         ".*" { return make_token(TokenType::TK_DOTSTAR, tok_); }
 
@@ -205,7 +198,6 @@ RflToken RflLexer::scan_normal() {
         ":"  { return make_token(TokenType::TK_COLON, tok_); }
         ","  { return make_token(TokenType::TK_COMMA, tok_); }
         "."  { return make_token(TokenType::TK_DOT, tok_); }
-        "@"  { return make_token(TokenType::TK_AT, tok_); }
 
         // --- EOF ---
         $    { return make_token(TokenType::TK_EOF, tok_); }

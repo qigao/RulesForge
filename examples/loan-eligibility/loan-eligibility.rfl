@@ -73,7 +73,7 @@ end
 rule "Credit Category - Good"
     salience 100
     when
-        $app: LoanApplication(creditScore >= 700, creditScore < 750)
+        $app: LoanApplication(creditScore >= 700 && creditScore < 750)
         not CreditCategory(applicationId == $app.applicantId)
     then
         insert CreditCategory {
@@ -86,7 +86,7 @@ end
 rule "Credit Category - Fair"
     salience 100
     when
-        $app: LoanApplication(creditScore >= 650, creditScore < 700)
+        $app: LoanApplication(creditScore >= 650 && creditScore < 700)
         not CreditCategory(applicationId == $app.applicantId)
     then
         insert CreditCategory {
@@ -99,7 +99,7 @@ end
 rule "Credit Category - Poor"
     salience 100
     when
-        $app: LoanApplication(creditScore >= 550, creditScore < 650)
+        $app: LoanApplication(creditScore >= 550 && creditScore < 650)
         not CreditCategory(applicationId == $app.applicantId)
     then
         insert CreditCategory {
@@ -129,8 +129,8 @@ end
 rule "Risk Assessment - Low Risk"
     salience 90
     when
-        $app: LoanApplication($id: applicantId, employmentType == "full-time", employmentYears >= 2)
-        $credit: CreditCategory(applicationId == $id, category in ("Excellent", "Good"))
+        $app: LoanApplication($id: applicantId && employmentType == "full-time" && employmentYears >= 2)
+        $credit: CreditCategory(applicationId == $id && category in ("Excellent", "Good"))
         eval($app.monthlyDebt / ($app.annualIncome / 12) * 100 < 30)
         not RiskAssessment(applicationId == $id)
     then
@@ -147,7 +147,7 @@ rule "Risk Assessment - Medium Risk"
     salience 89
     when
         $app: LoanApplication($id: applicantId)
-        $credit: CreditCategory(applicationId == $id, category in ("Excellent", "Good", "Fair"))
+        $credit: CreditCategory(applicationId == $id && category in ("Excellent", "Good", "Fair"))
         eval($app.monthlyDebt / ($app.annualIncome / 12) * 100 >= 30)
         eval($app.monthlyDebt / ($app.annualIncome / 12) * 100 <= 43)
         not RiskAssessment(applicationId == $id)
@@ -165,7 +165,7 @@ rule "Risk Assessment - High Risk"
     salience 88
     when
         $app: LoanApplication($id: applicantId)
-        $credit: CreditCategory(applicationId == $id, category == "Poor")
+        $credit: CreditCategory(applicationId == $id && category == "Poor")
         not RiskAssessment(applicationId == $id)
     then
         insert RiskAssessment {
@@ -181,7 +181,7 @@ rule "Risk Assessment - Very High Risk"
     salience 87
     when
         $app: LoanApplication($id: applicantId)
-        $credit: CreditCategory(applicationId == $id, category == "Very Poor")
+        $credit: CreditCategory(applicationId == $id && category == "Very Poor")
         not RiskAssessment(applicationId == $id)
     then
         insert RiskAssessment {
@@ -217,7 +217,7 @@ end
 rule "Reject - Credit Score Too Low"
     salience 85
     when
-        $app: LoanApplication($id: applicantId, creditScore < 500)
+        $app: LoanApplication($id: applicantId && creditScore < 500)
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -232,7 +232,7 @@ rule "Reject - DTI Too High"
     salience 85
     when
         $app: LoanApplication($id: applicantId)
-        $risk: RiskAssessment(applicationId == $id, debtToIncomeRatio > 50)
+        $risk: RiskAssessment(applicationId == $id && debtToIncomeRatio > 50)
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -246,7 +246,7 @@ end
 rule "Reject - Unemployed Without Collateral"
     salience 85
     when
-        $app: LoanApplication($id: applicantId, employmentType == "unemployed", hasCollateral == false)
+        $app: LoanApplication($id: applicantId && employmentType == "unemployed" && hasCollateral == false)
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -260,7 +260,7 @@ end
 rule "Reject - Insufficient Income"
     salience 85
     when
-        $app: LoanApplication($id: applicantId, annualIncome < 20000)
+        $app: LoanApplication($id: applicantId && annualIncome < 20000)
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -299,9 +299,9 @@ end
 rule "Approve - Low Risk Application"
     salience 70
     when
-        $app: LoanApplication($id: applicantId, existingCustomer == true)
-        $credit: CreditCategory(applicationId == $id, category == "Excellent")
-        $risk: RiskAssessment(applicationId == $id, riskLevel == "Low")
+        $app: LoanApplication($id: applicantId && existingCustomer == true)
+        $credit: CreditCategory(applicationId == $id && category == "Excellent")
+        $risk: RiskAssessment(applicationId == $id && riskLevel == "Low")
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -318,9 +318,9 @@ end
 rule "Approve - Low Risk New Customer"
     salience 70
     when
-        $app: LoanApplication($id: applicantId, existingCustomer == false)
-        $credit: CreditCategory(applicationId == $id, category == "Excellent")
-        $risk: RiskAssessment(applicationId == $id, riskLevel == "Low")
+        $app: LoanApplication($id: applicantId && existingCustomer == false)
+        $credit: CreditCategory(applicationId == $id && category == "Excellent")
+        $risk: RiskAssessment(applicationId == $id && riskLevel == "Low")
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -338,8 +338,8 @@ rule "Approve - Low Risk Good Credit"
     salience 69
     when
         $app: LoanApplication($id: applicantId)
-        $credit: CreditCategory(applicationId == $id, category == "Good")
-        $risk: RiskAssessment(applicationId == $id, riskLevel == "Low")
+        $credit: CreditCategory(applicationId == $id && category == "Good")
+        $risk: RiskAssessment(applicationId == $id && riskLevel == "Low")
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -357,8 +357,8 @@ rule "Approve - Medium Risk Application"
     salience 68
     when
         $app: LoanApplication($id: applicantId)
-        $credit: CreditCategory(applicationId == $id, category in ("Excellent", "Good", "Fair"))
-        $risk: RiskAssessment(applicationId == $id, riskLevel == "Medium")
+        $credit: CreditCategory(applicationId == $id && category in ("Excellent", "Good", "Fair"))
+        $risk: RiskAssessment(applicationId == $id && riskLevel == "Medium")
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -375,9 +375,9 @@ end
 rule "Approve - High Risk With Collateral"
     salience 67
     when
-        $app: LoanApplication($id: applicantId, hasCollateral == true)
+        $app: LoanApplication($id: applicantId && hasCollateral == true)
         $credit: CreditCategory(applicationId == $id)
-        $risk: RiskAssessment(applicationId == $id, riskLevel == "High")
+        $risk: RiskAssessment(applicationId == $id && riskLevel == "High")
         eval($app.requestedAmount <= $app.collateralValue * 0.8)
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
@@ -395,8 +395,8 @@ end
 rule "Reject - High Risk Without Collateral"
     salience 66
     when
-        $app: LoanApplication($id: applicantId, hasCollateral == false)
-        $risk: RiskAssessment(applicationId == $id, riskLevel in ("High", "Very High"))
+        $app: LoanApplication($id: applicantId && hasCollateral == false)
+        $risk: RiskAssessment(applicationId == $id && riskLevel in ("High", "Very High"))
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then
@@ -414,7 +414,7 @@ rule "Reject - Very High Risk"
     salience 65
     when
         $app: LoanApplication($id: applicantId)
-        $risk: RiskAssessment(applicationId == $id, riskLevel == "Very High")
+        $risk: RiskAssessment(applicationId == $id && riskLevel == "Very High")
         not RejectionReason(applicationId == $id)
         not LoanDecision(applicationId == $id)
     then

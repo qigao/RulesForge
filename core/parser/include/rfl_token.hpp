@@ -60,7 +60,6 @@ enum class TokenType : uint8_t {
     TK_LENGTH_IS,
     TK_CONTAINS,
     TK_MATCHES,
-    TK_MEMBER_OF,
     TK_CONTAINS_KEY,
     TK_HAS_FLAG,
 
@@ -70,7 +69,6 @@ enum class TokenType : uint8_t {
     TK_WITHIN,
     TK_OF,
     TK_COINCIDES,
-    TK_DURING,
 
     // --- Window Keywords ---
     TK_OVER,
@@ -102,13 +100,9 @@ enum class TokenType : uint8_t {
     TK_LBRACE,      // {
     TK_RBRACE,      // }
     TK_COLON,       // :
-    TK_COLON_EQ,    // :=
     TK_COMMA,       // ,
     TK_DOT,         // .
     TK_DOTSTAR,     // .*
-    TK_AT,          // @
-    TK_DOLLAR,      // $
-    TK_HASH,        // #
 
     // --- Action punctuation ---
     TK_ASSIGN,
@@ -188,7 +182,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_LENGTH_IS:        return "LENGTH_IS";
         case TokenType::TK_CONTAINS:         return "CONTAINS";
         case TokenType::TK_MATCHES:          return "MATCHES";
-        case TokenType::TK_MEMBER_OF:        return "MEMBER_OF";
         case TokenType::TK_CONTAINS_KEY:     return "CONTAINS_KEY";
         case TokenType::TK_HAS_FLAG:         return "HAS_FLAG";
         case TokenType::TK_AFTER:            return "AFTER";
@@ -196,7 +189,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_WITHIN:           return "WITHIN";
         case TokenType::TK_OF:               return "OF";
         case TokenType::TK_COINCIDES:        return "COINCIDES";
-        case TokenType::TK_DURING:           return "DURING";
         case TokenType::TK_OVER:             return "OVER";
         case TokenType::TK_WINDOW:           return "WINDOW";
         case TokenType::TK_TIME:             return "TIME";
@@ -222,13 +214,9 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_LBRACE:           return "{";
         case TokenType::TK_RBRACE:           return "}";
         case TokenType::TK_COLON:            return ":";
-        case TokenType::TK_COLON_EQ:         return ":=";
         case TokenType::TK_COMMA:            return ",";
         case TokenType::TK_DOT:              return ".";
         case TokenType::TK_DOTSTAR:          return ".*";
-        case TokenType::TK_AT:               return "@";
-        case TokenType::TK_DOLLAR:           return "$";
-        case TokenType::TK_HASH:             return "#";
         case TokenType::TK_ASSIGN:           return "=";
         case TokenType::TK_MOD:              return "%";
         case TokenType::TK_CARET:            return "^";

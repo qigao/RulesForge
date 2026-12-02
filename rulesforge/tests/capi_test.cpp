@@ -1212,7 +1212,7 @@ end
                 + schema_path.generic_string()
                 + R"("
                     query FindBinary() returns ($f: BinaryFact)
-                        $f : BinaryFact(a == 100, b == 200, c == 300)
+                        $f : BinaryFact(a == 100 && b == 200 && c == 300)
                     end
                 )";
             check_equal(ruleforge_kb_load_drl(kb, drl.c_str()), RULES_FORGE_OK);

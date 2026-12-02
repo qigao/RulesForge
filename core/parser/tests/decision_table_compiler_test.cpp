@@ -24,7 +24,7 @@ suite("Decision table RFL generation") {
             "IMPORT,com.example.shared.*\n"
             "DECLARE,Customer,\"name: String, balance: double\"\n"
             "QUERY,find_customers() returns ($c: Customer),$c: Customer()\n"
-            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "High Balance Offer,5000,Approved\n";
 
         ParsingResult parse_result;
@@ -54,7 +54,7 @@ suite("Decision table RFL generation") {
             table.headers = {
                 "",
                 "CONDITION: Customer(balance > $1)",
-                "ACTION: insert Offer { message = '$1' }",
+                "ACTION: insert Offer { message = \"$1\" }",
             };
             table.data = {{"Base Offer", "5000", "Approved"}};
             return table;
@@ -88,7 +88,7 @@ suite("Decision table RFL generation") {
                 "",
                 "Salience",
                 "CONDITION: Customer(balance > $1)",
-                "ACTION: insert Offer { message = '$1' }",
+                "ACTION: insert Offer { message = \"$1\" }",
             };
             table.data = {{"Bad Salience Offer", "high", "5000", "Approved"}};
             cases.push_back({"salience_parse", std::move(table), false});
@@ -98,7 +98,7 @@ suite("Decision table RFL generation") {
             table.headers = {
                 "",
                 "CONDITION: not (Customer(balance > $1))",
-                "ACTION: insert Offer { message = '$1' }",
+                "ACTION: insert Offer { message = \"$1\" }",
             };
             table.data = {{"Not Condition Offer", "5000", "Approved"}};
             cases.push_back({"not_condition", std::move(table), true});
@@ -119,7 +119,7 @@ suite("Decision table RFL generation") {
     it("directly parses binding and string operators") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: $c: Customer(status contains \"\"$1\"\")\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: $c: Customer(status contains \"\"$1\"\")\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Contains Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -142,7 +142,7 @@ suite("Decision table RFL generation") {
     it("directly parses top-level and constraints") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer(balance > $1 and balance < 1000),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(balance > $1 && balance < 1000),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Range Offer,100,Approved\n";
 
         ParsingResult parse_result;
@@ -165,7 +165,7 @@ suite("Decision table RFL generation") {
     it("directly parses top-level or constraints") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(status == \"\"$1\"\" or status == \"\"SILVER\"\")\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: Customer(status == \"\"$1\"\" || status == \"\"SILVER\"\")\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Status Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -188,7 +188,7 @@ suite("Decision table RFL generation") {
     it("directly parses in list into right_value_list") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(status in (\"\"$1\"\", \"\"SILVER\"\", \"\"BRONZE\"\"))\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: Customer(status in (\"\"$1\"\", \"\"SILVER\"\", \"\"BRONZE\"\"))\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "In List Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -218,10 +218,10 @@ suite("Decision table RFL generation") {
         check(p.constraint_root->constraint.right_value_list->size() == 3);
     }
 
-    it("directly parses not in list into right_value_list") {
+    it("directly parses negated membership into right_value_list") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(status not in (\"\"$1\"\", \"\"SILVER\"\"))\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: Customer(!(status in (\"\"$1\"\", \"\"SILVER\"\")))\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Not In List Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -246,7 +246,8 @@ suite("Decision table RFL generation") {
             return;
         }
         check(p.constraint_root->type == NodeType::LEAF);
-        check(p.constraint_root->constraint.op == CompareOp::NotIn);
+        check(p.constraint_root->constraint.op == CompareOp::In);
+        check(p.constraint_root->constraint.negated);
         check(p.constraint_root->constraint.right_value_list.has_value());
         check(p.constraint_root->constraint.right_value_list->size() == 2);
     }
@@ -254,7 +255,7 @@ suite("Decision table RFL generation") {
     it("directly parses inline field-binding constraint") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer($x: balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer($x: balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Binding Constraint Offer,100,Approved\n";
 
         ParsingResult parse_result;
@@ -277,7 +278,7 @@ suite("Decision table RFL generation") {
     it("directly parses bare field boolean check") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer(active),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(active),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Bare Field Offer,ok,Approved\n";
 
         ParsingResult parse_result;
@@ -302,7 +303,7 @@ suite("Decision table RFL generation") {
     it("directly parses parenthesized single constraint") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer((balance > $1)),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer((balance > $1)),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Paren Single Offer,100,Approved\n";
 
         ParsingResult parse_result;
@@ -332,7 +333,7 @@ suite("Decision table RFL generation") {
     it("directly parses parenthesized and constraints") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer((balance > $1) and (balance < 1000)),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer((balance > $1) && (balance < 1000)),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Paren And Offer,100,Approved\n";
 
         ParsingResult parse_result;
@@ -355,7 +356,7 @@ suite("Decision table RFL generation") {
     it("directly parses mixed and/or with precedence") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(status == \"\"$1\"\" or status == \"\"SILVER\"\" and balance > 100)\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: Customer(status == \"\"$1\"\" || status == \"\"SILVER\"\" && balance > 100)\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Mixed Precedence Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -378,7 +379,7 @@ suite("Decision table RFL generation") {
     it("directly parses parenthesized or under and") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(balance > 100 and (status == \"\"$1\"\" or status == \"\"SILVER\"\"))\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: Customer(balance > 100 && (status == \"\"$1\"\" || status == \"\"SILVER\"\"))\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Nested Mixed Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -400,33 +401,10 @@ suite("Decision table RFL generation") {
         check(root->children[1]->type == NodeType::OR);
     }
 
-    it("directly parses comma-separated constraints as and") {
+    it("directly parses conjunction before disjunction") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(balance > $1, balance < 1000)\",\"ACTION: insert Offer { message = '$1' }\"\n"
-            "Comma And Offer,100,Approved\n";
-
-        ParsingResult parse_result;
-        DecisionTable table =
-            DecisionTableParser::parse_string(csv_content, "decision_table_compiler_test_comma", parse_result);
-        check(parse_result.success);
-
-        std::vector<StructuredError> errors;
-        parser_state state =
-            parse_generated_table(table, "decision_table_compiler_test_comma", errors);
-
-        check(errors.empty());
-        check(state.parsed_rules.size() == 1);
-        auto const& root = state.parsed_rules[0].condition_groups[0][0].constraint_root;
-        check(root != nullptr);
-        check(root->type == NodeType::AND);
-        check(root->children.size() == 2);
-    }
-
-    it("directly parses mixed comma and or") {
-        std::string const csv_content =
-            "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(balance > 100, status == \"\"$1\"\" or status == \"\"SILVER\"\")\",\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",\"CONDITION: Customer(balance > 100 && status == \"\"$1\"\" || status == \"\"SILVER\"\")\",\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Comma Mixed Offer,GOLD,Approved\n";
 
         ParsingResult parse_result;
@@ -449,7 +427,7 @@ suite("Decision table RFL generation") {
     it("directly parses rhs binding reference into right_bound_field") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Bound Field Offer,$base,Approved\n";
 
         ParsingResult parse_result;
@@ -472,7 +450,7 @@ suite("Decision table RFL generation") {
     it("directly parses comparison arithmetic into the scalar program") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Arith Expr Offer,$base * 1.2,Approved\n";
 
         ParsingResult parse_result;
@@ -498,7 +476,7 @@ suite("Decision table RFL generation") {
     it("directly parses not pattern qualifier") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: not Customer(active),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: not Customer(active),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Not Pattern Offer,ok,Approved\n";
 
         ParsingResult parse_result;
@@ -520,7 +498,7 @@ suite("Decision table RFL generation") {
     it("directly parses exists pattern qualifier") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: exists Customer(active),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: exists Customer(active),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Exists Pattern Offer,ok,Approved\n";
 
         ParsingResult parse_result;
@@ -539,81 +517,10 @@ suite("Decision table RFL generation") {
         check(state.parsed_rules[0].condition_groups[0][0].type == PatternType::EXISTS);
     }
 
-    it("directly parses uppercase logical and qualifier keywords") {
-        std::string const csv_content =
-            "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: NOT Customer((balance > 100) AND (status == \"\"$1\"\" OR status == \"\"SILVER\"\"))\",\"ACTION: insert Offer { message = '$1' }\"\n"
-            "Uppercase Keywords Offer,GOLD,Approved\n";
-
-        ParsingResult parse_result;
-        DecisionTable table =
-            DecisionTableParser::parse_string(csv_content, "decision_table_compiler_test_uppercase_keywords", parse_result);
-        check(parse_result.success);
-
-        std::vector<StructuredError> errors;
-        parser_state state =
-            parse_generated_table(table, "decision_table_compiler_test_uppercase_keywords", errors);
-
-        check(errors.empty());
-        check(state.parsed_rules.size() == 1);
-        check(state.parsed_rules[0].condition_groups.size() == 1);
-        check(state.parsed_rules[0].condition_groups[0].size() == 1);
-        auto const& p = state.parsed_rules[0].condition_groups[0][0];
-        check(p.type == PatternType::NOT);
-        // The sole parser preserves NOT as a wrapper around its source pattern.
-        check_equal(p.nested_patterns.size(), 1u);
-        auto const& root = p.nested_patterns[0].constraint_root;
-        check(root != nullptr);
-        check(root->type == NodeType::AND);
-        check_equal(root->children.size(), 2u);
-        check(root->children[1] != nullptr);
-        check(root->children[1]->type == NodeType::OR);
-    }
-
-    it("directly parses uppercase textual operators and booleans") {
-        std::string const csv_content =
-            "PACKAGE,com.example.dt\n"
-            ",\"CONDITION: Customer(active == TRUE and status CONTAINS \"\"$1\"\")\",\"ACTION: insert Offer { message = '$1' }\"\n"
-            "Uppercase Op Offer,GOLD,Approved\n";
-
-        ParsingResult parse_result;
-        DecisionTable table =
-            DecisionTableParser::parse_string(csv_content, "decision_table_compiler_test_uppercase_ops", parse_result);
-        check(parse_result.success);
-
-        std::vector<StructuredError> errors;
-        parser_state state =
-            parse_generated_table(table, "decision_table_compiler_test_uppercase_ops", errors);
-
-        check(errors.empty());
-        check(state.parsed_rules.size() == 1);
-        check(state.parsed_rules[0].condition_groups.size() == 1);
-        check(state.parsed_rules[0].condition_groups[0].size() == 1);
-        auto const& root = state.parsed_rules[0].condition_groups[0][0].constraint_root;
-        check(root != nullptr);
-        if (!root) {
-            return;
-        }
-        check(root->type == NodeType::AND);
-        check(root->children.size() == 2);
-        check(root->children[0] != nullptr);
-        if (root->children[0]) {
-            auto const& boolean_constraint = root->children[0]->constraint;
-            check(boolean_constraint.right_literal.has_value());
-            check(std::holds_alternative<bool>(*boolean_constraint.right_literal));
-            check(std::get<bool>(*boolean_constraint.right_literal));
-        }
-        check(root->children[1] != nullptr);
-        if (!root->children[1]) {
-            return;
-        }
-        check(root->children[1]->constraint.op == CompareOp::Contains);
-    }
-
     it("directly parses negated bare field with bang prefix") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",CONDITION: Customer(!active),\"ACTION: insert Offer { message = '$1' }\"\n"
+            ",CONDITION: Customer(!active),\"ACTION: insert Offer { message = \"\"$1\"\" }\"\n"
             "Bang Negation Offer,ok,Approved\n";
 
         ParsingResult parse_result;
@@ -643,7 +550,7 @@ suite("Decision table RFL generation") {
     it("directly parses case-insensitive decision table headers") {
         std::string const csv_content =
             "PACKAGE,com.example.dt\n"
-            ",condition: Customer(balance > $1),ACTION: insert Offer { message = '$1' },salience,Agenda-Group\n"
+            ",condition: Customer(balance > $1),\"ACTION: insert Offer { message = \"\"$1\"\" }\",salience,Agenda-Group\n"
             "Header Case Offer,5000,Approved,25,VIP\n";
 
         ParsingResult parse_result;

@@ -51,16 +51,16 @@ end
 rule "select discount tier per currency"
     salience 100
     when
-        $input : QuantityInput($quantity : quantity, quantity >= 1)
-        $tier : DiscountTier($currency : currency,
-                             $unitPrice : unitPrice,
-                             $minQuantity : minQuantity,
-                             minQuantity <= $quantity,
+        $input : QuantityInput($quantity : quantity && quantity >= 1)
+        $tier : DiscountTier($currency : currency &&
+                             $unitPrice : unitPrice &&
+                             $minQuantity : minQuantity &&
+                             minQuantity <= $quantity &&
                              $discountRate : discountRate)
-        not DiscountTier(currency == $currency,
-                         minQuantity > $minQuantity,
+        not DiscountTier(currency == $currency &&
+                         minQuantity > $minQuantity &&
                          minQuantity <= $quantity)
-        not SelectedDiscountTier(currency == $currency,
+        not SelectedDiscountTier(currency == $currency &&
                                  quantity == $quantity)
     then
         insert SelectedDiscountTier {
@@ -75,11 +75,11 @@ end
 rule "calculate selected currency price"
     salience 90
     when
-        $tier : SelectedDiscountTier($currency : currency,
-                                     $quantity : quantity,
-                                     $unitPrice : unitPrice,
+        $tier : SelectedDiscountTier($currency : currency &&
+                                     $quantity : quantity &&
+                                     $unitPrice : unitPrice &&
                                      $discountRate : discountRate)
-        not CurrencyPriceResult(currency == $currency,
+        not CurrencyPriceResult(currency == $currency &&
                                 quantity == $quantity)
     then
         insert CurrencyPriceResult {

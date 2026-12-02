@@ -18,8 +18,8 @@ rule "Admit only physically feasible dispatch plans"
 salience 50
 when
     $site: Site(id == "site-1")
-    $plan: Scored(minSoc >= $site.model.reserveKwh, maxSoc <= $site.model.capacityKwh,
-        finalSoc >= $site.model.finalKwh, minGrid >= 0.0, peakGrid <= $site.model.maxGridKw)
+    $plan: Scored(minSoc >= $site.model.reserveKwh && maxSoc <= $site.model.capacityKwh &&
+        finalSoc >= $site.model.finalKwh && minGrid >= 0.0 && peakGrid <= $site.model.maxGridKw)
 then
     insert Feasible { id = $plan.id, rank = $plan.rank, cost = $plan.cost }
 end
@@ -28,7 +28,7 @@ when
     $request: DispatchRequest()
     $best: Feasible()
     not Feasible(cost < $best.cost)
-    not Feasible(cost == $best.cost, rank < $best.rank)
+    not Feasible(cost == $best.cost && rank < $best.rank)
 then
     insert Decision { id = $request.id, action = "PROPOSE", reason = "minimum-feasible-cost", target = $best.id, metric = $best.cost }
 end

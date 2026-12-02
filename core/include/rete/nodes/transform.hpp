@@ -57,6 +57,9 @@ public:
              std::vector<ParsedConstraint> constraints,
              std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates);
   void left_activate(StatefulSession &, Token const &) override;
+  void set_predicate_tree(ConstraintNode const& tree) {
+    predicate_tree_ = std::make_unique<ConstraintNode>(tree);
+  }
 
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
@@ -69,6 +72,7 @@ private:
   std::string target_fact_type_;
   rulesforge::LhsBindingLayout binding_layout_;
   std::vector<ParsedConstraint> constraints_;
+  std::unique_ptr<ConstraintNode> predicate_tree_;
   std::vector<std::optional<rulesforge::RuntimePredicateRef>> runtime_predicates_;
   rulesforge::RetePredicateProgram unnest_program_;
 };

@@ -24,6 +24,13 @@ void collect_leaf_constraints(ConstraintNode const* node, std::vector<ParsedCons
     }
 }
 
+void append_predicate_shape(std::vector<std::size_t>& shape, ConstraintNode const* node) {
+    if (!node) return;
+    shape.push_back(static_cast<std::size_t>(node->type));
+    shape.push_back(node->children.size());
+    for (auto const& child : node->children) append_predicate_shape(shape, child.get());
+}
+
 bool contains_disjunction(ConstraintNode const* node) {
     if (!node) return false;
     if (node->type == NodeType::OR) return true;
@@ -99,7 +106,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::build(std::shared_ptr<ReteNode> in
             collect_inline_bindings(pattern.constraint_root.get(), pattern_depth, pattern.fact_type);
         }
 
-        std::shared_ptr<ReteNode> current_node = create_node_for_pattern(pattern, pattern_depth);
+        std::shared_ptr<ReteNode> current_node = create_node_for_pattern(pattern);
 
         if (current_node) { last_node_ = current_node; }
 
@@ -157,7 +164,7 @@ void BetaNetworkBuilder::collect_inline_bindings(ConstraintNode const* node, int
     for (auto const& child : node->children) { collect_inline_bindings(child.get(), depth, fact_type); }
 }
 
-std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPattern& pattern, int& pattern_depth) {
+std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPattern& pattern) {
     logd("Entering BetaNetworkBuilder::create_node_for_pattern for pattern type: {}, fact_type: {}",
               ENUM_NAME(pattern.type), pattern.fact_type);
 
@@ -177,6 +184,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPatt
     std::vector<std::shared_ptr<ReteNode>> alpha_tails;
 
     ParsedPattern* pattern_for_alpha = nullptr;
+    ConstraintNode const* predicate_tree = nullptr;
     if (pattern.type == PatternType::STANDARD) {
         pattern_for_alpha = &pattern;
     } else if (pattern.type == PatternType::NOT || pattern.type == PatternType::EXISTS) {
@@ -208,12 +216,10 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPatt
             entry = default_entry;
         }
         std::unique_ptr<ConstraintNode> alpha_root;
-        bool source_or = std::holds_alternative<ParsedAccumulate>(pattern.source) &&
-            contains_disjunction(pattern_for_alpha->constraint_root.get());
-        if (source_or) {
-            // An OR source cannot be split into an AND alpha chain plus joins.
-            // Admit the full source tree per (left token, source fact), once.
-            collect_leaf_constraints(pattern_for_alpha->constraint_root.get(),join_constraints);
+        if (contains_disjunction(pattern_for_alpha->constraint_root.get())) {
+            // OR must be evaluated as a complete predicate for each tuple.
+            predicate_tree = pattern_for_alpha->constraint_root.get();
+            collect_leaf_constraints(predicate_tree, join_constraints);
         } else {
             alpha_root = kb_.partition_and_get_alpha_root(*pattern_for_alpha, join_constraints);
         }
@@ -239,14 +245,14 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_node_for_pattern(ParsedPatt
     if (pattern.type == PatternType::FORALL) {
         throw std::logic_error("Unexpanded FORALL pattern reached RETE compiler");
     }
-    if (pattern.type == PatternType::NOT) { return create_negative_node(pattern, join_fact_type, alpha_tails, join_constraints); }
-    if (pattern.type == PatternType::EXISTS) { return create_existential_node(pattern, join_fact_type, alpha_tails, join_constraints); }
+    if (pattern.type == PatternType::NOT) { return create_negative_node(predicate_tree, join_fact_type, alpha_tails, join_constraints); }
+    if (pattern.type == PatternType::EXISTS) { return create_existential_node(predicate_tree, join_fact_type, alpha_tails, join_constraints); }
 
-    return create_standard_node(pattern_depth, join_fact_type, alpha_tails, join_constraints);
+    return create_standard_node(predicate_tree, join_fact_type, alpha_tails, join_constraints);
 }
 
 std::shared_ptr<ReteNode>
-BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
+BetaNetworkBuilder::create_standard_node(ConstraintNode const* predicate_tree,
                                          std::string const& fact_type,
                                          std::vector<std::shared_ptr<ReteNode>> const& alpha_tails,
                                          std::vector<ParsedConstraint> const& join_constraints) {
@@ -258,11 +264,11 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
     validate_constraints_compile_time(join_constraints);
     std::vector<std::optional<rulesforge::RuntimePredicateRef>> const runtime_predicates;
 
-    if (!last_node_) {
-        // Initial node logic - always CrossProduct
+    if (!last_node_ || predicate_tree) {
         detail::BetaCacheKey key;
         key.kind = NodeKind::CrossProductJoin;
         key.constraints = join_constraints;
+        append_predicate_shape(key.predicate_shape, predicate_tree);
         key.right_fact_type = fact_type;
         key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
@@ -272,13 +278,14 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
                 join_constraints, binding_slots_, runtime_predicates)
         );
         join_node->set_fact_type(fact_type);
+        if (predicate_tree) join_node->set_predicate_tree(*predicate_tree);
         return join_node;
     }
 
     std::optional<LhsFieldAccess> left_hash_key;
     std::optional<LhsFieldAccess> right_hash_key;
     for (auto const& join : join_constraints) {
-        if (join.op == CompareOp::EQ && join.right_bound_field &&
+        if (!join.negated && join.op == CompareOp::EQ && join.right_bound_field &&
             join.right_bound_field->declaration_id) {
             left_hash_key = rete_detail::lower_lhs_field(*join.right_bound_field, binding_slots_);
             right_hash_key = rete_detail::make_lhs_field_access(std::nullopt, join.left_field);
@@ -321,7 +328,7 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
 }
 
 std::shared_ptr<ReteNode>
-BetaNetworkBuilder::create_negative_node(ParsedPattern& not_pattern,
+BetaNetworkBuilder::create_negative_node(ConstraintNode const* predicate_tree,
                                          std::string const& fact_type,
                                          std::vector<std::shared_ptr<ReteNode>> const& alpha_tails,
                                          std::vector<ParsedConstraint> const& join_constraints) {
@@ -332,6 +339,7 @@ BetaNetworkBuilder::create_negative_node(ParsedPattern& not_pattern,
     detail::BetaCacheKey key;
     key.kind = NodeKind::Not;
     key.constraints = join_constraints;
+    append_predicate_shape(key.predicate_shape, predicate_tree);
     key.right_fact_type = fact_type;
         key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
@@ -342,12 +350,14 @@ BetaNetworkBuilder::create_negative_node(ParsedPattern& not_pattern,
         join_constraints,
         binding_slots_,
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
-    static_cast<BetaConditionNode*>(node.get())->set_fact_type(fact_type);
+    auto& condition = static_cast<BetaConditionNode&>(*node);
+    condition.set_fact_type(fact_type);
+    if (predicate_tree) condition.set_predicate_tree(*predicate_tree);
     return node;
 }
 
 std::shared_ptr<ReteNode>
-BetaNetworkBuilder::create_existential_node(ParsedPattern& /*exists_pattern*/,
+BetaNetworkBuilder::create_existential_node(ConstraintNode const* predicate_tree,
                                             std::string const& fact_type,
                                             std::vector<std::shared_ptr<ReteNode>> const& alpha_tails,
                                             std::vector<ParsedConstraint> const& join_constraints) {
@@ -358,6 +368,7 @@ BetaNetworkBuilder::create_existential_node(ParsedPattern& /*exists_pattern*/,
     detail::BetaCacheKey key;
     key.kind = NodeKind::Exists;
     key.constraints = join_constraints;
+    append_predicate_shape(key.predicate_shape, predicate_tree);
     key.right_fact_type = fact_type;
         key.accesses = rete_detail::predicate_accesses(join_constraints, binding_slots_);
 
@@ -368,7 +379,9 @@ BetaNetworkBuilder::create_existential_node(ParsedPattern& /*exists_pattern*/,
         join_constraints,
         binding_slots_,
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
-    static_cast<BetaConditionNode*>(node.get())->set_fact_type(fact_type);
+    auto& condition = static_cast<BetaConditionNode&>(*node);
+    condition.set_fact_type(fact_type);
+    if (predicate_tree) condition.set_predicate_tree(*predicate_tree);
     return node;
 }
 
@@ -470,6 +483,7 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_unnest_node(ParsedPattern& 
         std::move(constraints),
         std::vector<std::optional<rulesforge::RuntimePredicateRef>>{});
 
+    if (p.constraint_root) node->set_predicate_tree(*p.constraint_root);
     if (last_node_) {
         logd("    -> Attaching UnnestNode ID {} to previous node ID {}", node->id, last_node_->id);
         last_node_->add_child(node);

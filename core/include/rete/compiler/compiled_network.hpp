@@ -22,6 +22,7 @@ inline size_t constraint_hash(ParsedConstraint const &c) {
   auto combine = [&](size_t v) { h ^= v + 0x9e3779b9 + (h << 6) + (h >> 2); };
   combine(std::hash<std::string>{}(c.left_field));
   combine(static_cast<size_t>(c.op));
+  combine(c.negated);
   if (c.right_literal) {
     combine(ConstraintValueHasher{}(*c.right_literal));
   }
@@ -70,6 +71,7 @@ struct BetaCacheKey {
   NodeKind kind;
   std::vector<int> parent_ids;
   std::vector<ParsedConstraint> constraints;
+  std::vector<std::size_t> predicate_shape;
   // Physical operand equivalence, independent of declaration numbering.
   std::string right_fact_type;
   std::vector<rulesforge::LhsFieldAccess> accesses;
@@ -77,7 +79,7 @@ struct BetaCacheKey {
 
   bool operator==(BetaCacheKey const &o) const {
     return kind == o.kind && parent_ids == o.parent_ids && constraints == o.constraints &&
-           right_fact_type == o.right_fact_type && accesses == o.accesses &&
+           predicate_shape == o.predicate_shape && right_fact_type == o.right_fact_type && accesses == o.accesses &&
            eval_expr == o.eval_expr;
   }
 };
@@ -95,6 +97,7 @@ struct BetaCacheHasher {
     auto combine = [&](size_t value) { h ^= value + 0x9e3779b9 + (h << 6) + (h >> 2); };
     combine(std::hash<std::string>{}(k.right_fact_type));
     combine(std::hash<std::string>{}(k.eval_expr));
+    for (auto part : k.predicate_shape) combine(part);
     for (auto const& access : k.accesses) {
       combine(std::hash<std::optional<int>>{}(access.token_depth));
       combine(std::hash<std::string>{}(access.field));

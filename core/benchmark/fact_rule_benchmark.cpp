@@ -267,7 +267,7 @@ rule "Simple" when $f : TestFact(value > 50) then end
             std::string drl_medium = R"(
 package benchmark
 declare TestFact id: int, value: int, category: String end
-rule "Medium" when $f : TestFact(value > 20, value < 80, category == "A") then end
+rule "Medium" when $f : TestFact(value > 20 && value < 80 && category == "A") then end
 )";
             // Complex: cross-fact join with not pattern
             std::string drl_complex = R"(

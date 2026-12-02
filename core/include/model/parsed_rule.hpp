@@ -116,7 +116,6 @@ struct ParsedQuery {
 struct ParsedRule {
   SourcePosition pos;
   std::string name;
-  std::map<std::string, std::string> annotations;
   int salience = 0;
   bool no_loop = false;
   bool lock_on_active = false; // P1 FIX: lock-on-active attribute
