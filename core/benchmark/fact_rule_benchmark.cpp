@@ -31,7 +31,7 @@ static std::string generate_rules(int count, std::string const& fact_type = "Tes
 
     for (int i = 0; i < count; ++i) {
         oss << "rule \"Rule_" << i << "\" when $f : " << fact_type
-            << "(value >= " << (i % 100) << ", value < " << ((i % 100) + 10) << ") then end\n";
+            << "(value >= " << (i % 100) << " && value < " << ((i % 100) + 10) << ") then end\n";
     }
     return oss.str();
 }
