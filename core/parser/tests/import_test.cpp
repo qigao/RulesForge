@@ -52,7 +52,7 @@ suite("Parser Import Syntax") {
     group("Package Declaration") {
         it("captures package name") {
             auto state = parse_success(R"(
-                package com.example.main;
+                package com.example.main
             )");
             check(state.package_name == "com.example.main");
         }
@@ -69,8 +69,8 @@ suite("Parser Import Syntax") {
     group("Import Statements") {
         it("captures a single named import") {
             auto state = parse_success(R"(
-                package com.example;
-                import com.example.model.Customer;
+                package com.example
+                import com.example.model.Customer
             )");
             check(state.parsed_imports.size() == 1);
             check(has_import(state, "com.example.model.Customer"));
@@ -78,9 +78,9 @@ suite("Parser Import Syntax") {
 
         it("captures multiple named imports") {
             auto state = parse_success(R"(
-                package com.example.main;
-                import com.example.model.Customer;
-                import com.example.model.HighValueCustomer;
+                package com.example.main
+                import com.example.model.Customer
+                import com.example.model.HighValueCustomer
             )");
             check(state.parsed_imports.size() == 2);
             check(has_import(state, "com.example.model.Customer"));
@@ -89,8 +89,8 @@ suite("Parser Import Syntax") {
 
         it("captures a wildcard import") {
             auto state = parse_success(R"(
-                package com.example.main;
-                import com.example.rules.*;
+                package com.example.main
+                import com.example.rules.*
             )");
             check(state.parsed_imports.size() == 1);
             check(has_import(state, "com.example.rules.*"));
@@ -98,10 +98,10 @@ suite("Parser Import Syntax") {
 
         it("captures a mix of named and wildcard imports") {
             auto state = parse_success(R"(
-                package com.example.main;
-                import com.example.model.Customer;
-                import com.example.model.HighValueCustomer;
-                import com.example.rules.*;
+                package com.example.main
+                import com.example.model.Customer
+                import com.example.model.HighValueCustomer
+                import com.example.rules.*
             )");
             check(state.parsed_imports.size() == 3);
             check(has_import(state, "com.example.model.Customer"));
@@ -115,7 +115,7 @@ suite("Parser Import Syntax") {
         it("captures declarations alongside package and imports") {
             // This mirrors what a typical 'model' file would look like.
             auto state = parse_success(R"(
-                package com.example.model;
+                package com.example.model
 
                 declare Customer
                     name: String,
@@ -136,7 +136,7 @@ suite("Parser Import Syntax") {
         it("captures rules that reference fully-qualified types in the from-clause") {
             // Mirrors a 'rules' file that uses FQN because it doesn't import the model.
             auto state = parse_success(R"(
-                package com.example.rules;
+                package com.example.rules
 
                 rule "Base Loyalty Rule"
                 when
@@ -153,26 +153,4 @@ suite("Parser Import Syntax") {
     }
 
     // ------------------------------------------------------------------
-    group("Rule with 'extends'") {
-        it("captures the parent rule name in a rule that uses 'extends'") {
-            auto state = parse_success(R"(
-                package com.example.main;
-                import com.example.model.Customer;
-                import com.example.model.HighValueCustomer;
-                import com.example.rules.*;
-
-                rule "Main Rule" extends "Base Loyalty Rule"
-                when
-                    $c: Customer(status == "GOLD")
-                then
-                    insert HighValueCustomer { }
-                end
-            )");
-            check(state.parsed_rules.size() == 1);
-            auto const& rule = state.parsed_rules[0];
-            check(rule.name == "Main Rule");
-            check(rule.parent_rule_name.has_value());
-            check(rule.parent_rule_name.value() == "Base Loyalty Rule");
-        }
-    }
 }

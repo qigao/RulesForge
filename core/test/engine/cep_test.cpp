@@ -14,7 +14,7 @@ struct CepTestFixture {
 
     CepTestFixture() {
         std::string const cep_drl = R"(
-            package com.example.cep;
+            package com.example.cep
 
             declare LoginAttempt
                 @role( event )

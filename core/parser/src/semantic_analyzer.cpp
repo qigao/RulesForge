@@ -704,7 +704,7 @@ std::optional<std::string> SemanticAnalyzer::resolve_type(
     std::optional<std::string> match;
     for (auto const& import_path : imports_ctx) {
       if (import_path.ends_with("." + type_name)) {
-        // This is a direct import, like `import com.example.model.Customer;`
+        // This is a direct import, like `import com.example.model.Customer`
         // The import_path IS the FQN. We must check if it exists in our schema.
         if (type_schemas_.count(import_path)) {
           if (match && *match != import_path) return std::nullopt;
@@ -902,16 +902,9 @@ std::optional<ParsedField> SemanticAnalyzer::resolve_field_path(
   return shape;
 }
 
-void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::string> const& rule_names)
+void SemanticAnalyzer::analyze_rule(ParsedRule& rule)
 {
   logd("Analyzing rule: {}", rule.name);
-  if (rule.parent_rule_name) {
-    if (rule_names.find(*rule.parent_rule_name) == rule_names.end()) {
-      add_error(rule.pos,
-                "Rule '" + rule.name + "' extends non-existent rule '"
-                    + *rule.parent_rule_name + "'.");
-    }
-  }
   // Compute the common readable scope and all occupied names once.
   // A CALL result cannot shadow a name in any branch, even a noncommon one.
   std::map<std::string, BindingShape> common_shapes;
@@ -1049,19 +1042,9 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
         }
       }
       for (auto& value : action.script_arguments) check_assignment(action, value);
-      check_match_path(action, action.iter_source_address, action.iter_source_field);
       check_expression(action, action.condition);
-      auto switch_type = check_expression(action, action.switch_expr);
       self(self, action.then_actions);
       self(self, action.else_actions);
-      self(self, action.body_actions);
-      for (auto& branch : action.switch_cases) {
-        auto case_type = check_expression(action, branch.value);
-        if (branch.value && (switch_type.kind == ScalarKind::Enumeration ||
-                             case_type.kind == ScalarKind::Enumeration))
-          validate_comparison(CompareOp::EQ, switch_type, case_type, *this, pos, rule);
-        self(self, branch.actions);
-      }
     }
   };
   check_actions(check_actions, rule.compiled_actions);
@@ -1073,8 +1056,8 @@ void SemanticAnalyzer::analyze_rule(ParsedRule& rule, std::unordered_set<std::st
       auto reject_calls = [&](auto const& self, std::vector<CompiledAction> const& actions) -> void {
         for (auto const& action : actions) {
           if (action.type == RhsActionType::CALL) throw std::runtime_error("CALL requires a Program script binding");
-          self(self, action.then_actions); self(self, action.else_actions); self(self, action.body_actions);
-          for (auto const& c : action.switch_cases) self(self, c.actions);
+          self(self, action.then_actions);
+          self(self, action.else_actions);
         }
       };
       reject_calls(reject_calls, rule.compiled_actions);
@@ -1462,12 +1445,7 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
 {
   if (rule.compiled_actions.empty()) return;
 
-  std::unordered_set<std::string> globals;
-  for (auto const& global : state_.parsed_globals) {
-    if (!global.name.empty()) globals.insert("$" + global.name);
-  }
-
-  if (auto error = rulesforge::RhsParser::bind_actions(rule.compiled_actions, bindings, occupied_bindings, globals, rule.rhs_binding_names)) {
+  if (auto error = rulesforge::RhsParser::bind_actions(rule.compiled_actions, bindings, occupied_bindings, rule.rhs_binding_names)) {
     add_error({rule.pos.source, error->line, error->column},
               "In rule '" + rule.name + "', " + error->message);
     return;
@@ -1484,13 +1462,8 @@ void SemanticAnalyzer::analyze_rhs(ParsedRule& rule,
           return false;
         }
       }
-      if (!self(self, action.then_actions) || !self(self, action.else_actions) || !self(self, action.body_actions)) {
+      if (!self(self, action.then_actions) || !self(self, action.else_actions)) {
         return false;
-      }
-      for (auto& switch_case : action.switch_cases) {
-        if (!self(self, switch_case.actions)) {
-          return false;
-        }
       }
     }
     return true;
@@ -1532,11 +1505,12 @@ bool SemanticAnalyzer::analyze_rules_and_queries()
 {
   logd("Semantic Analysis - Phase 2: Analyzing rules and queries...");
 
-  // Build rule name set once for O(1) parent lookup
   std::unordered_set<std::string> rule_names;
   rule_names.reserve(state_.parsed_rules.size());
   for (auto const& rule : state_.parsed_rules) {
-    rule_names.insert(rule.name);
+    if (!rule_names.insert(rule.name).second) {
+      add_error(rule.pos, "Duplicate rule name '" + rule.name + "'.");
+    }
   }
 
   // Note: errors_ is NOT cleared here, to accumulate errors from both phases.
@@ -1544,7 +1518,7 @@ bool SemanticAnalyzer::analyze_rules_and_queries()
     analyze_query(query);
   }
   for (auto& rule : state_.parsed_rules) {
-    analyze_rule(rule, rule_names);
+    analyze_rule(rule);
   }
   logd("Semantic Analysis - Phase 2 finished. Total errors: {}.",
             errors_.size());

@@ -245,28 +245,27 @@ stmt_list ::= stmt_list error. // Error recovery: skip bad statement
 // --- Statements ---
 stmt ::= package_stmt.
 stmt ::= import_stmt.
-stmt ::= global_stmt.
 stmt ::= declare_stmt.
 stmt ::= enum_stmt.
 stmt ::= query_stmt.
 stmt ::= rule_stmt.
 
 // --- Package ---
-package_stmt ::= PACKAGE qualified_name(N) opt_semi. {
+package_stmt ::= PACKAGE qualified_name(N). {
     ctx->state.package_name = *N;
     delete N;
 }
 
 // --- Import ---
-import_stmt ::= IMPORT qualified_name(N) opt_semi. {
+import_stmt ::= IMPORT qualified_name(N). {
     ctx->state.parsed_imports.push_back(*N);
     delete N;
 }
-import_stmt ::= IMPORT qualified_name(N) DOTSTAR opt_semi. {
+import_stmt ::= IMPORT qualified_name(N) DOTSTAR. {
     ctx->state.parsed_imports.push_back(*N + ".*");
     delete N;
 }
-import_stmt ::= IMPORT IDENTIFIER(K) STRING(P) opt_semi. {
+import_stmt ::= IMPORT IDENTIFIER(K) STRING(P). {
     std::string qualifier = K.as_string();
     if (is_schema_import_qualifier(qualifier)) {
         append_schema_import(ctx, P);
@@ -274,21 +273,6 @@ import_stmt ::= IMPORT IDENTIFIER(K) STRING(P) opt_semi. {
         ctx->add_error(K.line, K.column,
             "Unsupported import qualifier '" + qualifier + "'. Expected 'schema'.");
     }
-}
-import_stmt ::= IMPORT STRING(P) opt_semi. {
-    append_schema_import(ctx, P);
-}
-
-opt_semi ::= .
-opt_semi ::= SEMICOLON.
-
-// --- Global ---
-global_stmt ::= GLOBAL qualified_name(T) IDENTIFIER(N) opt_semi. {
-    ParsedGlobal g;
-    g.type = *T;
-    g.name = N.as_string();
-    ctx->state.parsed_globals.push_back(std::move(g));
-    delete T;
 }
 
 // --- Qualified name ---
@@ -436,25 +420,12 @@ attribute ::= SALIENCE INTEGER(V). {
     } else {
         ctx->current_rule.salience = static_cast<int>(parsed);
     }
-    ctx->current_rule.salience_explicitly_set = true;
-}
-attribute ::= EXTENDS STRING(V). {
-    ctx->current_rule.parent_rule_name = strip_quotes(V.as_sv());
 }
 attribute ::= AGENDA_GROUP STRING(V). {
     ctx->current_rule.agenda_group = strip_quotes(V.as_sv());
 }
 attribute ::= ACTIVATION_GROUP STRING(V). {
     ctx->current_rule.activation_group = strip_quotes(V.as_sv());
-}
-attribute ::= TIMER INTEGER(V1). {
-    ctx->current_rule.timer.emplace();
-    ctx->current_rule.timer->initial_delay = parse_int(ctx, V1);
-}
-attribute ::= TIMER INTEGER(V1) COMMA INTEGER(V2). {
-    ctx->current_rule.timer.emplace();
-    ctx->current_rule.timer->initial_delay = parse_int(ctx, V1);
-    ctx->current_rule.timer->repeat_interval = parse_int(ctx, V2);
 }
 attribute ::= NO_LOOP. {
     ctx->current_rule.no_loop = true;
@@ -473,9 +444,6 @@ attribute ::= AUTO_FOCUS TRUE. {
 }
 attribute ::= AUTO_FOCUS FALSE. {
     ctx->current_rule.auto_focus = false;
-}
-attribute ::= DURATION_KW INTEGER(V). {
-    ctx->current_rule.duration = parse_int(ctx, V);
 }
 
 // --- When block ---

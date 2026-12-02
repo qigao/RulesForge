@@ -139,6 +139,23 @@ double window_price(ruleforge_continuous_result_t result) {
 } // namespace
 
 suite("Toad script Program C API") {
+  it("runs an iterative calculation in the admitted Toad export") {
+    Fixture f;
+    write("pricing.toad", R"(
+func calculate(amount) {
+    var increments = 5;
+    var total = amount;
+    while (increments > 0) {
+        total = total + 1;
+        increments = increments - 1;
+    }
+    return map {total: total};
+};
+export("calculate");
+)");
+    f.create();
+    check_equal(f.run(f.session()), 40.0);
+  }
   it("runs Toad on an event-time window and replays the pinned scripts on backpressure") {
     Fixture f;
     f.create_window_program();

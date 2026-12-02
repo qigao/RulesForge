@@ -80,20 +80,9 @@ CompiledAction RhsParser::Parser::parse_action() {
     return parse_set_focus();
   case Token::TOK_IF:
     return parse_if();
-  case Token::TOK_FOR:
-    return parse_for();
-  case Token::TOK_WHILE:
-    return parse_while();
-  case Token::TOK_SWITCH:
-    return parse_switch();
-  case Token::TOK_BREAK:
-    return parse_break();
-  case Token::TOK_CONTINUE:
-    return parse_continue();
   default:
     if (current_.type == Token::TOK_IDENTIFIER && current_.text == "call") return parse_call();
-    error("Expected action keyword (update, insert, retract, halt, setFocus, if, for, "
-          "while, switch, break, continue)");
+    error("Expected RHS action (update, insert, insertLogical, retract, halt, setFocus, if, call)");
     return {};
   }
 }
@@ -245,147 +234,6 @@ CompiledAction RhsParser::Parser::parse_if() {
     }
   }
 
-  return action;
-}
-
-CompiledAction RhsParser::Parser::parse_for() {
-  CompiledAction action;
-  action.source_line = current_.line;
-  action.source_column = current_.column;
-  action.type = RhsActionType::FOR;
-
-  advance(); // consume 'for'
-
-  Token iter_var = consume(Token::TOK_VARIABLE, "Expected iteration variable after 'for'");
-  action.iter_var = iter_var.text;
-
-  consume(Token::TOK_IN, "Expected 'in' after iteration variable");
-
-  if (check(Token::TOK_LPAREN)) {
-    // Value list form: for $item in ($a, $b, $c) { ... }
-    advance(); // consume '('
-    Token first = consume(Token::TOK_VARIABLE, "Expected variable in list");
-    action.iter_source_list.emplace_back(first.text);
-    while (match(Token::TOK_COMMA)) {
-      Token var = consume(Token::TOK_VARIABLE, "Expected variable in list");
-      action.iter_source_list.emplace_back(var.text);
-    }
-    consume(Token::TOK_RPAREN, "Expected ')' after variable list");
-  } else if (check(Token::TOK_VARIABLE)) {
-    // Variable/container form: for $item in $var { ... }
-    // Or field form: for $item in $var.field { ... }
-    Token source_var = advance();
-    action.iter_source_var = source_var.text;
-    if (match(Token::TOK_DOT)) {
-      Token field = consume(Token::TOK_IDENTIFIER, "Expected field name after '.'");
-      action.iter_source_field = field.text;
-      action.iter_source_path = parse_field_path(action.iter_source_field);
-    }
-  } else {
-    error("Expected variable or '(' after 'in'");
-    return action;
-  }
-
-  consume(Token::TOK_LBRACE, "Expected '{' after for header");
-
-  // Parse body actions
-  action.body_actions = parse_scoped_actions();
-  consume(Token::TOK_RBRACE, "Expected '}' after for body");
-
-  return action;
-}
-
-CompiledAction RhsParser::Parser::parse_while() {
-  CompiledAction action;
-  action.source_line = current_.line;
-  action.source_column = current_.column;
-  action.type = RhsActionType::WHILE;
-
-  advance(); // consume 'while'
-
-  action.condition = compile_expression();
-  if (!action.condition) return action;
-
-  consume(Token::TOK_LBRACE, "Expected '{' after while condition");
-
-  // Parse body actions
-  action.body_actions = parse_scoped_actions();
-  consume(Token::TOK_RBRACE, "Expected '}' after while body");
-
-  return action;
-}
-
-CompiledAction RhsParser::Parser::parse_switch() {
-  CompiledAction action;
-  action.source_line = current_.line;
-  action.source_column = current_.column;
-  action.type = RhsActionType::SWITCH;
-
-  advance(); // consume 'switch'
-
-  action.switch_expr = compile_expression();
-  if (!action.switch_expr) return action;
-
-  consume(Token::TOK_LBRACE, "Expected '{' after switch expression");
-
-  // Parse cases
-  while (!check(Token::TOK_RBRACE) && !check(Token::TOK_END) && !had_error_) {
-    if (check(Token::TOK_CASE)) {
-      advance(); // consume 'case'
-      SwitchCase sc;
-      sc.is_default = false;
-
-      sc.value = compile_expression();
-      if (!sc.value) return action;
-
-      consume(Token::TOK_LBRACE, "Expected '{' after case value");
-
-      // Parse case actions until }
-      sc.actions = parse_scoped_actions();
-      consume(Token::TOK_RBRACE, "Expected '}' after case block");
-
-      action.switch_cases.push_back(std::move(sc));
-
-    } else if (check(Token::TOK_DEFAULT)) {
-      advance(); // consume 'default'
-      SwitchCase sc;
-      sc.is_default = true;
-      sc.value = nullptr;
-
-      consume(Token::TOK_LBRACE, "Expected '{' after default");
-
-      // Parse default actions until }
-      sc.actions = parse_scoped_actions();
-      consume(Token::TOK_RBRACE, "Expected '}' after default block");
-
-      action.switch_cases.push_back(std::move(sc));
-
-    } else {
-      error("Expected 'case' or 'default' in switch block");
-      return action;
-    }
-  }
-
-  consume(Token::TOK_RBRACE, "Expected '}' after switch body");
-
-  return action;
-}
-
-CompiledAction RhsParser::Parser::parse_break() {
-  CompiledAction action;
-  action.source_line = current_.line;
-  action.source_column = current_.column;
-  action.type = RhsActionType::BREAK;
-  advance(); // consume 'break'
-  return action;
-}
-
-CompiledAction RhsParser::Parser::parse_continue() {
-  CompiledAction action;
-  action.source_line = current_.line;
-  action.source_column = current_.column;
-  action.type = RhsActionType::CONTINUE;
-  advance(); // consume 'continue'
   return action;
 }
 

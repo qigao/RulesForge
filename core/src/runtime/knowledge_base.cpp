@@ -274,42 +274,15 @@ void KnowledgeBase::build(parser_state&& state) {
         }
     }
 
-    // Build rule map once for O(1) parent lookup
-    std::unordered_map<std::string, ParsedRule const*> rule_map;
-    rule_map.reserve(parser_state_.parsed_rules.size());
-    for (auto const& rule : parser_state_.parsed_rules) { rule_map[rule.name] = &rule; }
-
-    // Process rule inheritance
-    processed_rules_.reserve(parser_state_.parsed_rules.size());
-    for (auto const& rule : parser_state_.parsed_rules) {
-        if (!rule.parent_rule_name) {
-            rule_name_index_[rule.name] = processed_rules_.size();
-            processed_rules_.push_back(rule);
-            continue;
-        }
-        if (auto it = rule_map.find(*rule.parent_rule_name); it != rule_map.end()) {
-            ParsedRule child_rule = rule;
-            ParsedRule const& parent_rule = *it->second;
-            logd("KnowledgeBase::build -> Rule '{}' extends '{}'. Merging conditions.", child_rule.name,
-                 parent_rule.name);
-            if (!parent_rule.condition_groups.empty()) {
-                auto const& parent_patterns = parent_rule.condition_groups.front();
-                for (auto& child_group : child_rule.condition_groups) {
-                    child_group.insert(child_group.begin(), parent_patterns.begin(), parent_patterns.end());
-                }
-            }
-            if (!child_rule.salience_explicitly_set) child_rule.salience = parent_rule.salience;
-            if (!child_rule.agenda_group) child_rule.agenda_group = parent_rule.agenda_group;
-            rule_name_index_[child_rule.name] = processed_rules_.size();
-            processed_rules_.push_back(std::move(child_rule));
-        }
+    auto& rules = parser_state_.parsed_rules;
+    rule_name_index_.reserve(rules.size());
+    for (std::size_t index = 0; index < rules.size(); ++index) {
+        auto& rule = rules[index];
+        rule.rhs_plan_index = index;
+        rule_name_index_.emplace(rule.name, index);
     }
-    logd("KnowledgeBase::build -> Finished processing rule inheritance. Total processed rules: {}",
-         processed_rules_.size());
 
-    rhs_backend_plan_ = rulesforge::RhsBackendPlan::compile(processed_rules_);
-    for (size_t index = 0; index < processed_rules_.size(); ++index)
-        processed_rules_[index].rhs_plan_index = index;
+    rhs_backend_plan_ = rulesforge::RhsBackendPlan::compile(rules);
     logd("KnowledgeBase::build -> {}", rhs_backend_plan_->format_summary());
     for (auto const& coverage : rhs_backend_plan_->coverages()) {
         if (coverage.compile_failed) {
@@ -363,7 +336,7 @@ KnowledgeBase::partition_and_get_alpha_root(ParsedPattern const& pattern,
 
 ParsedRule const* KnowledgeBase::find_rule_by_name(std::string const& name) const {
     if (auto it = rule_name_index_.find(name); it != rule_name_index_.end()) {
-        return &processed_rules_[it->second];
+        return &parser_state_.parsed_rules[it->second];
     }
     return nullptr;
 }
@@ -382,10 +355,10 @@ void KnowledgeBase::compile_network() {
 
     // Pre-allocate: ~4 nodes per rule (entry shared, 2 alpha, 1 join, 1 terminal)
     // + query nodes. Avoids repeated vector reallocation with atomic refcount copies.
-    size_t estimated_nodes = processed_rules_.size() * 4 + parser_state_.parsed_queries.size() * 4;
+    size_t estimated_nodes = parser_state_.parsed_rules.size() * 4 + parser_state_.parsed_queries.size() * 4;
     compiled_network_->all_nodes.reserve(estimated_nodes);
 
-    for (auto const& rule : processed_rules_) {
+    for (auto const& rule : parser_state_.parsed_rules) {
         if (!rule.enabled) {
             logd("Skipping disabled rule: '{}'", rule.name);
             continue;

@@ -10,7 +10,6 @@
 #include "runtime/tms.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <exception>
 #include <limits>
 #include <sstream>
@@ -31,27 +30,6 @@ namespace {
             if (std::uncaught_exceptions() > exceptions && !transaction) consistent = false;
         }
     };
-    bool ends_with(std::string const& s, std::string const& suffix) {
-        if (s.size() < suffix.size()) return false;
-        return s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-    }
-
-    std::string normalize_type_name(std::string type_name) {
-        type_name.erase(std::remove_if(type_name.begin(), type_name.end(),
-                                       [](unsigned char c) { return std::isspace(c) != 0; }),
-                        type_name.end());
-        std::transform(type_name.begin(), type_name.end(), type_name.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return type_name;
-    }
-
-    ConstraintValue default_global_value(std::string const& declared_type) {
-        std::string const normalized = normalize_type_name(declared_type);
-        if (normalized == "list" || ends_with(normalized, ".list")) return make_typed_list();
-        if (normalized == "set" || ends_with(normalized, ".set")) return make_value_set();
-        if (normalized == "map" || ends_with(normalized, ".map")) return make_value_map();
-        return NilValue{};
-    }
 
     // Zero-allocation version: walk token chain directly
     size_t compute_noloop_key_from_token(ParsedRule const* rule, TokenWME const* wme) {
@@ -96,9 +74,6 @@ StatefulSession::StatefulSession(private_key, std::shared_ptr<KnowledgeBase cons
     // Root WME is managed by TokenPool
     dummy_wme_ = token_pool_.get_root();
 
-    for (auto const& g : kb_->get_parser_state().parsed_globals) {
-        globals_.emplace(g.name, default_global_value(g.type));
-    }
 }
 
 StatefulSession::~StatefulSession() {
@@ -591,7 +566,6 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
 
     bool const timing_enabled = tracer_.is_enabled();
     while (true) {
-        agenda_.flush_ready_delayed();
 
         if (halt_requested_) {
             logi("Rule execution halted by rfl.halt() after {} rules fired.", total_fired_count);
@@ -887,17 +861,6 @@ int64_t StatefulSession::get_next_fact_id() {
     return working_memory_.next_id();
 }
 
-void StatefulSession::set_global(std::string const& name, ConstraintValue value) {
-    ensure_consistent_for_mutation("setting globals");
-    globals_[name] = std::move(value);
-}
-
-std::optional<ConstraintValue> StatefulSession::get_global(std::string const& name) const {
-    auto it = globals_.find(name);
-    if (it == globals_.end()) return std::nullopt;
-    return it->second;
-}
-
 bool StatefulSession::has_type_declaration(std::string const& type_name) const {
     return schema_validator_ && schema_validator_->has_declaration(type_name);
 }
@@ -962,7 +925,7 @@ void StatefulSession::add_activation(Activation const& activation) {
         }
         tracer_.trace_rule_matched(activation.rule->name, involved_facts);
     }
-    agenda_.add_with_duration(activation);
+    agenda_.add(activation);
     runtime_counters_.agenda_add_calls++;
 }
 
@@ -1240,11 +1203,6 @@ void StatefulSession::reset() {
         tms_->clear();
     }
     tracer_.clear_trace();
-
-    globals_.clear();
-    for (auto const& g : kb_->get_parser_state().parsed_globals) {
-        globals_.emplace(g.name, default_global_value(g.type));
-    }
 
     net_mem_ = NetworkMemory{};
     allocate_network_memory(kb_->network().mem_slot_counts);

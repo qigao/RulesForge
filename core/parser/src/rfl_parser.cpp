@@ -125,9 +125,6 @@ void discover_and_merge_files(std::string const &file_path, FileDiscoveryContext
   context.state.parsed_queries.insert(context.state.parsed_queries.end(),
                                       std::make_move_iterator(local_state.parsed_queries.begin()),
                                       std::make_move_iterator(local_state.parsed_queries.end()));
-  context.state.parsed_globals.insert(context.state.parsed_globals.end(),
-                                      std::make_move_iterator(local_state.parsed_globals.begin()),
-                                      std::make_move_iterator(local_state.parsed_globals.end()));
 
   // Recurse for imports
   for (auto const &import_str : local_state.parsed_imports) {
@@ -318,7 +315,7 @@ build_knowledge_base_from_table(DecisionTable const &table,
     return nullptr;
   }
   if (state.parsed_rules.empty() && state.parsed_queries.empty()
-      && state.parsed_declarations.empty() && state.parsed_globals.empty()
+      && state.parsed_declarations.empty()
       && state.parsed_imports.empty() && state.package_name.empty()) {
     result.success = true;
     parser_state empty_state;

@@ -858,13 +858,23 @@ suite("Semantic Analysis") {
 
     // ------------------------------------------------------------------
     group("Rule Structure Errors") {
-        it("detects rule extending non-existent parent") {
-            expect_one_error(R"(
-                rule "Child Rule" extends "NonExistentParent"
-                when
-                then
-                end
-            )", "Rule 'Child Rule' extends non-existent rule 'NonExistentParent'");
+        it("rejects retired rule declarations and semicolon aliases") {
+            for (auto source : {"global List settings", "package example;",
+                                "rule \"Child\" extends \"Parent\" when then halt end",
+                                "rule \"Timer\" timer 100 when then halt end",
+                                "rule \"Duration\" duration 100 when then halt end"}) {
+                auto result = run_semantic_analysis(source);
+                check(!result.success);
+                check(!result.errors.empty());
+            }
+        }
+
+        it("rejects duplicate rule names before building the agenda") {
+            auto result = run_semantic_analysis(
+                "rule \"Same\" when then halt end\nrule \"Same\" when then halt end\n");
+            check(!result.success);
+            check_equal(result.errors.size(), 1u);
+            check_contains(result.errors.front().message.c_str(), "Duplicate rule name 'Same'");
         }
     }
 

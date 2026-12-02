@@ -54,38 +54,16 @@ bool is_linear_command_action(CompiledAction const& action) {
         case RhsActionType::SET_FOCUS:
             return true;
         case RhsActionType::IF:
-        case RhsActionType::SWITCH:
-        case RhsActionType::FOR:
-        case RhsActionType::WHILE:
-        case RhsActionType::BREAK:
-        case RhsActionType::CONTINUE:
             return false;
     }
     return false;
 }
 
 bool block_has_script_call(std::vector<CompiledAction> const& actions) {
-    for (auto const& action : actions) {
-        if (action.type == RhsActionType::CALL) {
-            return true;
-        }
-        if (action.type == RhsActionType::IF) {
-            if (block_has_script_call(action.then_actions) || block_has_script_call(action.else_actions)) {
-                return true;
-            }
-        } else if (action.type == RhsActionType::SWITCH) {
-            for (auto const& switch_case : action.switch_cases) {
-                if (block_has_script_call(switch_case.actions)) {
-                    return true;
-                }
-            }
-        } else if (action.type == RhsActionType::FOR || action.type == RhsActionType::WHILE) {
-            if (block_has_script_call(action.body_actions)) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return std::any_of(actions.begin(), actions.end(), [](CompiledAction const& action) {
+        return action.type == RhsActionType::CALL || block_has_script_call(action.then_actions) ||
+               block_has_script_call(action.else_actions);
+    });
 }
 
 void add_unique_reason(std::vector<std::string>& reasons, char const* reason) {
@@ -110,9 +88,7 @@ bool add_budget(ValidationStats& stats, std::size_t delta, std::string& reason_o
 }
 
 bool validate_actions(std::vector<CompiledAction> const& actions,
-                      bool in_loop,
                       std::size_t depth,
-                      std::size_t loop_slots,
                       ValidationStats& stats,
                       std::string& reason_out) {
     if (depth > kMaxNestingDepth) {
@@ -134,94 +110,12 @@ bool validate_actions(std::vector<CompiledAction> const& actions,
             }
             ++stats.condition_count;
             if (!add_budget(stats, 5, reason_out)) return false;
-            if (!validate_actions(action.then_actions, in_loop, depth + 1, loop_slots, stats, reason_out)) {
+            if (!validate_actions(action.then_actions, depth + 1, stats, reason_out)) {
                 return false;
             }
-            if (!validate_actions(action.else_actions, in_loop, depth + 1, loop_slots, stats, reason_out)) {
+            if (!validate_actions(action.else_actions, depth + 1, stats, reason_out)) {
                 return false;
             }
-            continue;
-        }
-
-        if (action.type == RhsActionType::SWITCH) {
-            if (!action.switch_expr) {
-                reason_out = "condition_missing";
-                return false;
-            }
-            if (!add_budget(stats, 1, reason_out)) return false;
-
-            bool has_case = false;
-            SwitchCase const* default_case = nullptr;
-            for (auto const& switch_case : action.switch_cases) {
-                if (switch_case.is_default) {
-                    default_case = &switch_case;
-                    continue;
-                }
-                if (!switch_case.value) {
-                    reason_out = "condition_missing";
-                    return false;
-                }
-                ++stats.condition_count;
-                if (!add_budget(stats, 3, reason_out)) return false;
-                if (!validate_actions(switch_case.actions, in_loop, depth + 1, loop_slots, stats, reason_out)) {
-                    return false;
-                }
-                has_case = true;
-            }
-
-            if (default_case) {
-                if (!add_budget(stats, 2, reason_out)) return false;
-                if (!validate_actions(default_case->actions, in_loop, depth + 1, loop_slots, stats, reason_out)) {
-                    return false;
-                }
-            } else if (!has_case) {
-                reason_out = "condition_missing";
-                return false;
-            }
-            continue;
-        }
-
-        if (action.type == RhsActionType::FOR) {
-            if (loop_slots > RhsMirFrame::kMaxLoopSlots - 2) {
-                reason_out = "rhs_loop_nesting_limit_exceeded";
-                return false;
-            }
-            ++stats.command_count;
-            if (!add_budget(stats, 5, reason_out)) return false;
-            if (!validate_actions(action.body_actions, true, depth + 1, loop_slots + 2, stats, reason_out)) {
-                return false;
-            }
-            continue;
-        }
-
-        if (action.type == RhsActionType::WHILE) {
-            if (!action.condition) {
-                reason_out = "condition_missing";
-                return false;
-            }
-            if (action.max_iterations <= 0) {
-                reason_out = "while_limit_invalid";
-                return false;
-            }
-            if (loop_slots > RhsMirFrame::kMaxLoopSlots - 1) {
-                reason_out = "rhs_loop_nesting_limit_exceeded";
-                return false;
-            }
-            ++stats.command_count;
-            ++stats.condition_count;
-            if (!add_budget(stats, 3, reason_out)) return false;
-            if (!validate_actions(action.body_actions, true, depth + 1, loop_slots + 1, stats, reason_out)) {
-                return false;
-            }
-            continue;
-        }
-
-        if (action.type == RhsActionType::BREAK || action.type == RhsActionType::CONTINUE) {
-            if (!in_loop) {
-                reason_out = "control_flow_unsupported";
-                return false;
-            }
-            if (!add_budget(stats, 1, reason_out)) return false;
             continue;
         }
 
@@ -246,8 +140,6 @@ public:
         function_ = MIR_new_func_arr(ctx_, func_name.c_str(), 1, &result, 1, &argument);
         frame_ = MIR_reg(ctx_, "frame", function_->u.func);
         tmp_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "tmp");
-        tmp2_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "tmp2");
-        while_limit_exceeded_ = MIR_new_label(ctx_);
     }
 
     MIR_item_t compile(std::vector<CompiledAction> const& root_actions) {
@@ -257,11 +149,9 @@ public:
         jump(dispatch);
         mark(start);
 
-        (void)emit_actions(root_actions);
+        emit_actions(root_actions);
 
         emit(MIR_RET, imm(static_cast<int64_t>(RhsMirStatus::Done)));
-        mark(while_limit_exceeded_);
-        emit(MIR_RET, imm(static_cast<int64_t>(RhsMirStatus::WhileLimitExceeded)));
 
         mark(dispatch);
         std::vector<MIR_op_t> destinations;
@@ -278,12 +168,6 @@ public:
     }
 
 private:
-    struct LoopTarget {
-        MIR_label_t continue_label;
-        MIR_label_t break_label;
-        std::size_t outer_scope_depth;
-    };
-
     MIR_op_t reg(MIR_reg_t value) { return MIR_new_reg_op(ctx_, value); }
     MIR_op_t imm(int64_t value) { return MIR_new_int_op(ctx_, value); }
     MIR_op_t label(MIR_label_t value) { return MIR_new_label_op(ctx_, value); }
@@ -293,11 +177,7 @@ private:
     MIR_op_t continuation() { return frame_i64(offsetof(RhsMirFrame, continuation)); }
     MIR_op_t request() { return frame_i64(offsetof(RhsMirFrame, request)); }
     MIR_op_t index_field() { return frame_i64(offsetof(RhsMirFrame, index)); }
-    MIR_op_t arg_field() { return frame_i64(offsetof(RhsMirFrame, arg)); }
     MIR_op_t flag_field() { return frame_i64(offsetof(RhsMirFrame, flag)); }
-    MIR_op_t counter(std::size_t slot) {
-        return frame_i64(offsetof(RhsMirFrame, counters) + slot * sizeof(int64_t));
-    }
 
     template <class... Operands>
     void emit(MIR_insn_code_t code, Operands... operands) {
@@ -308,50 +188,37 @@ private:
     void mark(MIR_label_t point) { MIR_append_insn(ctx_, function_, point); }
     void jump(MIR_label_t point) { emit(MIR_JMP, label(point)); }
 
-    void host_request(RhsHostRequest req, int64_t idx, MIR_op_t arg) {
+    void host_request(RhsHostRequest req, int64_t idx) {
         auto resume = MIR_new_label(ctx_);
         int64_t const next_cont = static_cast<int64_t>(continuations_.size());
         continuations_.push_back(resume);
         emit(MIR_MOV, continuation(), imm(next_cont));
         emit(MIR_MOV, request(), imm(static_cast<int64_t>(req)));
         emit(MIR_MOV, index_field(), imm(idx));
-        emit(MIR_MOV, arg_field(), arg);
         emit(MIR_RET, imm(static_cast<int64_t>(RhsMirStatus::HostRequest)));
         mark(resume);
     }
 
     void emit_scoped_block(std::vector<CompiledAction> const& actions) {
-        if (actions.empty()) {
-            return;
-        }
         bool const needs_scope = block_has_script_call(actions);
-        if (needs_scope) {
-            host_request(RhsHostRequest::EnterScope, 0, imm(0));
-            ++scope_depth_;
-        }
-        bool const terminated = emit_actions(actions);
-        if (needs_scope) {
-            --scope_depth_;
-            if (!terminated) {
-                host_request(RhsHostRequest::PopScopes, 1, imm(0));
-            }
-        }
+        if (needs_scope) host_request(RhsHostRequest::EnterScope, 0);
+        emit_actions(actions);
+        if (needs_scope) host_request(RhsHostRequest::LeaveScope, 0);
     }
 
-    // Returns true if control unconditionally exits the block (via break/continue).
-    bool emit_actions(std::vector<CompiledAction> const& actions) {
+    void emit_actions(std::vector<CompiledAction> const& actions) {
         for (CompiledAction const& action : actions) {
             if (is_linear_command_action(action)) {
                 int64_t const cmd_idx = static_cast<int64_t>(program_.commands.size());
                 program_.commands.push_back(&action);
-                host_request(RhsHostRequest::ExecCommand, cmd_idx, imm(0));
+                host_request(RhsHostRequest::ExecCommand, cmd_idx);
                 continue;
             }
 
             if (action.type == RhsActionType::IF) {
                 int64_t const cond_idx = static_cast<int64_t>(program_.conditions.size());
                 program_.conditions.push_back(action.condition.get());
-                host_request(RhsHostRequest::EvalCondition, cond_idx, imm(0));
+                host_request(RhsHostRequest::EvalCondition, cond_idx);
 
                 auto else_label = MIR_new_label(ctx_);
                 auto end_label = MIR_new_label(ctx_);
@@ -365,129 +232,7 @@ private:
                 continue;
             }
 
-            if (action.type == RhsActionType::SWITCH) {
-                int64_t const sw_idx = static_cast<int64_t>(program_.switch_actions.size());
-                program_.switch_actions.push_back(&action);
-                host_request(RhsHostRequest::EvalSwitchExpr, sw_idx, imm(0));
-
-                auto end_label = MIR_new_label(ctx_);
-                std::vector<std::pair<std::size_t, MIR_label_t>> case_targets;
-                case_targets.reserve(action.switch_cases.size());
-                SwitchCase const* default_case = nullptr;
-
-                for (std::size_t case_idx = 0; case_idx < action.switch_cases.size(); ++case_idx) {
-                    auto const& switch_case = action.switch_cases[case_idx];
-                    if (switch_case.is_default) {
-                        default_case = &switch_case;
-                        continue;
-                    }
-                    auto body_label = MIR_new_label(ctx_);
-                    case_targets.emplace_back(case_idx, body_label);
-                    host_request(RhsHostRequest::EvalSwitchCase, sw_idx, imm(static_cast<int64_t>(case_idx)));
-                    emit(MIR_MOV, reg(tmp_), flag_field());
-                    emit(MIR_BT, label(body_label), reg(tmp_));
-                }
-
-                if (default_case != nullptr) {
-                    emit_scoped_block(default_case->actions);
-                }
-                jump(end_label);
-
-                for (auto const& target : case_targets) {
-                    mark(target.second);
-                    emit_scoped_block(action.switch_cases[target.first].actions);
-                    jump(end_label);
-                }
-
-                mark(end_label);
-                continue;
-            }
-
-            if (action.type == RhsActionType::FOR) {
-                int64_t const for_idx = static_cast<int64_t>(program_.for_actions.size());
-                program_.for_actions.push_back(&action);
-
-                std::size_t const idx_slot = next_loop_slot_;
-                std::size_t const cnt_slot = next_loop_slot_ + 1;
-                next_loop_slot_ += 2;
-
-                auto for_iter = MIR_new_label(ctx_);
-                auto for_step = MIR_new_label(ctx_);
-                auto for_exit = MIR_new_label(ctx_);
-                auto for_end = MIR_new_label(ctx_);
-
-                host_request(RhsHostRequest::EnterFor, for_idx, imm(0));
-                emit(MIR_MOV, reg(tmp_), flag_field());
-                emit(MIR_BLE, label(for_end), reg(tmp_), imm(0));
-                emit(MIR_MOV, counter(cnt_slot), reg(tmp_));
-                emit(MIR_MOV, counter(idx_slot), imm(0));
-
-                mark(for_iter);
-                emit(MIR_MOV, reg(tmp_), counter(idx_slot));
-                host_request(RhsHostRequest::BindForItem, 0, reg(tmp_));
-
-                loop_stack_.push_back(LoopTarget{for_step, for_exit, scope_depth_});
-                emit_scoped_block(action.body_actions);
-                loop_stack_.pop_back();
-
-                mark(for_step);
-                emit(MIR_MOV, reg(tmp_), counter(idx_slot));
-                emit(MIR_ADD, reg(tmp_), reg(tmp_), imm(1));
-                emit(MIR_MOV, counter(idx_slot), reg(tmp_));
-                emit(MIR_MOV, reg(tmp2_), counter(cnt_slot));
-                emit(MIR_BLT, label(for_iter), reg(tmp_), reg(tmp2_));
-
-                mark(for_exit);
-                host_request(RhsHostRequest::ExitFor, 0, imm(0));
-                mark(for_end);
-
-                next_loop_slot_ -= 2;
-                continue;
-            }
-
-            if (action.type == RhsActionType::WHILE) {
-                int64_t const cond_idx = static_cast<int64_t>(program_.conditions.size());
-                program_.conditions.push_back(action.condition.get());
-
-                std::size_t const iter_slot = next_loop_slot_;
-                next_loop_slot_ += 1;
-
-                auto while_cond = MIR_new_label(ctx_);
-                auto while_end = MIR_new_label(ctx_);
-
-                emit(MIR_MOV, counter(iter_slot), imm(0));
-                mark(while_cond);
-                host_request(RhsHostRequest::EvalCondition, cond_idx, imm(1));
-                emit(MIR_MOV, reg(tmp_), flag_field());
-                emit(MIR_BF, label(while_end), reg(tmp_));
-
-                emit(MIR_MOV, reg(tmp_), counter(iter_slot));
-                emit(MIR_BGE, label(while_limit_exceeded_), reg(tmp_), imm(action.max_iterations));
-                emit(MIR_ADD, reg(tmp_), reg(tmp_), imm(1));
-                emit(MIR_MOV, counter(iter_slot), reg(tmp_));
-
-                loop_stack_.push_back(LoopTarget{while_cond, while_end, scope_depth_});
-                emit_scoped_block(action.body_actions);
-                loop_stack_.pop_back();
-
-                jump(while_cond);
-                mark(while_end);
-
-                next_loop_slot_ -= 1;
-                continue;
-            }
-
-            if (action.type == RhsActionType::BREAK || action.type == RhsActionType::CONTINUE) {
-                auto const& target = loop_stack_.back();
-                if (scope_depth_ > target.outer_scope_depth) {
-                    int64_t const pop_count = static_cast<int64_t>(scope_depth_ - target.outer_scope_depth);
-                    host_request(RhsHostRequest::PopScopes, pop_count, imm(0));
-                }
-                jump(action.type == RhsActionType::BREAK ? target.break_label : target.continue_label);
-                return true;
-            }
         }
-        return false;
     }
 
     MIR_context_t ctx_;
@@ -495,12 +240,7 @@ private:
     MIR_item_t function_ = nullptr;
     MIR_reg_t frame_ = 0;
     MIR_reg_t tmp_ = 0;
-    MIR_reg_t tmp2_ = 0;
-    MIR_label_t while_limit_exceeded_ = nullptr;
     std::vector<MIR_label_t> continuations_;
-    std::vector<LoopTarget> loop_stack_;
-    std::size_t scope_depth_ = 0;
-    std::size_t next_loop_slot_ = 0;
 };
 
 } // namespace
@@ -532,7 +272,7 @@ std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile(std::vector<ParsedRule> 
 
         ValidationStats stats;
         std::string reason;
-        if (!validate_actions(rule.compiled_actions, false, 0, 0, stats, reason)) {
+        if (!validate_actions(rule.compiled_actions, 0, stats, reason)) {
             coverage.compile_failed = true;
             if (!reason.empty()) {
                 add_unique_reason(coverage.lowering_errors, reason.c_str());

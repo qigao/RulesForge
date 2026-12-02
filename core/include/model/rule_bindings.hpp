@@ -15,10 +15,10 @@ using RhsBindingScope = std::map<std::string, BindingKind>;
 
 // Logical identity within its owning binding scope. LHS declaration IDs are
 // allocated uniquely in the semantic program; each rule's common RHS IDs
-// index its branch projections. Iterator/result IDs are local to the RHS.
+// index its branch projections. Script result IDs are local to the RHS.
 using BindingId = std::size_t;
 inline constexpr BindingId invalid_binding_id = std::numeric_limits<BindingId>::max();
-enum class BindingSource { Unresolved, Match, Global, Iterator, ScriptResult };
+enum class BindingSource { Unresolved, Match, ScriptResult };
 struct BindingAddress {
     BindingSource source = BindingSource::Unresolved;
     BindingId id = invalid_binding_id;

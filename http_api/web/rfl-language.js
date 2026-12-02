@@ -7,10 +7,10 @@
 
   const RFL_KEYWORDS = [
     // Top-level & structure
-    'package', 'import', 'schema', 'global', 'declare', 'enum', 'function',
+    'package', 'import', 'schema', 'declare', 'enum',
     'query', 'rule', 'when', 'then', 'end',
     // Rule attributes (hyphenated forms handled explicitly in tokenizer)
-    'salience', 'extends', 'timer', 'enabled', 'duration',
+    'salience', 'enabled',
     // LHS patterns & clauses
     'or', 'not', 'exists', 'forall', 'eval', 'from', 'accumulate', 'collect',
     'unnest', 'over', 'window', 'time', 'length',
@@ -21,8 +21,7 @@
     'after', 'before', 'coincides', 'during', 'within', 'of',
     // RHS actions & control flow
     'insert', 'insertLogical', 'update', 'retract', 'halt',
-    'setFocus', 'call', 'into', 'if', 'else', 'for', 'while',
-    'switch', 'case', 'default', 'break', 'continue',
+    'setFocus', 'call', 'into', 'if', 'else',
     // Misc keywords
     'binary', 'codec'
   ];
@@ -70,20 +69,16 @@
     'package': 'Declares the namespace for types, rules, and queries in this RFL file.',
     'import': 'Imports another RFL file (`import pkg.Type` / `import pkg.*`) or a DataBind schema (`import schema "file.schema"`).',
     'schema': 'Used with `import schema "path.schema"` to import external DataBind input types.',
-    'global': 'Declares a session-scoped global variable (e.g., `global List results`).',
     'declare': 'Declares an internal derived fact type produced inside the rule session.',
     'enum': 'Defines a fixed set of symbolic enum values usable in constraints and RHS assignments.',
     'rule': 'Defines a production rule with optional attributes, `when` (LHS) patterns, and `then` (RHS) actions.',
     'query': 'Defines a named query over working memory (`query "Name"(Type $param) ... end`).',
     'salience': 'Integer priority for rule conflict resolution (higher fires first).',
-    'extends': 'Inherits LHS patterns from a parent rule (`extends "ParentRule"`).',
     'agenda-group': 'Assigns this rule to a named agenda focus group (`setFocus("group")`).',
     'activation-group': 'At most one rule in the same activation-group fires per match cycle.',
-    'no-loop': 'Prevents a rule from reactivating itself via its own `update`/`modify` RHS actions.',
+    'no-loop': 'Prevents a rule from reactivating itself via its own `update` actions.',
     'lock-on-active': 'Prevents reactivation while the rule\'s agenda-group is active.',
     'auto-focus': 'Automatically focuses this rule\'s agenda-group when activated.',
-    'timer': 'Delayed/periodic firing: `timer <initial_ms>` or `timer <initial_ms>, <repeat_ms>`.',
-    'duration': 'Requires the rule condition to stay true for `<ms>` milliseconds before firing.',
     'accumulate': 'Aggregates matching facts (`sum`, `count`, `avg`, `min`, `max`), optionally with `over window:length(N)` or `over window:time(60s)`.',
     'collect': 'Collects all matching source facts into a collection binding.',
     'unnest': 'Iterates elements of a bound collection field (`from unnest($order.items)`).',
@@ -451,11 +446,6 @@
             label: 'if / else',
             detail: 'RHS conditional block',
             insertText: 'if \\$${1:o}.${2:total} > ${3:1000} {\n    ${4:update \\$o { tier = "VIP" }}\n} else {\n    ${5:update \\$o { tier = "STD" }}\n}'
-          },
-          {
-            label: 'for ... in',
-            detail: 'RHS loop over collection',
-            insertText: 'for \\$${1:x} in \\$${2:order}.${3:items} {\n    ${4}\n}'
           }
         ];
 
@@ -470,7 +460,7 @@
           });
         }
 
-        // Dynamic backend symbols: declarations, schema types, enums, globals, queries
+        // Dynamic backend symbols: declarations, schema types, enums, queries
         for (const decl of (symbols.declarations || [])) {
           suggestions.push({
             label: decl.name,
@@ -497,15 +487,6 @@
               range
             });
           }
-        }
-        for (const g of (symbols.globals || [])) {
-          suggestions.push({
-            label: '$' + g.name,
-            kind: monaco.languages.CompletionItemKind.Variable,
-            detail: `global ${g.type} ${g.name}`,
-            insertText: '$' + g.name,
-            range
-          });
         }
 
         // Keywords, built-in types & functions

@@ -23,10 +23,8 @@ enum class TokenType : uint8_t {
     TK_THEN,
     TK_END,
     TK_SALIENCE,
-    TK_EXTENDS,
     TK_AGENDA_GROUP,
     TK_ACTIVATION_GROUP,
-    TK_TIMER,
     TK_FROM,
     TK_NOT,
     TK_EXISTS,
@@ -39,7 +37,6 @@ enum class TokenType : uint8_t {
     TK_DECLARE,
     TK_ENUM,
     TK_QUERY,
-    TK_GLOBAL,
     TK_PACKAGE,
     TK_IMPORT,
     TK_OR,
@@ -51,7 +48,6 @@ enum class TokenType : uint8_t {
     TK_NO_LOOP,
     TK_LOCK_ON_ACTIVE,
     TK_ENABLED,
-    TK_DURATION_KW,
     TK_AUTO_FOCUS,
     TK_BINARY,      // binary
     TK_CODEC,       // codec
@@ -156,10 +152,8 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_THEN:             return "THEN";
         case TokenType::TK_END:              return "END";
         case TokenType::TK_SALIENCE:         return "SALIENCE";
-        case TokenType::TK_EXTENDS:          return "EXTENDS";
         case TokenType::TK_AGENDA_GROUP:     return "AGENDA_GROUP";
         case TokenType::TK_ACTIVATION_GROUP: return "ACTIVATION_GROUP";
-        case TokenType::TK_TIMER:            return "TIMER";
         case TokenType::TK_FROM:             return "FROM";
         case TokenType::TK_NOT:              return "NOT";
         case TokenType::TK_EXISTS:           return "EXISTS";
@@ -172,7 +166,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_DECLARE:          return "DECLARE";
         case TokenType::TK_ENUM:             return "ENUM";
         case TokenType::TK_QUERY:            return "QUERY";
-        case TokenType::TK_GLOBAL:           return "GLOBAL";
         case TokenType::TK_PACKAGE:          return "PACKAGE";
         case TokenType::TK_IMPORT:           return "IMPORT";
         case TokenType::TK_OR:               return "OR";
@@ -184,7 +177,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_NO_LOOP:          return "NO_LOOP";
         case TokenType::TK_LOCK_ON_ACTIVE:   return "LOCK_ON_ACTIVE";
         case TokenType::TK_ENABLED:          return "ENABLED";
-        case TokenType::TK_DURATION_KW:      return "DURATION_KW";
         case TokenType::TK_AUTO_FOCUS:       return "AUTO_FOCUS";
         case TokenType::TK_BINARY:           return "BINARY";
         case TokenType::TK_CODEC:            return "CODEC";

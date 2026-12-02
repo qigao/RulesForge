@@ -101,9 +101,7 @@ void merge_parser_state(parser_state& dst, parser_state&& src) {
     dst.parsed_queries.insert(dst.parsed_queries.end(),
                               std::make_move_iterator(src.parsed_queries.begin()),
                               std::make_move_iterator(src.parsed_queries.end()));
-    dst.parsed_globals.insert(dst.parsed_globals.end(),
-                              std::make_move_iterator(src.parsed_globals.begin()),
-                              std::make_move_iterator(src.parsed_globals.end()));
+
 }
 
 struct VirtualImportContext {
@@ -607,20 +605,6 @@ std::string serialize_frontend_result_json(FrontendCompileResult const& result) 
             append_json_string(out, en.values[v].name);
         }
         out.append("]}");
-    }
-    out.push_back(']');
-
-    out.append(",\"globals\":[");
-    for (std::size_t i = 0; i < result.state.parsed_globals.size(); ++i) {
-        if (i > 0) {
-            out.push_back(',');
-        }
-        auto const& g = result.state.parsed_globals[i];
-        out.append("{\"type\":");
-        append_json_string(out, g.type);
-        out.append(",\"name\":");
-        append_json_string(out, g.name);
-        out.push_back('}');
     }
     out.push_back(']');
 

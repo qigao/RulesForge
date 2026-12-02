@@ -123,9 +123,9 @@ suite("RFL Engine") {
                           "list<string> tags; map<string,int32> scores; string name; }";
             }
 
-            std::string const drl = std::string("import \"")
+            std::string const drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     rule "adult customer"
                     when
                         $c : Customer(age >= 18, name == "Ada")
@@ -178,7 +178,7 @@ suite("RFL Engine") {
 
             std::string const drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     declare Alert
                         message: String
                     end
@@ -229,9 +229,9 @@ suite("RFL Engine") {
                           "message Customer { int32 age; }";
             }
 
-            std::string const drl = std::string("import \"")
+            std::string const drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     declare Customer
                         status: String
                     end
@@ -600,93 +600,7 @@ suite("RFL Engine") {
             // Sub-microsecond condition evaluation may legitimately round to zero.
         }
 
-        it("executes single switch RHS through C++ action plan") {
-            auto session = build_session(R"(
-                declare Order
-                    level: int
-                    discount: int
-                end
-                rule "Switch Discount"
-                when
-                    $o : Order(discount == 0)
-                then
-                    switch $o.level {
-                        case 1 {
-                            update $o { discount = 10 }
-                        }
-                        case 2 {
-                            update $o { discount = 20 }
-                        }
-                        default {
-                            update $o { discount = 5 }
-                        }
-                    }
-                end
-            )");
-
-            auto order = std::make_shared<Fact>();
-            order->type = "Order";
-            order->fields["level"] = int64_t(1);
-            order->fields["discount"] = int64_t(0);
-
-            auto second = std::make_shared<Fact>();
-            second->type = "Order";
-            second->fields["level"] = int64_t(2);
-            second->fields["discount"] = int64_t(0);
-
-            auto defaulted = std::make_shared<Fact>();
-            defaulted->type = "Order";
-            defaulted->fields["level"] = int64_t(3);
-            defaulted->fields["discount"] = int64_t(0);
-
-            session->add_fact(order);
-            session->add_fact(second);
-            session->add_fact(defaulted);
-            rulesforge::rhs_prof::reset_stats();
-            int fired = session->fire_all_rules();
-            auto stats = rulesforge::rhs_prof::get_stats();
-
-            check(fired == 3);
-            check(std::get<int64_t>(order->fields["discount"]) == 10);
-            check(std::get<int64_t>(second->fields["discount"]) == 20);
-            check(std::get<int64_t>(defaulted->fields["discount"]) == 5);
-            check(stats.cpp_action_plan_exec_count == 3);
-            check(stats.cpp_action_plan_error_count == 0);
-        }
-
-        it("executes single while RHS through C++ action plan at runtime") {
-            auto session = build_session(R"(
-                declare Counter
-                    count: int
-                    limit: int
-                end
-                rule "While Counter"
-                when
-                    $c : Counter(count == 0)
-                then
-                    while $c.count < $c.limit {
-                        update $c { count = $c.count + 1 }
-                    }
-                end
-            )");
-
-            auto counter = std::make_shared<Fact>();
-            counter->type = "Counter";
-            counter->fields["count"] = int64_t(0);
-            counter->fields["limit"] = int64_t(2);
-
-            session->add_fact(counter);
-            rulesforge::rhs_prof::reset_stats();
-            int fired = session->fire_all_rules();
-            auto stats = rulesforge::rhs_prof::get_stats();
-
-            check(fired == 1);
-            check(std::get<int64_t>(counter->fields["count"]) == 2);
-            check(stats.cpp_action_plan_exec_count >= 1);
-            check(stats.cpp_action_plan_error_count == 0);
-        }
-
-        it("executes simple single for RHS through C++ action plan at runtime") {
+        it("inserts results for each matched collection element") {
             auto session = build_session(R"(
                 declare Item
                     value: int
@@ -697,13 +611,12 @@ suite("RFL Engine") {
                 declare Result
                     value: int
                 end
-                rule "For Results"
+                rule "Unnest Results"
                 when
                     $c : Container()
+                    $item : Item() from unnest($c.items)
                 then
-                    for $item in $c.items {
-                        insert Result { value = $item.value }
-                    }
+                    insert Result { value = $item.value }
                 end
             )");
 
@@ -726,7 +639,7 @@ suite("RFL Engine") {
             int fired = session->fire_all_rules();
             auto stats = rulesforge::rhs_prof::get_stats();
 
-            check(fired == 1);
+            check_equal(fired, 2);
             check(session->get_fact_count() == 5);
             std::vector<int64_t> result_values;
             for (int64_t id = 1; id <= session->get_next_fact_id(); ++id) {
@@ -742,7 +655,7 @@ suite("RFL Engine") {
             check(result_values.size() == 2);
             check(result_values[0] == 10);
             check(result_values[1] == 20);
-            check(stats.cpp_action_plan_exec_count >= 1);
+            check_equal(stats.cpp_action_plan_exec_count, 2u);
             check(stats.cpp_action_plan_error_count == 0);
         }
 
@@ -815,30 +728,28 @@ suite("RFL Engine") {
             check_equal(session->execute_query("Swapped").size(), 1u);
         }
 
-        it("assigns non-scalar globals directly without using the expression backend") {
+        it("assigns a list from an explicit input fact") {
             auto session = build_session(R"(
-                global List results
-
                 declare Trigger
                     flag: int
+                    results: List<int>
                 end
                 declare Snapshot
                     items: List<int>
                     itemCount: int
                 end
-                rule "Use Global List"
+                rule "Use Input List"
                 when
                     $t : Trigger(flag == 1)
                 then
-                    insert Snapshot { items = $results, itemCount = $results.size }
+                    insert Snapshot { items = $t.results, itemCount = $t.results.size }
                 end
             )");
-
-            session->set_global("results", make_typed_list({int64_t(10), int64_t(20)}));
 
             auto trigger = std::make_shared<Fact>();
             trigger->type = "Trigger";
             trigger->fields["flag"] = int64_t(1);
+            trigger->fields["results"] = make_typed_list({int64_t(10), int64_t(20)});
             session->add_fact(trigger);
 
             rulesforge::rhs_prof::reset_stats();

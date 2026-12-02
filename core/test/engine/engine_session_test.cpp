@@ -22,7 +22,7 @@ struct TestFixture {
 
 static std::shared_ptr<KnowledgeBase> create_test_kb() {
     std::string drl = R"(
-        package com.example.testing;
+        package com.example.testing
 
         declare Person
             name: String
@@ -206,7 +206,7 @@ suite("Engine Session") {
         it("fires rule and inserts fact") {
             TestFixture fixture;
             fixture.build_session(R"(
-                package com.example.testing;
+                package com.example.testing
                 declare Person
                     name: String
                     age: int
@@ -498,106 +498,6 @@ suite("Engine Session") {
             bool has_rocket = std::find(item_names.begin(), item_names.end(), "Rocket") != item_names.end();
             check(has_anvil);
             check(has_rocket);
-        }
-    }
-
-    group("Global Containers") {
-        it("uses global List in RHS assignment and expression") {
-            TestFixture fixture;
-            fixture.build_session(R"(
-                global List results
-
-                declare Trigger
-                    flag: int
-                end
-
-                declare Snapshot
-                    items: List<int>
-                    itemCount: int
-                end
-
-                query "findSnapshots"
-                    $s: Snapshot()
-                end
-
-                rule "Use Global List"
-                when
-                    $t: Trigger(flag == 1)
-                then
-                    insert Snapshot { items = $results, itemCount = $results.size }
-                end
-            )");
-
-            fixture.session->set_global("results", make_typed_list({int64_t(10), int64_t(20)}));
-
-            auto trigger = std::make_shared<Fact>();
-            trigger->type = "Trigger";
-            trigger->fields["flag"] = int64_t(1);
-            fixture.session->add_fact(trigger);
-
-            int fired = fixture.session->fire_all_rules();
-            check(fired == 1);
-
-            QueryResult qr = fixture.session->execute_query("findSnapshots");
-            check(qr.size() == 1);
-            auto row = qr.single();
-            auto snap_opt = row.get("$s");
-            check(snap_opt.has_value());
-            Fact* snap = *snap_opt;
-
-            auto list_field = snap->get_field("items");
-            check(list_field.has_value());
-            auto list_ptr = std::get_if<std::shared_ptr<TypedList>>(&*list_field);
-            check(list_ptr != nullptr);
-            check(*list_ptr != nullptr);
-            check((*list_ptr)->values.size() == 2);
-            check(std::get<int64_t>((*list_ptr)->values[0]) == 10);
-            check(std::get<int64_t>((*list_ptr)->values[1]) == 20);
-
-            auto item_count = snap->get_field("itemCount");
-            check(item_count.has_value());
-            check(std::get<int64_t>(*item_count) == 2);
-        }
-
-        it("iterates global List in for loop") {
-            TestFixture fixture;
-            fixture.build_session(R"(
-                global List results
-
-                declare Trigger
-                    flag: int
-                end
-
-                declare Result
-                    value: int
-                end
-
-                query "findResults"
-                    $r: Result()
-                end
-
-                rule "Iterate Global List"
-                when
-                    $t: Trigger(flag == 1)
-                then
-                    for $x in $results {
-                        insert Result { value = $x.value }
-                    }
-                end
-            )");
-
-            fixture.session->set_global("results", make_typed_list({int64_t(3), int64_t(5), int64_t(8)}));
-
-            auto trigger = std::make_shared<Fact>();
-            trigger->type = "Trigger";
-            trigger->fields["flag"] = int64_t(1);
-            fixture.session->add_fact(trigger);
-
-            int fired = fixture.session->fire_all_rules();
-            check(fired == 1);
-
-            QueryResult qr = fixture.session->execute_query("findResults");
-            check(qr.size() == 3);
         }
     }
 
@@ -1044,14 +944,6 @@ suite("Engine Session") {
             }
             check(retract_threw);
 
-            bool global_threw = false;
-            try {
-                fixture.session->set_global("threshold", static_cast<int64_t>(10));
-            } catch (std::runtime_error const&) {
-                global_threw = true;
-            }
-            check(global_threw);
-
             bool focus_threw = false;
             try {
                 fixture.session->set_focus("MAIN");
@@ -1095,11 +987,6 @@ suite("Engine Session") {
 
             fixture.session->reset();
             check(fixture.session->is_consistent());
-
-            fixture.session->set_global("threshold", static_cast<int64_t>(10));
-            auto threshold = fixture.session->get_global("threshold");
-            check(threshold.has_value());
-            check(std::get<int64_t>(*threshold) == 10);
 
             fixture.session->set_validation_mode(ValidationMode::Warn);
             check(fixture.session->get_validation_mode() == ValidationMode::Warn);

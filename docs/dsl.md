@@ -39,10 +39,8 @@ A file is a sequence of top-level statements:
 
 - `package`
 - `import`
-- `global`
 - `declare`
 - `enum`
-- `function` (parsed and stored)
 - `query`
 - `rule`
 
@@ -57,8 +55,6 @@ Example:
 ```rfl
 package com.example.rules
 import schema "customer.schema"
-global List results
-
 declare AuditLog
     msg: String
 end
@@ -72,7 +68,7 @@ end
 ```
 
 Notes:
-- Qualified names used by `package`, `import`, globals, and type references may contain segments such as `time`, `length`, and `window`.
+- Qualified names used by `package`, `import`, and type references may contain segments such as `time`, `length`, and `window`.
 - Duration literals supported by the rulesforge/parser are `ms`, `s`, `m`, and `h`.
 
 ## 1.1 Import Forms
@@ -88,7 +84,7 @@ Schema imports are accepted for external input types:
 
 ```rfl
 import schema "customer.schema"
-import "orders.schema"
+import schema "orders.schema"
 ```
 
 RulesForge uses one schema source for external input data:
@@ -98,30 +94,11 @@ RulesForge uses one schema source for external input data:
 - Schema import paths are resolved relative to the RFL file that contains the import, then through configured base directories.
 - Standard namespace imports resolve RFL files such as `com.example.Type` -> `com/example/Type.rfl` through configured base directories.
 
-## 1.2 Globals
+## 1.2 Configuration Facts
 
-`global` declarations are parsed and now initialized in each session:
-
-```rfl
-global List results
-global Map metadata
-global Set tags
-```
-
-Runtime behavior:
-- globals are session-scoped (different sessions do not share them)
-- default values by type name:
-  - `*List` -> empty `TypedList`
-  - `*Set` -> empty `ValueSet`
-  - `*Map` -> empty `ValueMap`
-  - other types -> `nil`
-- host code can override values with `StatefulSession::set_global(name, value)`
-- RHS variable resolution checks local bindings (`$x`) first, then globals
-
-RHS examples:
-- whole value: `items = $results`
-- container size (numeric expr): `count = $results.size`
-- map key access via dot: `v = $metadata.someKey`
+Bind a configuration fact in the rule condition to read threshold, collection,
+and other inputs supplied by the host. Use host-scheduled tick or deadline
+facts for rules that run on a schedule.
 
 ## 2. Declarations
 
@@ -261,16 +238,12 @@ end
 ### 3.1 Supported Attributes
 
 - `salience <int>`
-- `extends "<ParentRuleName>"`
 - `agenda-group "<group>"`
 - `activation-group "<group>"`
-- `timer <initial_ms>`
-- `timer <initial_ms>, <repeat_ms>`
 - `no-loop`
 - `lock-on-active`
 - `enabled true|false`
 - `auto-focus true|false`
-- `duration <ms>`
 
 Notes:
 - `extends` merges parent LHS conditions into child rules.
@@ -504,10 +477,8 @@ tree; the action source is not stored or re-tokenized. Common OR bindings must
 have compatible kinds and declared types. Inline field aliases are read-only
 values: the terminal's branch-specific access layout selects their actual owner
 slot and field path. The semantic binder assigns rule-local BindingIds before
-execution. The shared RHS uses resolved addresses for match, iterator, script
-result and global operands; each terminal holds an indexed layout for the
-common match IDs. Nested loop declarations have distinct IDs even if their
-names match. The host global interface continues to use its declared names.
+execution. Each terminal holds an indexed layout for common match IDs.
+Toad results are owned by the action scope that binds them.
 Aggregate results and unnest elements cannot be direct
 mutation targets. Every OR branch must
 provide any RHS-visible fact binding, and CALL results cannot shadow names in
@@ -538,11 +509,7 @@ Signed relational literal tokens remain until the relational grammar is migrated
 - `halt`
 - `setFocus("group")`
 - `if / else if / else`
-- `for`
-- `while`
-- `switch / case / default`
-- `break`
-- `continue`
+- `call "export"(arguments) into $result`
 
 Example:
 
@@ -556,25 +523,12 @@ then
 end
 ```
 
-### 5.2 `for` Forms
+### 5.2 Matching Collections and Calling Toad
 
-1. Iterate collection field:
-
-```rfl
-for $x in $order.items { ... }
-```
-
-2. Iterate variable/container directly:
-
-```rfl
-for $x in $results { ... }
-```
-
-3. Iterate explicit variable list:
-
-```rfl
-for $x in ($a, $b, $c) { ... }
-```
+Bind collection elements in `when` with `from unnest($order.items)` to run an action
+once per match. Pass typed fields to a Toad export for complex calculations.
+A `call "export"(arguments) into $result` action binds the returned value
+within the current action block.
 
 ### 5.3 Assignment Value Types
 

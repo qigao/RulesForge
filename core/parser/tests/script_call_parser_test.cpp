@@ -72,13 +72,10 @@ suite("Script CALL syntax and lexical scopes") {
       check(!error.empty());
     }
   }
-  it("does not let branch or loop results escape") {
+  it("does not let branch results escape") {
     for (auto text :
          {"if true {call \"price\"(1) into $price} update $order {total=$price.total}",
-          "while false {call \"price\"(1) into $price} update $order {total=$price.total}",
-          "if true {call \"price\"(1) into $price} else {update $order {total=$price.total}}",
-          "switch 1 {case 1 {call \"price\"(1) into $price} default {update $order "
-          "{total=$price.total}}}"}) {
+          "if true {call \"price\"(1) into $price} else {update $order {total=$price.total}}"}) {
       std::string error;
       rulesforge::test::parse_rhs(text, {{"$order", 0}}, &error);
       check(!error.empty());

@@ -80,9 +80,6 @@ struct ScriptCatalog {
       }
       bind(action.then_actions);
       bind(action.else_actions);
-      bind(action.body_actions);
-      for (auto &c : action.switch_cases)
-        bind(c.actions);
     }
   }
 };

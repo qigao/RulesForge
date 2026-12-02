@@ -256,13 +256,14 @@ std::optional<ConstraintValue> Fact::get_field(std::vector<PathSegment> const& s
 
         if (!current_value) return seg.null_safe ? std::optional(ConstraintValue{NilValue{}}) : std::nullopt;
 
+        auto const& next_seg = segments[i + 1];
+        if (next_seg.name == "size" || next_seg.name == "isEmpty") {
+            continue;
+        }
+
         if (std::holds_alternative<FactList>(*current_value)) {
             current_map = nullptr;
             FactList const& fl = std::get<FactList>(*current_value);
-            auto const& next_seg = segments[i + 1];
-            if (next_seg.name == "size" || next_seg.name == "isEmpty") {
-                continue;
-            }
             if (fl.facts.empty()) return missing();
             if (fl.facts.size() != 1) {
                 return std::nullopt;

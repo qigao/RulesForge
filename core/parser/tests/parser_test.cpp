@@ -325,7 +325,7 @@ suite("Parser") {
 
         it("parses time window with bare millisecond integer and keyword in package name") {
             std::string drl = R"(
-                package test.sliding.time;
+                package test.sliding.time
                 rule "Accumulate Time Window"
                 when
                     $c : CountResult() from accumulate(
@@ -349,12 +349,11 @@ suite("Parser") {
 
 
     // ------------------------------------------------------------------
-    group("Declarations and Globals") {
-        it("parses declarations, globals, package and imports") {
+    group("Declarations and Imports") {
+        it("parses declarations, package and imports") {
             std::string drl = R"(
-                package com.example;
-                import com.example.model.Person;
-                global List results;
+                package com.example
+                import com.example.model.Person
                 declare Person
                     name : String
                     age : int
@@ -369,32 +368,19 @@ suite("Parser") {
             check(state.parsed_declarations[0].type_name == "Person");
             check(state.parsed_declarations[0].fields.size() == 2);
             check(state.parsed_declarations[0].fields[0].name == "name");
-            check(state.parsed_globals.size() == 1);
-            check(state.parsed_globals[0].type == "List");
-            check(state.parsed_globals[0].name == "results");
             check(state.parsed_imports.size() == 1);
             check(state.parsed_imports[0] == "com.example.model.Person");
         }
 
-        it("parses implicit schema imports") {
-            std::string drl = R"(
-                import "market.schema";
-                rule "schema import only"
-                when
-                then
-                end
-            )";
-
-            auto state = parse_success(drl, "rules.rfl");
-            check(state.schema_imports.size() == 1);
-            check(state.schema_imports[0].path == "market.schema");
-            check(state.schema_imports[0].source_name == "rules.rfl");
+        it("requires the schema import qualifier") {
+            auto errors = parse_expect_errors(R"(import "market.schema")", "rules.rfl");
+            check(!errors.empty());
         }
 
         it("parses explicit schema imports") {
             std::string drl = R"(
-                import schema "market.schema";
-                import schema "orders.schema";
+                import schema "market.schema"
+                import schema "orders.schema"
                 rule "schema import only"
                 when
                 then
@@ -411,7 +397,7 @@ suite("Parser") {
 
         it("rejects tbe schema imports") {
             std::string drl = R"(
-                import "market.tbe";
+                import schema "market.tbe"
                 rule "schema import only"
                 when
                 then
@@ -439,7 +425,7 @@ suite("Parser") {
 
         it("rejects string imports that are not schema files") {
             std::string drl = R"(
-                import "market.json";
+                import schema "market.json"
                 rule "bad string import"
                 when
                 then

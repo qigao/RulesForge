@@ -35,7 +35,7 @@ suite("Engine Sliding Window") {
     group("Length Window") {
         it("evicts oldest facts when length is exceeded") {
             std::string const drl = R"(
-                package test.sliding.len;
+                package test.sliding.len
                 declare CountResult result: double end
                 declare Result count: double end
                 rule "Test Length Window"
@@ -82,7 +82,7 @@ suite("Engine Sliding Window") {
     group("Time Window") {
         it("evicts old facts based on embedded timestamp field") {
             std::string const drl = R"(
-                package test.sliding.time;
+                package test.sliding.time
                 declare CountResult result: double end
                 declare Result count: double end
                 rule "Test Time Window"
