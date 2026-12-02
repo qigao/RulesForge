@@ -578,6 +578,11 @@ for $x in ($a, $b, $c) { ... }
 
 ### 5.3 Assignment Value Types
 
+An `update` evaluates and validates every assignment against the fact state at
+the start of that action. It applies the prepared values and propagates once
+if any field changes. Later actions can read those changes. Each field may
+appear only once in an `update`, `insert`, or `insertLogical` assignment list.
+
 Supported assignment values:
 - string literal
 - boolean literal (`true` / `false`)
