@@ -23,6 +23,22 @@ static_assert(ConstraintValueMember<BigIntValue>);
 static_assert(ConstraintValueMember<MoneyValue>);
 
 suite("ConstraintValue") {
+    it("decodes exact enum member numbers and rejects invalid or overflowing spellings") {
+        auto minimum = parse_enum_numeric("-9223372036854775808", false);
+        auto maximum = parse_enum_numeric("18446744073709551615", true);
+        auto hex = parse_enum_numeric("0xFF", false);
+        check(minimum.has_value());
+        check(maximum.has_value());
+        check(hex.has_value());
+        if (minimum) check(*minimum == EnumNumericValue{int64_t{-9223372036854775807LL - 1}});
+        if (maximum) check(*maximum == EnumNumericValue{uint64_t{18446744073709551615ULL}});
+        if (hex) check(*hex == EnumNumericValue{int64_t{255}});
+        check(!parse_enum_numeric("9223372036854775808", false));
+        check(!parse_enum_numeric("18446744073709551616", true));
+        check(!parse_enum_numeric("-1", true));
+        check(!parse_enum_numeric("12junk", false));
+    }
+
     group("bool") {
         it("stores booleans without collapsing them into integers") {
             ConstraintValue enabled{true};

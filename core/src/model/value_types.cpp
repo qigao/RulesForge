@@ -2,6 +2,9 @@
 #include "model/fact.hpp"
 #include <cstl.h>
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+#include <cctype>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -68,6 +71,24 @@ std::string format_datetime(DateTimeValue const& value) {
 }
 
 } // namespace
+
+std::optional<EnumNumericValue> parse_enum_numeric(char const* text, bool unsigned_value) {
+    if (!text || !*text || std::isspace(static_cast<unsigned char>(*text)))
+        return std::nullopt;
+    char* end = nullptr;
+    errno = 0;
+    if (unsigned_value) {
+        if (*text == '-') return std::nullopt;
+        auto value = std::strtoull(text, &end, 0);
+        if (errno == ERANGE || end == text || *end != '\0')
+            return std::nullopt;
+        return EnumNumericValue{static_cast<uint64_t>(value)};
+    }
+    auto value = std::strtoll(text, &end, 0);
+    if (errno == ERANGE || end == text || *end != '\0')
+        return std::nullopt;
+    return EnumNumericValue{static_cast<int64_t>(value)};
+}
 
 // --- ConstraintValueCompare implementation ---
 bool ConstraintValueCompare::operator()(ConstraintValue const& a, ConstraintValue const& b) const {

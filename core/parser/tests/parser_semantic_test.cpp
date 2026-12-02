@@ -85,6 +85,42 @@ static void expect_one_error(std::string const& drl, std::string const& expected
 // ---------------------------------------------------------------------------
 
 suite("Semantic Analysis") {
+    it("preserves canonical enum names, native ordinals and unsigned metadata") {
+        auto result = run_semantic_analysis(R"(
+            package example.model
+            enum Currency CNY, USD end
+            enum Flags<uint64> FIRST, SECOND end
+        )");
+        check(result.success);
+        check(result.state.parsed_enums.size() == 2u);
+        if (!result.success || result.state.parsed_enums.size() != 2u) return;
+        auto const& currency = result.state.parsed_enums[0];
+        auto const& flags = result.state.parsed_enums[1];
+        check(currency.enum_name == "example.model.Currency");
+        check(flags.enum_name == "example.model.Flags");
+        check(currency.values.size() == 2u);
+        check(flags.values.size() == 2u);
+        if (currency.values.size() == 2u && flags.values.size() == 2u) {
+            check(currency.values[0].name == "CNY");
+            check(currency.values[0].value == EnumNumericValue{int64_t{0}});
+            check(currency.values[1].value == EnumNumericValue{int64_t{1}});
+            check(flags.values[1].value == EnumNumericValue{uint64_t{1}});
+        }
+    }
+
+    it("rejects duplicate enum members, duplicate types and invalid underlying types") {
+        for (auto const* source : {
+                "enum Currency CNY, CNY end",
+                "enum Currency CNY end enum Currency USD end",
+                "enum Currency<double> CNY end",
+                "enum Currency end"
+            }) {
+            auto result = run_semantic_analysis(source);
+            check(!result.success);
+            check(!result.errors.empty());
+        }
+    }
+
     it("rejects invalid collection receivers and declared element or key types") {
         std::string const declarations = R"(
             declare Bag names: List<String> counts: Set<int> lookup: Map<String, int> end
