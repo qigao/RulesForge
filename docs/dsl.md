@@ -226,8 +226,11 @@ Comparisons and assignments with declared enum types require compatible types.
 For host-created facts, supply an `EnumValue` for a named enum field. Use a
 `uint64_t` value for `uint64` backing and `int64_t` for every other backing
 type. Warn and Strict fact admission check the canonical type name, storage
-alternative, and numeric range against the declaration. C callers can read
-enum fields with `ruleforge_fact_get_field_as_enum`.
+alternative, and numeric range against the declaration. These checks also
+apply to declared named enum elements of lists and sets and to map keys and
+values, including nested collections. Missing fields, `nil`, and empty
+collections are valid. C callers can read enum fields with
+`ruleforge_fact_get_field_as_enum`.
 
 ## 3. Rule Definition
 

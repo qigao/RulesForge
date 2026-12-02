@@ -691,6 +691,74 @@ suite("Engine Session") {
             check_equal(fixture.session->get_fact_count(), 1u);
         }
 
+        it("checks declared enum slots in collection facts before strict insertion") {
+            TestFixture fixture;
+            fixture.build_session(R"(
+                package orders
+                enum Status Pending, Paid end
+                enum Decision Reject, Accept end
+                declare Order
+                    history: List<Status>
+                    seen: Set<Status>
+                    routes: Map<Status, List<Map<String, Status>>>
+                    dynamic_history: List
+                end
+            )");
+            fixture.session->set_validation_mode(ValidationMode::Strict);
+
+            auto make_order = [](std::string_view field, ConstraintValue value) {
+                auto fact = std::make_shared<Fact>();
+                fact->type = "orders.Order";
+                fact->fields[field] = std::move(value);
+                return fact;
+            };
+            auto make_routes = [](ConstraintValue key, ConstraintValue status) {
+                auto region = std::make_shared<ValueMap>();
+                region->entries[std::string("west")] = std::move(status);
+                auto routes = std::make_shared<ValueMap>();
+                routes->entries[std::move(key)] = make_typed_list({std::move(region)});
+                return routes;
+            };
+            EnumValue const paid{"orders.Status", int64_t{1}, "Paid"};
+            EnumValue const other{"orders.Decision", int64_t{1}, "Accept"};
+            auto valid = make_order("routes", make_routes(paid, paid));
+            valid->fields["history"] = make_typed_list({NilValue{}, paid});
+            valid->fields["seen"] = make_value_set();
+            valid->fields["dynamic_history"] = make_typed_list({other});
+            auto wrong_list = make_order("history", make_typed_list({paid, other}));
+
+            check_throws_with(fixture.session->add_facts(
+                                  std::vector<Fact*>{valid.get(), wrong_list.get()}),
+                              "List element [1] - Enum type mismatch");
+            auto seen = std::make_shared<ValueSet>();
+            seen->values.insert(other);
+            check_throws_with(fixture.session->add_fact(make_order("seen", std::move(seen))),
+                              "Set element [0] - Enum type mismatch");
+            check_throws_with(fixture.session->add_fact(make_order("routes", make_routes(other, paid))),
+                              "Map key [0] - Enum type mismatch");
+            auto wrong_path = std::make_shared<ValueMap>();
+            wrong_path->entries[paid] = std::string("west");
+            check_throws_with(fixture.session->add_fact(make_order("routes", std::move(wrong_path))),
+                              "Map value [0] - Type mismatch - expected 'List', got 'String'");
+            auto large = make_routes(paid, EnumValue{"orders.Status", int64_t{2147483648LL}, {}});
+            check_throws_with(fixture.session->add_fact(make_order("routes", std::move(large))),
+                              "Map value [0] - List element [0] - Map value [0] - "
+                              "Value for enum 'orders.Status' is outside backing type 'int'");
+            auto wrong_storage = make_typed_list({EnumValue{"orders.Status", uint64_t{1}, "Paid"}});
+            check_throws_with(fixture.session->add_fact(make_order("history", std::move(wrong_storage))),
+                              "requires the canonical 'int' representation");
+            auto raw_name = make_typed_list({std::string("Paid")});
+            check_throws_with(fixture.session->add_fact(make_order("history", std::move(raw_name))),
+                              "expected enum 'orders.Status', got 'String'");
+            check_equal(fixture.session->get_fact_count(), 0u);
+
+            fixture.session->add_fact(valid);
+            check_equal(fixture.session->get_fact_count(), 1u);
+            fixture.session->set_validation_mode(ValidationMode::Warn);
+            fixture.session->add_fact(wrong_list);
+            check_equal(fixture.session->get_fact_count(), 2u);
+        }
+
         it("rolls back update when rhs insert fails in strict mode") {
             TestFixture fixture;
             fixture.build_session(R"(

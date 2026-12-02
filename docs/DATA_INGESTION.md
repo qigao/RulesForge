@@ -71,6 +71,10 @@ available. Imported enums retain the exact backing type from DataBind. The
 `out_value` when it fits in `int64_t`. Pass `NULL` for `out_value` to read
 the name of a `uint64` member above `INT64_MAX`.
 
+Imported lists, sets, and string-keyed maps preserve the named enum type for
+each declared enum element or mapped value. Rules can compare these values
+with qualified member literals, such as `history[0] == Status.PAID`.
+
 Owned DataBind objects support JSON, YAML, XML, CSV, and schema binary through
 `ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and
 `ruleforge_data_bind_object_write`. Release any serialized buffer with
