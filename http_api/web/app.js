@@ -13,8 +13,6 @@
 
 import schema "../schemas/order.schema"
 
-global List audit_log
-
 declare PricingAlert
     orderId: int
     tier: String
@@ -115,10 +113,9 @@ then
 end
 
 rule "PremiumAdultCheck"
-extends "BaseAdultCheck"
 salience 5
 when
-    $c: Customer(vip == true)
+    $c: Customer(age >= 18 && vip == true)
 then
     insert AuditRecord { message = "vip adult verified" }
 end

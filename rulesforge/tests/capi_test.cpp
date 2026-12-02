@@ -578,9 +578,9 @@ end
                 "rulesforge_capi_databind_object_session.schema",
                 "schema ObjectSession [id(53), version(1), byte_order(little)]; "
                 "message ObjectFact { int32 value; }");
-            std::string rfl = std::string("import \"")
+            std::string rfl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
 query "FindObjectFact"
     $fact : ObjectFact(value == 17)
 end
@@ -635,9 +635,9 @@ end
                           "message Customer { int32 age; double score; string name; }";
             }
 
-            std::string drl = std::string("import \"")
+            std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     query "FindCustomer"
                         $c : Customer(age == 30, name == "Alice")
                     end
@@ -696,7 +696,7 @@ end
                 "rulesforge_capi_databind_json_stream.schema",
                 "schema Market [id(31), version(1), byte_order(little)]; "
                 "message Customer { int32 age; double score; string name; }");
-            std::string drl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 query "FindStreamCustomer"
     $c : Customer(age == 30, name == "Alice")
 end
@@ -753,7 +753,7 @@ end
                 "rulesforge_capi_databind_json_path.schema",
                 "schema Market [id(34), version(1), byte_order(little)]; "
                 "message Customer { int32 age; string name; }");
-            std::string drl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 query "Adults"
     $customer : Customer(age >= 18)
 end
@@ -853,7 +853,7 @@ end
                 "rulesforge_capi_databind_yaml.schema",
                 "schema Market [id(37), version(1), byte_order(little)]; "
                 "message Customer { int32 age; string name; }");
-            std::string drl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 query "Adults"
     $customer : Customer(age >= 18)
 end
@@ -960,9 +960,9 @@ end
                           "}";
             }
 
-            std::string drl = std::string("import \"")
+            std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     query "FindScalar"
                         $s : ScalarFact(
                             trade_date == "2026-06-28",
@@ -1208,9 +1208,9 @@ end
                           "message BinaryFact { uint32 a; uint32 b; uint32 c; }";
             }
 
-            std::string drl = std::string("import \"")
+            std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     query "FindBinary"
                         $f : BinaryFact(a == 100, b == 200, c == 300)
                     end
@@ -1275,9 +1275,9 @@ end
                           "message Customer { int32 age; double score; string name; }";
             }
 
-            std::string drl = std::string("import \"")
+            std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     rule "AnyCustomer"
                     when
                         $c : Customer(age >= 18)
@@ -1332,7 +1332,7 @@ end
                 "rulesforge_capi_databind_csv_stream.schema",
                 "schema Market [id(32), version(1), byte_order(little)]; "
                 "message Customer { int32 age; double score; string name; }");
-            std::string drl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 rule "AnyCustomer"
 when
     $c : Customer()
@@ -1379,7 +1379,7 @@ end
                 "rulesforge_capi_databind_csv_path.schema",
                 "schema Market [id(35), version(1), byte_order(little)]; "
                 "message Customer { int32 age; string name; string region; }");
-            std::string drl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 rule "Adult customer"
 when
     Customer(age >= 18)
@@ -1447,7 +1447,7 @@ end
                 "rulesforge_capi_databind_invalid_stream.schema",
                 "schema Market [id(33), version(1), byte_order(little)]; "
                 "message Customer { int32 age; string name; }");
-            std::string drl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
 rule "AnyCustomer"
 when
     $c : Customer()
@@ -1496,9 +1496,9 @@ end
                           "message Order { uint32 id; Side side; string symbol; }";
             }
 
-            std::string drl = std::string("import \"")
+            std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
-                + R"(";
+                + R"("
                     query "FindOrder"
                         $o : Order(id == 2, side == Side.Sell, symbol == "WXYZ")
                     end
@@ -1827,7 +1827,7 @@ end
                 "rulesforge_capi_continuous.schema",
                 "schema Continuous [id(41), version(1), byte_order(little)]; "
                 "message Event { int32 value; }");
-            std::string rfl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string rfl = std::string("import schema \"") + schema_path.generic_string() + R"("
 declare Alert value: int end
 rule "Emit Alert"
 when
@@ -1936,7 +1936,7 @@ end
                 "rulesforge_capi_continuous_stream.schema",
                 "schema ContinuousStream [id(42), version(1), byte_order(little)]; "
                 "message Event { int32 value; }");
-            std::string rfl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string rfl = std::string("import schema \"") + schema_path.generic_string() + R"("
 rule "Observe"
 when
     Event() from entry-point "events"
@@ -1996,7 +1996,7 @@ end
                 "rulesforge_capi_continuous_path_batch.schema",
                 "schema Events [id(36), version(1), byte_order(little)]; "
                 "message Event { int64 event_time; int32 value; string event_id; string region; }");
-            std::string rfl = std::string("import \"") + schema_path.generic_string() + R"(";
+            std::string rfl = std::string("import schema \"") + schema_path.generic_string() + R"("
 rule "Selected event" when
     Event(value >= 7) from entry-point "events"
 then

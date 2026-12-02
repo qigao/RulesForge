@@ -27,15 +27,13 @@ public:
         std::vector<CompiledAction>& actions,
         RhsBindingScope const& bindings,
         std::unordered_set<std::string> const& occupied_bindings,
-        std::unordered_set<std::string> const& globals,
         std::vector<std::string>& match_names);
 
 private:
     struct Token {
         enum Type {
             TOK_UPDATE, TOK_INSERT, TOK_INSERT_LOGICAL, TOK_RETRACT, TOK_HALT, TOK_SET_FOCUS,
-            TOK_IF, TOK_ELSE, TOK_FOR, TOK_IN,
-            TOK_WHILE, TOK_SWITCH, TOK_CASE, TOK_DEFAULT, TOK_BREAK, TOK_CONTINUE,
+            TOK_IF, TOK_ELSE,
             TOK_IDENTIFIER, TOK_VARIABLE, TOK_STRING, TOK_INTEGER, TOK_DOUBLE, TOK_TRUE, TOK_FALSE,
             TOK_LBRACE, TOK_RBRACE, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_DOT, TOK_ASSIGN,
             TOK_EXPRESSION,
@@ -52,14 +50,11 @@ private:
     public:
         explicit TokenStream(std::span<RflToken const> tokens);
         Token next();
-        Token peek();
         std::span<RflToken const> remaining(size_t index) const { return tokens_.subspan(index); }
         Token seek(size_t index);
     private:
         std::span<RflToken const> tokens_;
         size_t cursor_ = 0;
-        Token peeked_;
-        bool has_peeked_ = false;
     };
 
     class Parser {
@@ -78,11 +73,6 @@ private:
         CompiledAction parse_halt();
         CompiledAction parse_set_focus();
         CompiledAction parse_if();
-        CompiledAction parse_for();
-        CompiledAction parse_while();
-        CompiledAction parse_switch();
-        CompiledAction parse_break();
-        CompiledAction parse_continue();
         FieldAssignment parse_value();
         std::vector<FieldAssignment> parse_field_assignments();
         FieldAssignment parse_field_assignment();

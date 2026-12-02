@@ -34,8 +34,8 @@ DecisionTableConverter::DecisionTableConverter(DecisionTable const& table) : tab
             (required == 3 && trim(record[2]).empty()))
             throw std::invalid_argument("Incomplete decision-table preamble: " + record[0]);
         switch (directive) {
-            case TableDirective::Package: preamble_ss << "package " << trim(record[1]) << ";\n"; break;
-            case TableDirective::Import: preamble_ss << "import " << trim(record[1]) << ";\n"; break;
+            case TableDirective::Package: preamble_ss << "package " << trim(record[1]) << "\n"; break;
+            case TableDirective::Import: preamble_ss << "import " << trim(record[1]) << "\n"; break;
             case TableDirective::Declare:
                 preamble_ss << "declare " << trim(record[1]) << "\n    " << trim(record[2]) << "\nend\n"; break;
             case TableDirective::Query:

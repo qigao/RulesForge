@@ -102,7 +102,7 @@ public:
                                         void *user_data);
   std::optional<std::size_t> native_predicate_id(std::string const &name) const;
 
-  std::vector<ParsedRule> const &get_rules() const { return processed_rules_; }
+  std::vector<ParsedRule> const &get_rules() const { return parser_state_.parsed_rules; }
 
   parser_state const &get_parser_state() const { return parser_state_; }
   DataBind *find_data_bind_codec(std::string const &type_name) const;
@@ -133,8 +133,7 @@ private:
 
   parser_state parser_state_;
   std::unordered_map<std::string, std::size_t> data_bind_type_schema_index_;
-  std::vector<ParsedRule> processed_rules_;
-  std::unordered_map<std::string, size_t> rule_name_index_; // name -> index in processed_rules_
+  std::unordered_map<std::string, size_t> rule_name_index_; // name -> index in parser_state_.parsed_rules
   std::shared_ptr<AccumulatorRegistry> accumulator_registry_;
   std::map<std::string, std::chrono::milliseconds> type_expiration_policies_;
   FactTypeRegistry fact_type_registry_;

@@ -1,7 +1,6 @@
 #ifndef RHS_BACKEND_PLAN_HPP
 #define RHS_BACKEND_PLAN_HPP
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -19,31 +18,21 @@ class ExpressionDescriptor;
 enum class RhsMirStatus : int64_t {
     Done = 0,
     HostRequest = 1,
-    WhileLimitExceeded = 2,
 };
 
 enum class RhsHostRequest : int64_t {
     ExecCommand = 0,
     EvalCondition = 1,
-    EvalSwitchExpr = 2,
-    EvalSwitchCase = 3,
-    EnterFor = 4,
-    BindForItem = 5,
-    ExitFor = 6,
-    EnterScope = 7,
-    PopScopes = 8,
+    EnterScope = 2,
+    LeaveScope = 3,
 };
 
 // Standard-layout execution frame shared between C++ host driver and MIR JIT code.
 struct RhsMirFrame {
-    static constexpr std::size_t kMaxLoopSlots = 64;
-
     int64_t continuation = 0;
     int64_t request = 0;
     int64_t index = 0;
-    int64_t arg = 0;
     int64_t flag = 0;
-    std::array<int64_t, kMaxLoopSlots> counters{};
 };
 static_assert(std::is_standard_layout_v<RhsMirFrame>);
 
@@ -73,8 +62,6 @@ struct RhsCompiledCommandProgram {
     RhsMirEntry entry = nullptr;
     std::vector<CompiledAction const*> commands;
     std::vector<ExpressionDescriptor const*> conditions;
-    std::vector<CompiledAction const*> switch_actions;
-    std::vector<CompiledAction const*> for_actions;
 };
 
 class RhsBackendPlan {

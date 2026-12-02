@@ -288,7 +288,6 @@ suite("RflFrontend") {
         std::string const rfl = R"(
 package com.shop
 
-global List audit_log
 
 declare Order
     id: int
@@ -316,7 +315,6 @@ end
         check(result.errors.empty());
         check(result.package_name == "com.shop");
         check(result.state.parsed_declarations.size() == 1);
-        check(result.state.parsed_globals.size() == 1);
         check(result.state.parsed_rules.size() == 1);
         check(result.state.parsed_queries.size() == 1);
 

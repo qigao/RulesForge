@@ -52,7 +52,6 @@ private:
     void execute_retract(CompiledAction const& action);
     void execute_halt(CompiledAction const& action);
     void execute_set_focus(CompiledAction const& action);
-    std::vector<::Fact*> collect_for_items(CompiledAction const& action);
 
     std::optional<ConstraintValue> evaluate_scalar_value(ExpressionDescriptor const& expression);
     std::optional<bool> evaluate_simple_rhs_condition(rulesforge::ExpressionDescriptor const& expr);
@@ -62,12 +61,10 @@ private:
                                    std::vector<PathSegment> const& path,
                                    bool bare_fact_identity);
     ::Fact* get_bound_fact(BindingAddress address);
-    std::optional<ConstraintValue> get_global_value(std::string const& name) const;
 
     INetworkCallback& callback_;
     ::Token* current_token_ = nullptr;
     RhsBindingLayout const* bindings_ = nullptr;
-    std::map<BindingId, ::Fact*> temp_bindings_;  // FOR loop iteration vars
     std::string current_rule_name_;
     ScriptInvoker *scripts_ = nullptr;
     std::map<BindingId, ConstraintValue> script_results_;

@@ -26,11 +26,6 @@ enum class RhsActionType : uint8_t {
     HALT,
     SET_FOCUS,
     IF,
-    FOR,
-    WHILE,
-    SWITCH,
-    BREAK,
-    CONTINUE,
     CALL
 };
 
@@ -57,37 +52,16 @@ struct FieldAssignment {
     std::optional<rulesforge::EnumMemberReference> enum_member;
 };
 
-struct CompiledAction;
-
-struct SwitchCase {
-    std::shared_ptr<rulesforge::ExpressionDescriptor> value;  // case value (nullptr for default)
-    std::vector<CompiledAction> actions;
-    bool is_default = false;
-};
-
 struct CompiledAction {
-    static constexpr int kDefaultWhileMaxIterations = 1000;
     RhsActionType type = RhsActionType::UPDATE;
     std::string target_var;           // UPDATE/RETRACT diagnostic name
     rulesforge::BindingAddress target_address;
     std::string target_type;          // INSERT type name
     std::vector<FieldAssignment> assignments;
     std::string focus_group;          // SET_FOCUS group name
-    std::shared_ptr<rulesforge::ExpressionDescriptor> condition;  // IF/WHILE condition
+    std::shared_ptr<rulesforge::ExpressionDescriptor> condition;  // IF condition
     std::vector<CompiledAction> then_actions;
     std::vector<CompiledAction> else_actions;
-    std::string iter_var;             // FOR loop variable
-    std::string iter_source_var;      // FOR source variable ($var)
-    std::string iter_source_field;    // FOR field iteration ($var.field)
-    std::vector<PathSegment> iter_source_path;
-    std::vector<std::string> iter_source_list;  // FOR value list iteration ($a, $b, $c)
-    rulesforge::BindingId iterator_id = rulesforge::invalid_binding_id;
-    rulesforge::BindingAddress iter_source_address;
-    std::vector<rulesforge::BindingAddress> iter_source_addresses;
-    std::vector<CompiledAction> body_actions;  // FOR/WHILE body
-    int max_iterations = kDefaultWhileMaxIterations; // Maximum permitted WHILE body executions
-    std::shared_ptr<rulesforge::ExpressionDescriptor> switch_expr;  // SWITCH expression
-    std::vector<SwitchCase> switch_cases;  // SWITCH cases
     std::string script_binding;
     size_t script_binding_index = SIZE_MAX;
     std::vector<FieldAssignment> script_arguments;

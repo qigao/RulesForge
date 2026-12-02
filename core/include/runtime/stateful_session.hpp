@@ -149,8 +149,6 @@ public:
   std::string get_focus() const;
   size_t get_fact_count() const;
   int64_t get_next_fact_id();
-  void set_global(std::string const &name, ConstraintValue value);
-  std::optional<ConstraintValue> get_global(std::string const &name) const;
 
   void set_validation_mode(ValidationMode mode) {
     ensure_consistent_for_mutation("setting validation mode");
@@ -323,7 +321,6 @@ private:
   bool is_consistent_ = true;
   bool deferred_mode_ = false;
   bool has_pending_deferred_ = false;
-  std::map<std::string, ConstraintValue> globals_;
   std::vector<int64_t> transaction_inserted_facts_;
   std::vector<Fact *> transaction_retracted_facts_;
   std::vector<int64_t> transaction_updated_fact_order_;

@@ -297,19 +297,6 @@ suite("RhsParser") {
             check(a.numeric_expr != nullptr);
         }
 
-        it("allows declared global in expression") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(update $user { score = $threshold + 1 })",
-                make_bindings(),
-                nullptr,
-                std::unordered_set<std::string>{"$threshold"});
-
-            check(actions.size() == 1);
-            auto const& a = actions[0].assignments[0];
-            check(a.type == RhsValueType::NUMERIC);
-            check(a.numeric_expr != nullptr);
-        }
-
         it("fails on undeclared expression variable") {
             std::string err;
             auto actions = rulesforge::test::parse_rhs(
@@ -412,156 +399,13 @@ suite("RhsParser") {
         }
     }
 
-    group("for") {
-        it("parses for with variable iteration") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $order { halt })",
-                make_bindings());
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::FOR);
-            check(actions[0].iter_var == "$x");
-            check(actions[0].iter_source_var == "$order");
-            check(actions[0].iter_source_field.empty());
-            check(actions[0].body_actions.size() == 1);
-        }
-
-        it("parses for with field iteration") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $order.items { halt })",
-                make_bindings());
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::FOR);
-            check(actions[0].iter_var == "$x");
-            check(actions[0].iter_source_var == "$order");
-            check(actions[0].iter_source_field == "items");
-            check(actions[0].body_actions.size() == 1);
-        }
-
-        it("parses for with value list") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in ($user, $item, $order) { halt })",
-                make_bindings());
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::FOR);
-            check(actions[0].iter_source_list.size() == 3);
-            check(actions[0].iter_source_list[0] == "$user");
-            check(actions[0].iter_source_list[1] == "$item");
-            check(actions[0].iter_source_list[2] == "$order");
-        }
-
-        it("allows declared global as for source") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $results { halt })",
-                make_bindings(),
-                nullptr,
-                std::unordered_set<std::string>{"$results"});
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::FOR);
-            check(actions[0].iter_source_var == "$results");
-        }
-
-        it("fails on undeclared for source variable") {
-            std::string err;
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $missing { halt })",
-                make_bindings(),
-                &err);
-
-            check(actions.empty());
-            check(err.find("RHS uses undeclared variable '$missing'") != std::string::npos);
-        }
-
-        it("fails on undeclared for value-list variable") {
-            std::string err;
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in ($item, $missing) { halt })",
-                make_bindings(),
-                &err);
-
-            check(actions.empty());
-            check(err.find("RHS uses undeclared variable '$missing'") != std::string::npos);
-        }
-
-        it("does not allow globals as update targets") {
-            std::string err;
-            auto actions = rulesforge::test::parse_rhs(
-                R"(update $results { count = 1 })",
-                make_bindings(),
-                &err,
-                std::unordered_set<std::string>{"$results"});
-
-            check(actions.empty());
-            check(err.find("RHS uses undeclared variable '$results'") != std::string::npos);
-        }
-
-        it("allows update of for loop iteration variable") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $order.items { update $x { processed = true } })",
-                make_bindings());
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::FOR);
-            check(actions[0].body_actions.size() == 1);
-            check(actions[0].body_actions[0].type == RhsActionType::UPDATE);
-            check(actions[0].body_actions[0].target_var == "$x");
-        }
-    }
-
-    group("while") {
-        it("parses while loop") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(while $user.count > 0 { update $user { count = $user.count - 1 } })",
-                make_bindings());
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::WHILE);
-            check(actions[0].condition != nullptr);
-            check(actions[0].body_actions.size() == 1);
-            check(actions[0].max_iterations == 1000);
-        }
-    }
-
-    group("switch") {
-        it("parses switch with cases and default") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(switch $user.level {
-                       case 1 { halt }
-                       case 2 { halt }
-                       default { halt }
-                   })",
-                make_bindings());
-
-            check(actions.size() == 1);
-            check(actions[0].type == RhsActionType::SWITCH);
-            check(actions[0].switch_expr != nullptr);
-            check(actions[0].switch_cases.size() == 3);
-            check(!actions[0].switch_cases[0].is_default);
-            check(!actions[0].switch_cases[1].is_default);
-            check(actions[0].switch_cases[2].is_default);
-        }
-    }
-
-    group("break and continue") {
-        it("parses break") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $order.items { break })",
-                make_bindings());
-
-            check(actions[0].body_actions.size() == 1);
-            check(actions[0].body_actions[0].type == RhsActionType::BREAK);
-        }
-
-        it("parses continue") {
-            auto actions = rulesforge::test::parse_rhs(
-                R"(for $x in $order.items { continue })",
-                make_bindings());
-
-            check(actions[0].body_actions.size() == 1);
-            check(actions[0].body_actions[0].type == RhsActionType::CONTINUE);
+    it("rejects retired procedural RHS actions") {
+        for (auto syntax : {"for $x in $order { halt }", "while true { halt }",
+                            "switch 1 { case 1 { halt } }", "break", "continue"}) {
+            std::string error;
+            auto actions = rulesforge::test::parse_rhs(syntax, make_bindings(), &error);
+            check_empty(actions);
+            check_contains(error, "Expected RHS action");
         }
     }
 
@@ -595,7 +439,7 @@ suite("RhsParser") {
                 R"(invoke sendWebhook($user.id))", make_bindings(), &error);
 
             check_empty(actions);
-            check_contains(error, "Expected action keyword");
+            check_contains(error, "Expected RHS action");
         }
 
         it("rejects external calls in assignments") {

@@ -32,10 +32,8 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_THEN:             return TOK_THEN;
         case TokenType::TK_END:              return TOK_END;
         case TokenType::TK_SALIENCE:         return TOK_SALIENCE;
-        case TokenType::TK_EXTENDS:          return TOK_EXTENDS;
         case TokenType::TK_AGENDA_GROUP:     return TOK_AGENDA_GROUP;
         case TokenType::TK_ACTIVATION_GROUP: return TOK_ACTIVATION_GROUP;
-        case TokenType::TK_TIMER:            return TOK_TIMER;
         case TokenType::TK_FROM:             return TOK_FROM;
         case TokenType::TK_NOT:              return TOK_NOT;
         case TokenType::TK_EXISTS:           return TOK_EXISTS;
@@ -48,7 +46,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_DECLARE:          return TOK_DECLARE;
         case TokenType::TK_ENUM:             return TOK_ENUM;
         case TokenType::TK_QUERY:            return TOK_QUERY;
-        case TokenType::TK_GLOBAL:           return TOK_GLOBAL;
         case TokenType::TK_PACKAGE:          return TOK_PACKAGE;
         case TokenType::TK_IMPORT:           return TOK_IMPORT;
         case TokenType::TK_OR:               return TOK_OR;
@@ -60,7 +57,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_NO_LOOP:          return TOK_NO_LOOP;
         case TokenType::TK_LOCK_ON_ACTIVE:   return TOK_LOCK_ON_ACTIVE;
         case TokenType::TK_ENABLED:          return TOK_ENABLED;
-        case TokenType::TK_DURATION_KW:      return TOK_DURATION_KW;
         case TokenType::TK_AUTO_FOCUS:       return TOK_AUTO_FOCUS;
         case TokenType::TK_STARTS_WITH:      return TOK_STARTS_WITH;
         case TokenType::TK_ENDS_WITH:        return TOK_ENDS_WITH;

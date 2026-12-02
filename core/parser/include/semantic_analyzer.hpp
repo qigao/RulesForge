@@ -77,7 +77,7 @@ public:
 
 private:
     void build_schema();
-    void analyze_rule(ParsedRule& rule, std::unordered_set<std::string> const& rule_names);
+    void analyze_rule(ParsedRule& rule);
     void analyze_query(ParsedQuery& query);
     void analyze_pattern_list(std::vector<ParsedPattern>& patterns, SymbolTable& symbols, int& depth,
                               ParsedRule const& rule);

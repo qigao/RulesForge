@@ -258,6 +258,13 @@ existing declarations and proposed values for each check. A failure reaches
 the RHS transaction owner with the destination field and any nested collection
 position. The existing snapshots and insertion records restore earlier changes.
 
+The action tree and MIR plan retain conditional blocks and typed script calls.
+Collection fan-out uses rule matches from `unnest`. Host-supplied facts carry
+configuration and scheduling events. Rules spell out inherited conditions in
+the source, so the knowledge base holds one analyzed rule representation.
+Pair any rollback of this migration with the matching rule sources, generated
+decision tables, and editor templates.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |

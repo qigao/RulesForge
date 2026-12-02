@@ -101,8 +101,6 @@ RflToken RflLexer::scan_normal() {
         "then" { return make_token(TokenType::TK_THEN, tok_); }
         "end" { return make_token(TokenType::TK_END, tok_); }
         "salience" { return make_token(TokenType::TK_SALIENCE, tok_); }
-        "extends" { return make_token(TokenType::TK_EXTENDS, tok_); }
-        "timer" { return make_token(TokenType::TK_TIMER, tok_); }
         "from" { return make_token(TokenType::TK_FROM, tok_); }
         [nN][oO][tT] { return make_token(TokenType::TK_NOT, tok_); }
         [eE][xX][iI][sS][tT][sS] { return make_token(TokenType::TK_EXISTS, tok_); }
@@ -114,7 +112,6 @@ RflToken RflLexer::scan_normal() {
         "declare" { return make_token(TokenType::TK_DECLARE, tok_); }
         "enum" { return make_token(TokenType::TK_ENUM, tok_); }
         "query" { return make_token(TokenType::TK_QUERY, tok_); }
-        "global" { return make_token(TokenType::TK_GLOBAL, tok_); }
         "package" { return make_token(TokenType::TK_PACKAGE, tok_); }
         "import" { return make_token(TokenType::TK_IMPORT, tok_); }
         [oO][rR] { return make_token(TokenType::TK_OR, tok_); }
@@ -126,7 +123,6 @@ RflToken RflLexer::scan_normal() {
         "binary" { return make_token(TokenType::TK_BINARY, tok_); }
         "codec" { return make_token(TokenType::TK_CODEC, tok_); }
         "enabled" { return make_token(TokenType::TK_ENABLED, tok_); }
-        "duration" { return make_token(TokenType::TK_DURATION_KW, tok_); }
 
         // --- Word operators ---
         [aA][nN][dD] { return make_token(TokenType::TK_AND_AND, tok_); }

@@ -4,10 +4,6 @@ namespace rulesforge {
 RhsParser::TokenStream::TokenStream(std::span<RflToken const> tokens) : tokens_(tokens) {}
 
 RhsParser::Token RhsParser::TokenStream::next() {
-    if (has_peeked_) {
-        has_peeked_ = false;
-        return peeked_;
-    }
     size_t const index = cursor_;
     auto raw = tokens_[cursor_];
     if (raw.type != TokenType::TK_EOF) ++cursor_;
@@ -50,8 +46,6 @@ RhsParser::Token RhsParser::TokenStream::next() {
         case TokenType::TK_EOF: return emit(Token::TOK_END);
         case TokenType::TK_AND_AND:
             return emit(raw.text == "&&" ? Token::TOK_EXPRESSION : Token::TOK_IDENTIFIER);
-        case TokenType::TK_IN:
-            return emit(raw.text == "in" ? Token::TOK_IN : Token::TOK_IDENTIFIER);
         case TokenType::TK_IDENTIFIER:
             if (raw.text == "update") return emit(Token::TOK_UPDATE);
             if (raw.text == "insert") return emit(Token::TOK_INSERT);
@@ -61,13 +55,6 @@ RhsParser::Token RhsParser::TokenStream::next() {
             if (raw.text == "setFocus") return emit(Token::TOK_SET_FOCUS);
             if (raw.text == "if") return emit(Token::TOK_IF);
             if (raw.text == "else") return emit(Token::TOK_ELSE);
-            if (raw.text == "for") return emit(Token::TOK_FOR);
-            if (raw.text == "while") return emit(Token::TOK_WHILE);
-            if (raw.text == "switch") return emit(Token::TOK_SWITCH);
-            if (raw.text == "case") return emit(Token::TOK_CASE);
-            if (raw.text == "default") return emit(Token::TOK_DEFAULT);
-            if (raw.text == "break") return emit(Token::TOK_BREAK);
-            if (raw.text == "continue") return emit(Token::TOK_CONTINUE);
             return emit(Token::TOK_IDENTIFIER);
         default:
             // LHS-specific word tokens are ordinary contextual names in action grammar.
@@ -77,16 +64,8 @@ RhsParser::Token RhsParser::TokenStream::next() {
             return {Token::TOK_ERROR, "Unexpected token in RHS", raw.line, raw.column, index};
     }
 }
-RhsParser::Token RhsParser::TokenStream::peek() {
-    if (!has_peeked_) {
-        peeked_ = next();
-        has_peeked_ = true;
-    }
-    return peeked_;
-}
 RhsParser::Token RhsParser::TokenStream::seek(size_t index) {
     cursor_ = index;
-    has_peeked_ = false;
     return next();
 }
 

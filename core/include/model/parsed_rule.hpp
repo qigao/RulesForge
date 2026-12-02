@@ -99,31 +99,17 @@ struct ParsedQuery {
   ParsedQuery();
 };
 
-struct ParsedGlobal {
-  std::string type;
-  std::string name;
-};
-
-struct ParsedTimer {
-  int64_t initial_delay;
-  int64_t repeat_interval = -1;
-};
-
 struct ParsedRule {
   SourcePosition pos;
   std::string name;
   std::map<std::string, std::string> annotations;
   int salience = 0;
-  bool salience_explicitly_set = false;
   bool no_loop = false;
   bool lock_on_active = false; // P1 FIX: lock-on-active attribute
   bool enabled = true;
   bool auto_focus = false;
-  int64_t duration = 0;
-  std::optional<std::string> parent_rule_name;
   std::optional<std::string> agenda_group;
   std::optional<std::string> activation_group; // P1 FIX: activation-group attribute
-  std::optional<ParsedTimer> timer;
   std::vector<std::vector<ParsedPattern>> condition_groups;
   std::string source_package;
   std::vector<std::string> source_imports;
