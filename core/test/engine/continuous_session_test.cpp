@@ -232,7 +232,10 @@ suite("Continuous Session") {
 
   group("event time") {
     it("admits out-of-order time-window facts only when their timestamps become visible") {
-      ContinuousSession session(build_window_kb(), config({"WindowCount"}));
+      auto settings = config({"WindowCount"});
+      settings.event_retention_ms = 350;
+      settings.dedup_retention_ms = 500;
+      ContinuousSession session(build_window_kb(), std::move(settings));
       auto count_in = [](ContinuousStepResult const& step) {
         auto const& fields = step.outputs.front().fields;
         auto count = fields.find("count");
