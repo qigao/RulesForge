@@ -1,8 +1,7 @@
 import schema "boiler.schema"
 
-declare RiskSample tick: int epoch: int risk: double valid: bool end
+declare RiskSample tick: int epoch: int risk: double valid: bool breakTick: int end
 declare ReviewStats requested: bool end
-declare MeanResult result: double end
 declare PeakResult result: double end
 declare CountResult result: int end
 declare TickResult result: int end
@@ -45,7 +44,7 @@ end
 
 rule "Fuse pump vibration and VFD measurements"
 salience 200
-when $input: PumpInput() $state: PumpState() $clock: Clock()
+when $input: PumpInput() $state: PumpState() $clock: Clock() $policy: WindowPolicy()
 then
     call "pump.calculate"($input.reading, $state.mean, $state.variance, $state.lastTick,
         $state.lastEpoch, $state.lastSequence, $state.samples) into $result
@@ -53,7 +52,13 @@ then
         lastTick = $result.lastTick, lastEpoch = $result.lastEpoch,
         lastSequence = $result.lastSequence, samples = $result.samples,
         valid = $result.valid, fresh = $result.fresh, mismatch = $result.mismatch }
-    insert RiskSample { tick = $clock.tick, epoch = $result.lastEpoch, risk = $result.risk, valid = $result.valid }
+    if ($result.valid == false || $result.risk < $policy.elevatedRisk) {
+        insert RiskSample { tick = $clock.tick, epoch = $result.lastEpoch, risk = $result.risk,
+            valid = $result.valid, breakTick = $clock.tick }
+    } else {
+        insert RiskSample { tick = $clock.tick, epoch = $result.lastEpoch, risk = $result.risk,
+            valid = $result.valid, breakTick = $clock.cutoff }
+    }
     retract $input
 end
 
@@ -68,7 +73,8 @@ when
     ReviewStats() $clock: Clock() $state: PumpState()
     not RiskSample(tick == $clock.tick)
 then
-    insert RiskSample { tick = $clock.tick, epoch = $state.lastEpoch, risk = 0.0, valid = false }
+    insert RiskSample { tick = $clock.tick, epoch = $state.lastEpoch, risk = 0.0, valid = false,
+        breakTick = $clock.tick }
     update $state { fresh = false, valid = false }
 end
 
@@ -81,16 +87,17 @@ when
     $high: CountResult() from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch, risk >= $policy.elevatedRisk), count())
     $recentCount: CountResult() from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch, tick > $clock.split), count())
     $priorCount: CountResult() from accumulate(RiskSample(valid == true, epoch == $state.lastEpoch, tick <= $clock.split), count())
-    $mean: MeanResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), avg($sample.risk))
+    $total: Number() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), sum($sample.risk))
     $peak: PeakResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), max($sample.risk))
-    $recent: MeanResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch, tick > $clock.split), avg($sample.risk))
-    $prior: MeanResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch, tick <= $clock.split), avg($sample.risk))
-    $break: TickResult() from accumulate($sample: RiskSample(epoch == $state.lastEpoch, valid == false || risk < $policy.elevatedRisk), max($sample.tick))
+    $recent: Number() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch, tick > $clock.split), sum($sample.risk))
+    $prior: Number() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch, tick <= $clock.split), sum($sample.risk))
+    $break: TickResult() from accumulate($sample: RiskSample(epoch == $state.lastEpoch), max($sample.breakTick))
     $oldest: TickResult() from accumulate($sample: RiskSample(epoch == $state.lastEpoch), min($sample.tick))
     $last: TickResult() from accumulate($sample: RiskSample(valid == true, epoch == $state.lastEpoch), max($sample.tick))
 then
     call "window.summarize"($clock.tick, $count.result, $high.result, $recentCount.result, $priorCount.result,
-        $mean.result, $peak.result, $recent.result, $prior.result, $break.result, $oldest.result,
+        $total.doubleValue, $peak.result, $recent.doubleValue, $prior.doubleValue,
+        $break.result, $oldest.result,
         $last.result, $state.valid, $policy.model) into $summary
     update $window { tick = $summary.tick, samples = $summary.samples, elevated = $summary.elevated,
         recentSamples = $summary.recentSamples, priorSamples = $summary.priorSamples,
