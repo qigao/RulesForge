@@ -5,6 +5,7 @@
 #include "model/fact.hpp"
 #include "model/rfl_parser_state.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <map>
 #include <span>
@@ -29,6 +30,7 @@ struct ValidationError {
     std::string fact_type;
     std::string field_name;
     std::string message;
+    bool named_enum_mismatch = false;
 
     std::string to_string() const {
         if (field_name.empty()) {
@@ -39,7 +41,7 @@ struct ValidationError {
 };
 
 /**
- * @brief PROD-002: Exception thrown when schema validation fails in Strict mode
+ * @brief PROD-002: Exception thrown when the schema rejects a fact or assignment
  */
 class SchemaValidationException : public std::runtime_error {
 public:
@@ -68,6 +70,8 @@ private:
  */
 class SchemaValidator {
 public:
+    enum class Scope { AllFields, NamedEnums };
+
     explicit SchemaValidator(std::vector<ParsedDeclaration> const& declarations,
                              std::span<ParsedEnum const> enums = {}) {
         for (auto const& decl : declarations) {
@@ -82,12 +86,14 @@ public:
     /**
      * @brief Validate a fact against its declared schema
      * @param fact The fact to validate
+     * @param scope Declared fields to validate
      * @return Vector of validation errors (empty if valid)
      */
-    std::vector<ValidationError> validate(Fact const& fact) const {
+    std::vector<ValidationError> validate(Fact const& fact, Scope scope = Scope::AllFields) const {
         std::vector<ValidationError> errors;
 
         auto resolution = resolve_declaration(fact.type);
+        if (scope == Scope::NamedEnums && !resolution.declaration) return errors;
         if (resolution.is_ambiguous()) {
             errors.push_back({fact.type, "", build_ambiguous_type_message(fact.type, resolution.ambiguous_matches)});
             return errors;
@@ -100,6 +106,7 @@ public:
         }
 
         for (auto const& field : decl->fields) {
+            if (scope == Scope::NamedEnums && !has_named_enum(field)) continue;
             auto it = fact.fields.find(field.name);
             if (it == fact.fields.end()) {
                 continue;  // Missing fields allowed
@@ -110,15 +117,13 @@ public:
                     fact.type,
                     field.name,
                     "Type mismatch - expected '" + field_type_name(field.type) +
-                    "', got '" + get_value_type_name(it->second) + "'"
+                    "', got '" + get_value_type_name(it->second) + "'",
+                    has_named_enum(field)
                 });
                 continue;
             }
-            if (!field.type_params.empty()) {
-                auto error = field.type == FT_Enum
-                    ? validate_enum_parameter(it->second, field.type_params.front())
-                    : validate_enum_collection(it->second, field.type, field.type_params);
-                if (error) errors.push_back({fact.type, field.name, std::move(*error)});
+            if (auto error = validate_enum_field(field, it->second)) {
+                errors.push_back({fact.type, field.name, std::move(*error), true});
             }
         }
 
@@ -132,17 +137,19 @@ public:
 
     std::optional<FieldType> get_field_type(std::string const& type_name,
                                             std::string_view field_name) const {
-        auto resolution = resolve_declaration(type_name);
-        if (resolution.is_ambiguous() || !resolution.declaration) {
-            return std::nullopt;
-        }
+        auto const* field = find_field(type_name, field_name);
+        return field ? std::optional{field->type} : std::nullopt;
+    }
 
-        for (auto const& field : resolution.declaration->fields) {
-            if (field.name == field_name) {
-                return field.type;
-            }
+    std::optional<FieldType> validate_rhs_update(std::string const& type_name,
+                                                 std::string_view field_name,
+                                                 ConstraintValue const& value) const {
+        auto const* field = find_field(type_name, field_name);
+        if (!field) return std::nullopt;
+        if (auto error = validate_enum_field(*field, value)) {
+            throw SchemaValidationException({{type_name, field->name, std::move(*error), true}});
         }
-        return std::nullopt;
+        return field->type;
     }
 
     std::string canonicalize_type_name(std::string const& type_name) const {
@@ -157,6 +164,18 @@ public:
     }
 
 private:
+    static bool has_named_enum(ParsedField const& field) {
+        return std::any_of(field.type_params.begin(), field.type_params.end(), [](TypeParameter const& parameter) {
+            return parameter.contains_named_enum();
+        });
+    }
+
+    std::optional<std::string> validate_enum_field(ParsedField const& field, ConstraintValue const& value) const {
+        if (field.type_params.empty()) return std::nullopt;
+        if (field.type == FT_Enum) return validate_named_enum(value, field.type_params.front().custom_type);
+        return validate_enum_collection(value, field.type, field.type_params);
+    }
+
     std::optional<std::string> validate_named_enum(ConstraintValue const& value,
                                                    std::string const& name) const {
         if (name.empty() || std::holds_alternative<NilValue>(value)) return std::nullopt;
@@ -252,6 +271,16 @@ private:
     ParsedDeclaration const* find_declaration(std::string const& type_name) const {
         auto resolution = resolve_declaration(type_name);
         return resolution.is_ambiguous() ? nullptr : resolution.declaration;
+    }
+
+    ParsedField const* find_field(std::string const& type_name, std::string_view field_name) const {
+        auto const* declaration = find_declaration(type_name);
+        if (!declaration) return nullptr;
+        auto const& fields = declaration->fields;
+        auto found = std::find_if(fields.begin(), fields.end(), [&](ParsedField const& field) {
+            return field.name == field_name;
+        });
+        return found == fields.end() ? nullptr : &*found;
     }
 
     DeclarationResolution resolve_declaration(std::string const& type_name) const {

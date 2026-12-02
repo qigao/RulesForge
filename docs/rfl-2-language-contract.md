@@ -248,6 +248,14 @@ named enum arguments along the declared type tree before publishing a rule.
 The compiler and fact validator share the type model's named enum traversal.
 Explicit dynamic arguments can defer the corresponding types to execution.
 
+The session validates an evaluated RHS update value against the destination
+enum declaration before writing that field. Its insertion path applies the
+same named enum checks to rule-created facts before working-memory insertion
+and logical justification. The validator borrows the existing declarations
+and proposed values for each check. A failure reaches the RHS transaction
+owner with the destination field and any nested collection position. The
+existing snapshots and insertion records restore earlier changes.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |

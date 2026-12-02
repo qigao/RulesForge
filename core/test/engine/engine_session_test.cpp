@@ -759,6 +759,83 @@ suite("Engine Session") {
             check_equal(fixture.session->get_fact_count(), 2u);
         }
 
+        it("rolls back earlier RHS effects when a dynamic enum update fails") {
+            TestFixture fixture;
+            fixture.build_session(R"(
+                enum Status Pending, Paid end
+                enum Other Pending, Paid end
+                declare Order marker: int status: Status end
+                declare Input values: List end
+                declare Audit code: int end
+                rule "Dynamic update" when
+                    $o: Order(marker == 0)
+                    $input: Input()
+                then
+                    insert Audit { code = 1 }
+                    update $o { marker = 1, status = $input.values[0] }
+                end
+                query "Pending"
+                    $o: Order(marker == 0, status == Status.Pending)
+                end
+            )");
+            fixture.session->set_validation_mode(ValidationMode::Strict);
+            auto* order = fixture.session->create_fact("Order");
+            order->fields["marker"] = int64_t{0};
+            order->fields["status"] = EnumValue{"Status", int64_t{0}, "Pending"};
+            auto* input = fixture.session->create_fact("Input");
+            input->fields["values"] = make_typed_list({EnumValue{"Other", int64_t{1}, "Paid"}});
+            fixture.session->add_facts(std::vector<Fact*>{order, input});
+
+            check_throws_with(fixture.session->fire_all_rules(),
+                              "Enum type mismatch - expected 'Status', got 'Other'");
+            check_true(fixture.session->is_consistent());
+            check_equal(fixture.session->get_metrics().rules_fired_total, 0u);
+            check_equal(fixture.session->get_fact_count(), 2u);
+            check_equal(fixture.session->execute_query("Pending").size(), 1u);
+        }
+
+        it("checks dynamic enum collection inserts in permissive host validation modes") {
+            for (auto const* action : {"insert", "insertLogical"}) {
+                for (auto mode : {ValidationMode::None, ValidationMode::Warn}) {
+                    TestFixture fixture;
+                    fixture.build_session(std::string(R"(
+                        enum Status Pending, Paid end
+                        declare Input values: List end
+                        declare Result routes: Map<String, List<Status>> end
+                        rule "Dynamic insert" when $input: Input() then
+                    )") + action + R"( Result { routes = $input.values[0] }
+                        end
+                        query "Paid"
+                            $result: Result(routes["west"][0] == Status.Paid)
+                        end
+                    )");
+                    fixture.session->set_validation_mode(mode);
+                    auto add_input = [&](EnumValue status) {
+                        auto routes = std::make_shared<ValueMap>();
+                        routes->entries[std::string("west")] = make_typed_list({std::move(status)});
+                        auto* input = fixture.session->create_fact("Input");
+                        input->fields["values"] = make_typed_list({std::move(routes)});
+                        fixture.session->add_fact(input);
+                        return input;
+                    };
+
+                    auto* invalid = add_input({"Status", int64_t{2147483648LL}, {}});
+                    check_throws_with(fixture.session->fire_all_rules(),
+                                      "Map value [0] - List element [0] - Value for enum 'Status' is outside backing type 'int'");
+                    check_true(fixture.session->is_consistent());
+                    check_equal(fixture.session->get_fact_count(), 1u);
+                    fixture.session->retract_fact(invalid);
+
+                    auto* valid = add_input({"Status", int64_t{1}, "Paid"});
+                    check_equal(fixture.session->fire_all_rules(), 1);
+                    check_equal(fixture.session->execute_query("Paid").size(), 1u);
+                    fixture.session->retract_fact(valid);
+                    check_equal(fixture.session->execute_query("Paid").size(),
+                                std::string_view(action) == "insertLogical" ? 0u : 1u);
+                }
+            }
+        }
+
         it("rolls back update when rhs insert fails in strict mode") {
             TestFixture fixture;
             fixture.build_session(R"(

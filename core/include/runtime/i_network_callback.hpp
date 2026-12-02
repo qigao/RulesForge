@@ -61,7 +61,7 @@ public:
     virtual void retract_fact(Fact* fact) = 0;
 
     // Callbacks needed by RhsExecutor
-    virtual void add_fact(Fact* fact) = 0;
+    virtual void add_rhs_fact(Fact* fact) = 0;
     virtual void update_fact(Fact* fact, std::function<void(Fact&)> modifier) = 0;
     virtual void propagate_modify(Fact* fact,
                                   rulesforge::ModifiedFieldsHint const* changed_fields = nullptr) = 0;
@@ -75,6 +75,10 @@ public:
     virtual Fact* create_fact(std::string const& type) = 0;
     virtual std::optional<FieldType> get_declared_field_type(std::string const& fact_type,
                                                              std::string_view field_name) const = 0;
+    // Check the proposed enum value before writing an update and return the type for coercion.
+    virtual std::optional<FieldType> validate_rhs_update(std::string const& fact_type,
+                                                         std::string_view field_name,
+                                                         ConstraintValue const& value) const = 0;
 
     // P1 FIX: rfl.halt() support
     virtual void halt() = 0;
