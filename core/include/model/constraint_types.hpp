@@ -290,16 +290,13 @@ inline FieldType parse_field_type(std::string_view s) {
 
 struct TypeParameter {
   FieldType base_type = FT_Unknown;
-  std::string custom_type;               // For FT_Object, stores the custom type name like "Item"
-  std::unique_ptr<TypeParameter> nested; // For nested generics like List<List<int>>
+  std::string custom_type;  // Named record or enum
+  std::vector<TypeParameter> arguments;
 
   TypeParameter() = default;
   TypeParameter(FieldType t) : base_type(t) {}
   TypeParameter(FieldType t, std::string custom) : base_type(t), custom_type(std::move(custom)) {}
-  TypeParameter(TypeParameter const &other);
-  TypeParameter(TypeParameter &&) = default;
-  TypeParameter &operator=(TypeParameter const &other);
-  TypeParameter &operator=(TypeParameter &&) = default;
+  friend bool operator==(TypeParameter const&, TypeParameter const&) = default;
 };
 
 struct ParsedField {

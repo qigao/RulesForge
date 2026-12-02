@@ -330,6 +330,31 @@ suite("RFL Engine") {
             check(status.has_value());
             check_equal(status->type_name, std::string("Status"));
         }
+
+        it("matches a named enum below nested list and map indices") {
+            auto session = build_session(R"(
+                package catalog
+                enum Status Pending, Paid end
+                enum Other Pending, Paid end
+                declare Order routes: List<Map<String, List<Status>>> end
+                query "Paid"
+                    $order: Order(routes[0]["west"][0] == Status.Paid)
+                end
+            )");
+            for (auto const* type : {"catalog.Status", "catalog.Other"}) {
+                auto route = std::make_shared<ValueMap>();
+                route->entries[std::string("west")] = make_typed_list({EnumValue{type, int64_t{1}, "Paid"}});
+                auto* order = session->create_fact("catalog.Order");
+                order->fields["routes"] = make_typed_list({std::move(route)});
+                session->add_fact(order);
+            }
+
+            auto paid = session->execute_query("Paid");
+            check_equal(paid.size(), 1u);
+            auto status = paid.single().getFieldAs<EnumValue>("$order", "routes[0][\"west\"][0]");
+            check(status.has_value());
+            check_equal(status->type_name, std::string("catalog.Status"));
+        }
     }
 
     group("Simple Rule Fire") {

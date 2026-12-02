@@ -40,7 +40,7 @@ struct RflParserContext {
   // Pending annotations — moved to current_rule or current_decl on reduction
   std::map<std::string, std::string> pending_annotations;
 
-  // Set by %parse_failure — signals driver to stop feeding tokens
+  // Signals the driver to stop feeding tokens after a fatal parser error.
   bool failed = false;
 
   void add_error(std::size_t line, std::size_t col, std::string const &msg) {

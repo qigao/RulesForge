@@ -171,6 +171,12 @@ declare Basket
 end
 ```
 
+`List<T>` and `Set<T>` take one type argument. `Map<K, V>` takes two. The
+arguments can be parameterized types themselves. For a field declared as
+`routes: List<Map<String, List<Status>>>`, `routes[0]["west"][0]` has the
+declared enum type `Status`. Use bare `List`, `Set`, or `Map` for an
+unparameterized collection.
+
 ## 2.1 Enums
 
 `enum` defines a fixed set of named values:

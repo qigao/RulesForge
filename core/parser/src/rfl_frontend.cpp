@@ -336,40 +336,32 @@ char const* field_type_name(FieldType type) {
     return "Unknown";
 }
 
-std::string format_type_param(TypeParameter const& param) {
-    if (!param.custom_type.empty()) {
-        return param.custom_type;
-    }
-    std::string name = field_type_name(param.base_type);
-    if (param.nested) {
-        name.push_back('<');
-        name.append(format_type_param(*param.nested));
-        name.push_back('>');
-    }
-    return name;
-}
-
-std::string format_field_type(ParsedField const& field) {
-    if (field.type == FT_Object && field.type_params.size() == 1 &&
-        !field.type_params[0].custom_type.empty()) {
-        return field.type_params[0].custom_type;
-    }
-    if (field.type == FT_Enum && field.type_params.size() == 1 &&
-        !field.type_params[0].custom_type.empty()) {
-        return field.type_params[0].custom_type;
-    }
-    std::string out = field_type_name(field.type);
-    if (!field.type_params.empty()) {
+std::string format_parameterized_type(FieldType type, std::vector<TypeParameter> const& arguments) {
+    std::string out = field_type_name(type);
+    if (!arguments.empty()) {
         out.push_back('<');
-        for (std::size_t i = 0; i < field.type_params.size(); ++i) {
+        for (std::size_t i = 0; i < arguments.size(); ++i) {
             if (i > 0) {
                 out.append(", ");
             }
-            out.append(format_type_param(field.type_params[i]));
+            auto const& argument = arguments[i];
+            if (argument.custom_type.empty()) {
+                out.append(format_parameterized_type(argument.base_type, argument.arguments));
+            } else {
+                out.append(argument.custom_type);
+            }
         }
         out.push_back('>');
     }
     return out;
+}
+
+std::string format_field_type(ParsedField const& field) {
+    if ((field.type == FT_Object || field.type == FT_Enum) && field.type_params.size() == 1 &&
+        !field.type_params.front().custom_type.empty()) {
+        return field.type_params.front().custom_type;
+    }
+    return format_parameterized_type(field.type, field.type_params);
 }
 
 void append_json_string(std::string& out, std::string_view text) {

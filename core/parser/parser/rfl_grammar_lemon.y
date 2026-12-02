@@ -64,49 +64,30 @@ static void append_schema_import(RflParserContext* ctx, RflLemonToken const& pat
     }
 }
 
-// Helper struct for generic type parsing (e.g., List<String>, Map<String, int>)
-struct GenericType {
-    std::string base;
-    std::vector<std::unique_ptr<GenericType>> params;
-
-    GenericType() = default;
-    explicit GenericType(std::string b) : base(std::move(b)) {}
-};
-
-// Helper: convert GenericType to ParsedField
-static ParsedField convert_generic_to_field(std::string const& name, GenericType* gt) {
-    ParsedField field;
-    field.name = name;
-    field.type = parse_field_type(gt->base);
-    // Align declaration rulesforge/parser with decision-table compiler behavior:
-    // custom types are treated as Object with a custom type tag.
-    if (field.type == FT_Unknown) {
-        field.type = FT_Object;
-        field.type_params.emplace_back(FT_Object, gt->base);
+static std::unique_ptr<TypeParameter> make_type_parameter(std::string const& name) {
+    auto const kind = parse_field_type(name);
+    if (kind == FT_Unknown || kind == FT_Object) {
+        return std::make_unique<TypeParameter>(FT_Object, name);
     }
+    return std::make_unique<TypeParameter>(kind);
+}
 
-    // Convert type parameters
-    for (auto& param : gt->params) {
-        TypeParameter tp;
-        tp.base_type = parse_field_type(param->base);
-        if (tp.base_type == FT_Unknown || tp.base_type == FT_Object) {
-            tp.custom_type = param->base;
-            tp.base_type = FT_Object;
-        }
-        // Handle nested generics (e.g., List<List<int>>)
-        if (!param->params.empty()) {
-            auto nested_gt = param->params[0].get();
-            tp.nested = std::make_unique<TypeParameter>();
-            tp.nested->base_type = parse_field_type(nested_gt->base);
-            if (tp.nested->base_type == FT_Unknown || tp.nested->base_type == FT_Object) {
-                tp.nested->custom_type = nested_gt->base;
-                tp.nested->base_type = FT_Object;
-            }
-        }
-        field.type_params.push_back(std::move(tp));
+static bool validate_type_arguments(RflParserContext* ctx, RflLemonToken const& start,
+                                    std::string const& name, FieldType kind, std::size_t count) {
+    std::size_t expected = 0;
+    if (kind == FT_List || kind == FT_Set) expected = 1;
+    if (kind == FT_Map) expected = 2;
+    if (count == expected) return true;
+
+    std::string message = "Type '" + name + "' ";
+    if (expected == 0) {
+        message += "does not accept type arguments.";
+    } else {
+        message += "requires " + std::to_string(expected) + (expected == 1 ? " type argument." : " type arguments.");
     }
-
-    return field;
+    ctx->add_error(start.line, start.column, message);
+    ctx->failed = true;
+    return false;
 }
 
 // Helper: fail-fast integer parser with overflow checking
@@ -207,7 +188,7 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
 %type list_value         { ParsedConstraint::LiteralSyntax* }
 %type opt_binding        { std::string* }
 %type accumulate_src_pat { ParsedPattern* }
-%type generic_type       { GenericType* }
+%type generic_type       { TypeParameter* }
 
 // Destructors for heap-allocated non-terminals
 %destructor qualified_name     { delete $$; }
@@ -241,6 +222,11 @@ static ConstraintValue decode_literal(RflParserContext* ctx, RflLemonToken const
     if (ctx->errors.empty()) {
         ctx->add_error(0, 0, "Parse failed");
     }
+}
+
+%stack_overflow {
+    ctx->add_error(0, 0, "RFL nesting exceeds the parser stack limit");
+    ctx->failed = true;
 }
 
 // Operator precedence (lowest to highest)
@@ -341,30 +327,44 @@ decl_body ::= decl_body field_def COMMA.
 
 // Field definition with generic type support: name: Type or name: List<T> or name: Map<K,V>
 field_def ::= IDENTIFIER(N) COLON generic_type(T). {
-    ctx->current_decl.fields.push_back(convert_generic_to_field(N.as_string(), T));
-    delete T;
+    auto type = std::unique_ptr<TypeParameter>(T);
+    ParsedField field{N.as_string(), type->base_type, std::move(type->arguments)};
+    if (field.type == FT_Object && parse_field_type(type->custom_type) == FT_Unknown) {
+        field.type_params.emplace_back(FT_Object, std::move(type->custom_type));
+    }
+    ctx->current_decl.fields.push_back(std::move(field));
 }
 
 // --- Generic type rules ---
 // Base type: String, int, Item, etc.
 generic_type(A) ::= qualified_name(N). {
-    A = new GenericType(std::move(*N));
-    delete N;
+    auto name = std::unique_ptr<std::string>(N);
+    A = make_type_parameter(*name).release();
 }
 
 // Single parameter generic: List<T>, Set<T>
-generic_type(A) ::= qualified_name(N) LT generic_type(T) GT. {
-    A = new GenericType(std::move(*N));
-    delete N;
-    A->params.push_back(std::unique_ptr<GenericType>(T));
+generic_type(A) ::= qualified_name(N) LT(L) generic_type(T) GT. {
+    auto name = std::unique_ptr<std::string>(N);
+    auto element = std::unique_ptr<TypeParameter>(T);
+    auto type = make_type_parameter(*name);
+    if (validate_type_arguments(ctx, L, *name, type->base_type, 1)) {
+        type->arguments.push_back(std::move(*element));
+    }
+    A = type.release();
 }
 
 // Two parameter generic: Map<K, V>
-generic_type(A) ::= qualified_name(N) LT generic_type(K) COMMA generic_type(V) GT. {
-    A = new GenericType(std::move(*N));
-    delete N;
-    A->params.push_back(std::unique_ptr<GenericType>(K));
-    A->params.push_back(std::unique_ptr<GenericType>(V));
+generic_type(A) ::= qualified_name(N) LT(L) generic_type(K) COMMA generic_type(V) GT. {
+    auto name = std::unique_ptr<std::string>(N);
+    auto key = std::unique_ptr<TypeParameter>(K);
+    auto value = std::unique_ptr<TypeParameter>(V);
+    auto type = make_type_parameter(*name);
+    if (validate_type_arguments(ctx, L, *name, type->base_type, 2)) {
+        type->arguments.reserve(2);
+        type->arguments.push_back(std::move(*key));
+        type->arguments.push_back(std::move(*value));
+    }
+    A = type.release();
 }
 
 // --- Enum ---

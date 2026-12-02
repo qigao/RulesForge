@@ -227,6 +227,13 @@ widths on declarations avoids copying layout metadata into each fact and
 keeps admission consistent across single and batched inserts.
 [DataBind enum storage contract](https://github.com/qigao/salts-utils/blob/v0.1.4/databind/schema/ENUM_CONTRACT.md)
 
+RFL field declarations own their ordered tree of type arguments. The parser
+moves children into the declaration and checks explicit argument counts at
+each level. Semantic analysis resolves named enums within that tree. Indexed
+paths, collection predicates, OR bindings, and editor metadata use the same
+resolved arguments, including both the key and the value of a nested map.
+The Lemon stack bounds nesting and reports overflow as a parser error.
+
 ## 8. Incremental delivery and acceptance gates
 
 | Gate | Deliverable and meaningful acceptance |
