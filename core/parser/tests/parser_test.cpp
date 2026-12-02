@@ -329,7 +329,7 @@ suite("Parser") {
                 rule "Accumulate Time Window"
                 when
                     $c : CountResult() from accumulate(
-                        Event() over window:time(50),
+                        Event() over window:time(50ms),
                         count()
                     )
                 then
@@ -349,6 +349,14 @@ suite("Parser") {
 
 
     // ------------------------------------------------------------------
+    it("requires positive window sizes and explicit time units") {
+        for (auto window : {"time(50)", "time(0ms)", "length(0)"}) {
+            auto source = std::string("rule "Window" when Event() over window:")
+                + window + " then halt end";
+            check(!parse_expect_errors(source).empty());
+        }
+    }
+
     group("Declarations and Imports") {
         it("parses declarations, package and imports") {
             std::string drl = R"(

@@ -117,10 +117,7 @@ static double parse_dbl(RflParserContext* ctx, RflLemonToken const& tok) {
 // Helper: fail-fast duration parser to milliseconds with overflow checking
 static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& tok) {
     std::string_view sv = tok.as_sv();
-    size_t split = sv.find_first_not_of("0123456789-");
-    if (split == std::string_view::npos) {
-        return parse_int(ctx, tok);
-    }
+    size_t split = sv.find_first_not_of("0123456789");
     std::string_view num_sv = sv.substr(0, split);
     std::string_view unit = sv.substr(split);
     long long val = 0;
@@ -138,8 +135,11 @@ static long long parse_duration_ms(RflParserContext* ctx, RflLemonToken const& t
         ctx->add_error(tok.line, tok.column, "Invalid duration unit in literal: '" + std::string(sv) + "'");
         return 0;
     }
-    if (val > std::numeric_limits<long long>::max() / mult
-        || val < std::numeric_limits<long long>::min() / mult) {
+    if (val <= 0) {
+        ctx->add_error(tok.line, tok.column, "Duration must be positive");
+        return 0;
+    }
+    if (val > std::numeric_limits<long long>::max() / mult) {
         ctx->add_error(tok.line, tok.column, "Duration literal overflows 64-bit milliseconds: '" + std::string(sv) + "'");
         return 0;
     }
@@ -520,11 +520,10 @@ opt_window_decl(A) ::= . { A = nullptr; }
 opt_window_decl(A) ::= OVER WINDOW COLON TIME LPAREN DURATION(D) RPAREN. {
     A = new ParsedWindow{WindowType::TIME, parse_duration_ms(ctx, D)};
 }
-opt_window_decl(A) ::= OVER WINDOW COLON TIME LPAREN INTEGER(I) RPAREN. {
-    A = new ParsedWindow{WindowType::TIME, parse_int(ctx, I)};
-}
 opt_window_decl(A) ::= OVER WINDOW COLON LENGTH LPAREN INTEGER(L) RPAREN. {
-    A = new ParsedWindow{WindowType::LENGTH, parse_int(ctx, L)};
+    auto const size = parse_int(ctx, L);
+    if (size <= 0) ctx->add_error(L.line, L.column, "Window length must be positive");
+    A = new ParsedWindow{WindowType::LENGTH, size};
 }
 
 // --- Optional pattern constraints ---

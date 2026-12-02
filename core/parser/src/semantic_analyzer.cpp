@@ -1283,16 +1283,29 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             return ScalarReference{binding, std::move(resolved_field), declaration};
           };
 
+          auto require_number = [&](ScalarKind kind) {
+            if (kind != ScalarKind::Unknown && kind != ScalarKind::Numeric &&
+                kind != ScalarKind::SignedInteger && kind != ScalarKind::Floating &&
+                kind != ScalarKind::Nil) {
+              add_error(pattern_pos, "In rule '" + rule.name + "', aggregate '" + arg.function +
+                  "' requires a signed integer or floating-point argument.");
+            }
+          };
           if (auto* reference = std::get_if<ScalarReference>(&*arg.argument)) {
-            if (auto resolved = resolve_reference(reference->binding, reference->field))
+            ScalarType type;
+            if (auto resolved = resolve_reference(reference->binding, reference->field, &type)) {
               *reference = std::move(*resolved);
+              require_number(type.kind);
+            }
           } else if (auto const* program = std::get_if<std::shared_ptr<ExpressionDescriptor>>(&*arg.argument)) {
             auto ast = (*program)->inspect_ast();
             std::vector<ScalarType> types(ast.variables->size());
             for (auto const& variable : *ast.variables)
               if (auto resolved = resolve_reference(variable.binding, variable.field, &types[variable.ordinal]))
                 (*program)->bind_lhs_variable(variable.ordinal, std::move(*resolved));
-            validate_scalar_expression(ast, types, *this, pattern_pos, rule);
+            require_number(validate_scalar_expression(ast, types, *this, pattern_pos, rule).kind);
+          } else {
+            require_number(scalar_kind(std::get<ConstraintValue>(*arg.argument)));
           }
         }
 

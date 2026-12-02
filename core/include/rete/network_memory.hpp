@@ -421,16 +421,10 @@ struct NetworkMemory {
   struct AccumulateMem {
     struct LeftMemoryItem {
       TokenWME const *wme;
-      Fact *result_fact;
+      Fact *result_fact = nullptr;
       bool result_propagated = false;
       std::unique_ptr<IAccumulator> accumulator;
-      double numeric_sum = 0.0;
-      double numeric_extreme = 0.0;
-      int64_t aggregate_count = 0;
-      bool sum_is_double = false;
-      std::multiset<double> numeric_values;
       std::vector<Fact *> contributing_facts_list;
-      std::unordered_set<Fact *> contributing_facts_set;
 
       LeftMemoryItem() = default;
       LeftMemoryItem(LeftMemoryItem &&) noexcept = default;
@@ -489,7 +483,12 @@ struct NetworkMemory {
 
   // --- WindowNode state ---
   struct WindowMem {
-    std::vector<Fact *> facts; // Used as a simple deque/buffer for sliding windows
+    struct Entry {
+      Fact* fact;
+      std::int64_t timestamp;
+      bool visible;
+    };
+    std::vector<Entry> entries;
   };
 
   // Flat arrays — one entry per node of that kind, indexed by mem_slot
