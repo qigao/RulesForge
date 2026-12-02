@@ -563,7 +563,7 @@ std::string serialize_frontend_result_json(FrontendCompileResult const& result) 
         out.append(",\"line\":");
         out.append(std::to_string(q.pos.line));
         out.append(",\"parameter_count\":");
-        out.append(std::to_string(q.parameter_count));
+        out.append(std::to_string(q.parameters.size()));
         out.push_back('}');
     }
     out.push_back(']');

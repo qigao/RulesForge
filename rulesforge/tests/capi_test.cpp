@@ -367,7 +367,7 @@ suite("CAPI") {
                 + schema_path.generic_string()
                 + "\"\nquery \"SellOrders\"\n$o : Order(side == Side.Sell, code == Code32.Max32,"
                   " serial == Code64.Max64)\nend\n"
-                  "query \"BuyOrders\"\n$o : Order(side == Side.Buy)\nend\n";
+                  "query BuyOrders() returns ($o: Order)\n$o : Order(side == Side.Buy)\nend\n";
 
             ruleforge_knowledge_base_t kb = nullptr;
             check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
@@ -581,7 +581,7 @@ end
             std::string rfl = std::string("import schema \"")
                 + schema_path.generic_string()
                 + R"("
-query "FindObjectFact"
+query FindObjectFact() returns ($fact: ObjectFact)
     $fact : ObjectFact(value == 17)
 end
 )";
@@ -638,7 +638,7 @@ end
             std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
                 + R"("
-                    query "FindCustomer"
+                    query FindCustomer() returns ($c: Customer)
                         $c : Customer(age == 30, name == "Alice")
                     end
                 )";
@@ -697,7 +697,7 @@ end
                 "schema Market [id(31), version(1), byte_order(little)]; "
                 "message Customer { int32 age; double score; string name; }");
             std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
-query "FindStreamCustomer"
+query FindStreamCustomer() returns ($c: Customer)
     $c : Customer(age == 30, name == "Alice")
 end
 )";
@@ -754,7 +754,7 @@ end
                 "schema Market [id(34), version(1), byte_order(little)]; "
                 "message Customer { int32 age; string name; }");
             std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
-query "Adults"
+query Adults() returns ($customer: Customer)
     $customer : Customer(age >= 18)
 end
 rule "Adult customer"
@@ -854,7 +854,7 @@ end
                 "schema Market [id(37), version(1), byte_order(little)]; "
                 "message Customer { int32 age; string name; }");
             std::string drl = std::string("import schema \"") + schema_path.generic_string() + R"("
-query "Adults"
+query Adults() returns ($customer: Customer)
     $customer : Customer(age >= 18)
 end
 )";
@@ -963,7 +963,7 @@ end
             std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
                 + R"("
-                    query "FindScalar"
+                    query FindScalar() returns ($s: ScalarFact)
                         $s : ScalarFact(
                             trade_date == "2026-06-28",
                             trade_time == "09:30:05.123",
@@ -976,7 +976,7 @@ end
                         )
                     end
 
-                    query "StringUuidDoesNotMatch"
+                    query StringUuidDoesNotMatch() returns ($s: ScalarFact)
                         $s : ScalarFact(
                             id == "01890f3e-5c5a-7cc2-9f2b-8b7f47f0c001"
                         )
@@ -1147,7 +1147,7 @@ package mqtt.broker.rules
 
 import schema ")") + schema_path.generic_string() + R"("
 
-query "FindSubscribeTask"
+query FindSubscribeTask() returns ($task: MqttSubscribeTask)
     $task : MqttSubscribeTask(client_id == "rules-client")
 end
 )";
@@ -1211,7 +1211,7 @@ end
             std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
                 + R"("
-                    query "FindBinary"
+                    query FindBinary() returns ($f: BinaryFact)
                         $f : BinaryFact(a == 100, b == 200, c == 300)
                     end
                 )";
@@ -1499,7 +1499,7 @@ end
             std::string drl = std::string("import schema \"")
                 + schema_path.generic_string()
                 + R"("
-                    query "FindOrder"
+                    query FindOrder() returns ($o: Order)
                         $o : Order(id == 2, side == Side.Sell, symbol == "WXYZ")
                     end
                 )";
@@ -1639,7 +1639,7 @@ rule "PersonRule"
         // No action
 end
 
-query "AdultPersons"
+query AdultPersons() returns ($p: Person)
     $p : Person(age > 18)
 end
 )";

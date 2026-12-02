@@ -43,12 +43,15 @@ struct QueryBindingProjection {
   rulesforge::BindingId id;
   std::string name;
   std::string fact_type;
+  std::string column;
+  std::string field;
 };
 
 struct ParsedQueryCall {
   std::string query_name;
-  std::vector<std::string> arguments;
-  std::vector<rulesforge::BindingId> argument_ids;
+  std::vector<rulesforge::ScalarArgument> inputs;
+  std::vector<std::optional<rulesforge::BindingId>> fact_inputs;
+  std::vector<std::string> output_names;
   // Caller-local declarations, in output order. They are not the callee's
   // declaration IDs, and each invocation owns its projection.
   std::vector<QueryBindingProjection> projections;
@@ -72,6 +75,7 @@ struct ParsedPattern {
   PatternType type = PatternType::STANDARD;
   SourcePosition pos;
   std::string binding;
+  std::string binding_field;
   rulesforge::BindingId binding_id = rulesforge::invalid_binding_id;
   std::string fact_type;
   std::unique_ptr<ConstraintNode> constraint_root;
@@ -88,12 +92,22 @@ struct ParsedPattern {
   ~ParsedPattern() = default;
 };
 
+struct ParsedQueryField {
+  std::string name;
+  TypeParameter type;
+  SourcePosition pos;
+  rulesforge::BindingId id = rulesforge::invalid_binding_id;
+  ParsedPattern projection;
+  std::optional<ParsedField> scalar;
+  std::string source_field;
+};
+
 struct ParsedQuery {
   std::string name;
   std::vector<ParsedPattern> patterns;
   SourcePosition pos;
-  std::vector<std::string> parameter_types;
-  int parameter_count = 0;
+  std::vector<ParsedQueryField> parameters;
+  std::vector<ParsedQueryField> returns;
   std::string source_package;
   std::vector<std::string> source_imports;
   ParsedQuery();

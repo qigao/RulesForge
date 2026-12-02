@@ -2,6 +2,7 @@
 #define RETE_NODE_QUERY_HPP
 
 #include "rete/nodes/base.hpp"
+#include "rete/compiler/lhs_access_plan.hpp"
 #include <span>
 
 class TerminalNode : public ReteNode {
@@ -33,63 +34,63 @@ private:
 
 class QueryTerminalNode : public ReteNode {
 public:
-  static constexpr NodeKind Kind = NodeKind::QueryTerminal;
-  QueryTerminalNode() : ReteNode(NodeKind::QueryTerminal) {}
-  explicit QueryTerminalNode(std::map<std::string, int> bindings);
-  void left_activate(StatefulSession &, Token const &) override;
+  struct Column {
+    std::string name;
+    int depth;
+    std::string source_field;
+    std::optional<ParsedField> scalar;
+  };
 
+  static constexpr NodeKind Kind = NodeKind::QueryTerminal;
+  explicit QueryTerminalNode(std::vector<Column> columns);
+  void left_activate(StatefulSession &, Token const &) override;
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
 
-  std::map<TokenWME const *, Token> const &get_results(StatefulSession &session);
-  void clear_results(StatefulSession &session);
-  void set_bindings(std::map<std::string, int> const &bindings);
-
-  std::map<std::string, int> const &get_bindings() const { return binding_to_token_idx; }
-
+  std::map<TokenWME const *, Token> const &get_results(StatefulSession const& session) const;
+  std::vector<Column> const& columns() const { return columns_; }
   void print_node(std::ostream &os) const override;
 
 private:
-  // Immutable config
-  std::map<std::string, int> binding_to_token_idx;
+  std::vector<Column> columns_;
 };
 
 class QueryInputNode : public ReteNode {
 public:
+  struct Parameter {
+    std::string name;
+    std::string fact_type;
+    std::optional<ParsedField> scalar;
+  };
+
   static constexpr NodeKind Kind = NodeKind::QueryInput;
-  QueryInputNode() : ReteNode(NodeKind::QueryInput) {}
-  explicit QueryInputNode(std::shared_ptr<QueryTerminalNode> terminal_node);
-
-  void left_activate(StatefulSession &, Token const &) override {}
-
+  explicit QueryInputNode(std::vector<Parameter> parameters);
+  void left_activate(StatefulSession &, Token const &) override;
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
-
-  void execute(StatefulSession &session, std::vector<Fact *> const &args);
+  std::vector<Parameter> const& parameters() const { return parameters_; }
   void print_node(std::ostream &os) const override;
-  friend class KnowledgeBase;
 
 private:
-  std::weak_ptr<QueryTerminalNode> terminal_node;
+  std::vector<Parameter> parameters_;
 };
 
 class QueryCallNode : public ReteNode {
 public:
+  using Argument = std::variant<int, rulesforge::LhsArgumentPlan>;
   static constexpr NodeKind Kind = NodeKind::QueryCall;
-  QueryCallNode() : ReteNode(NodeKind::QueryCall) {}
-  QueryCallNode(std::string query_name, std::vector<int> input_depths,
-                std::vector<std::string> output_bindings);
+  QueryCallNode(std::string query_name, std::vector<Argument> arguments,
+                std::vector<std::string> scalar_types);
 
   void left_activate(StatefulSession &session, Token const &token) override;
   void right_activate(StatefulSession &, Fact *, PropagationType) override {}
-  void refresh(StatefulSession &session);
+  void refresh(StatefulSession &session, Fact const* modified);
   void print_node(std::ostream &os) const override;
 
 private:
-  std::vector<TokenWME const *> project_query_results(StatefulSession &session,
-                                                      Token const &token) const;
+  void update_rows(StatefulSession& session, Token const& token, Fact const* modified);
 
   std::string query_name_;
-  std::vector<int> input_depths_;
-  std::vector<std::string> output_bindings_;
+  std::vector<Argument> arguments_;
+  std::vector<std::string> scalar_types_;
 };
 
 #endif // RETE_NODE_QUERY_HPP

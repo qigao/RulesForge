@@ -33,6 +33,8 @@ struct Fact {
   std::optional<ConstraintValue> get_field(std::vector<PathSegment> const &path) const;
 };
 
+using QueryValue = std::variant<Fact*, ConstraintValue>;
+
 std::vector<PathSegment> parse_field_path(std::string_view path);
 std::optional<ConstraintValue> apply_index(ConstraintValue const &val, IndexAccess const &idx,
                                            bool null_safe);

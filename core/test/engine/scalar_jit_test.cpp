@@ -25,7 +25,7 @@ suite("MIR expressions in the rule engine") {
             then
                 insert Output { direct = $v, computed = $v + 1, owner = $a.mode }
             end
-            query "Outputs" $o: Output() end
+            query Outputs() returns ($o: Output) $o: Output() end
         )", parsed);
         if (!parsed.success) throw_parse_failure(parsed);
         auto session = kb->create_session();

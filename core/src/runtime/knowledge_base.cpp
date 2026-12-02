@@ -367,7 +367,7 @@ void KnowledgeBase::compile_network() {
         }
 
         for (size_t branch = 0; branch < rule.condition_groups.size(); ++branch) {
-            BetaNetworkBuilder builder(*compiled_network_, *this, rule.condition_groups[branch], false, 0);
+            BetaNetworkBuilder builder(*compiled_network_, *this, rule.condition_groups[branch]);
             auto last_node = builder.build();
             auto terminal_node = compiled_network_->create_node<TerminalNode>(
                 rule, builder.get_rhs_bindings(rule.rhs_binding_projections.at(branch)));
@@ -375,24 +375,23 @@ void KnowledgeBase::compile_network() {
         }
     }
 
-    // Build the network for queries.
-    for (auto& query : parser_state_.parsed_queries) {
-        BetaNetworkBuilder builder(*compiled_network_, *this, query.patterns, true, query.parameter_count);
-        auto last_node = builder.build();
-        auto query_terminal_node = compiled_network_->create_node<QueryTerminalNode>(builder.get_bindings());
-        compiled_network_->query_nodes[query.name] = query_terminal_node;
-        if (last_node) { last_node->add_child(query_terminal_node); }
-
-        if (query.parameter_count > 0) {
-            auto query_input_node = compiled_network_->create_node<QueryInputNode>(query_terminal_node);
-            compiled_network_->parameterized_query_inputs[query.name] = query_input_node;
-            if (builder.first_beta_node_in_chain) {
-                query_input_node->add_child(builder.first_beta_node_in_chain);
-            } else if (!last_node) {
-                logd("  -> Query '{}' has no body, connecting input directly to terminal.", query.name);
-                query_input_node->add_child(query_terminal_node);
-            }
+    for (auto const& query : parser_state_.parsed_queries) {
+        std::vector<QueryInputNode::Parameter> parameters;
+        for (auto const& field : query.parameters) {
+            parameters.push_back({field.name, field.projection.fact_type, field.scalar});
         }
+        auto input = compiled_network_->create_node<QueryInputNode>(std::move(parameters));
+        BetaNetworkBuilder builder(*compiled_network_, *this, query.patterns, query.parameters.size());
+        auto last_node = builder.build(input);
+        std::vector<QueryTerminalNode::Column> columns;
+        for (auto const& field : query.returns) {
+            columns.push_back({field.name, builder.binding_slot(field.id).depth,
+                               field.source_field, field.scalar});
+        }
+        auto terminal = compiled_network_->create_node<QueryTerminalNode>(std::move(columns));
+        last_node->add_child(terminal);
+        compiled_network_->queries.emplace(query.name,
+            CompiledNetwork::QueryPlan{input.get(), terminal.get()});
     }
 
     compiled_network_->compile_mir_predicates();

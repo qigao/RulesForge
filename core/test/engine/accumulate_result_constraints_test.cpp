@@ -17,7 +17,7 @@ std::shared_ptr<KnowledgeBase> compile(std::string const &condition) {
       "declare Match end\n"
       "rule \"Threshold\" when " + condition +
       " then insertLogical Match {} end\n"
-      "query \"Matches\" $m: Match() end\n", result);
+      "query Matches() returns ($m: Match) $m: Match() end\n", result);
   if (!result.success) throw_parse_failure(result);
   return kb;
 }

@@ -49,11 +49,12 @@ void validate_constraints_compile_time(std::vector<ParsedConstraint> const& cons
 
 BetaNetworkBuilder::BetaNetworkBuilder(CompiledNetwork& network, KnowledgeBase const& kb,
                                        std::vector<ParsedPattern> const& patterns,
-                                       bool is_query, int param_count) :
-    network_(network), kb_(kb), patterns_(patterns), is_query_build_(is_query), parameter_count_(param_count),
-    first_beta_node_in_chain(nullptr), last_node_(nullptr) {}
+                                       std::size_t parameter_count)
+    : network_(network), kb_(kb), patterns_(patterns), parameter_count_(parameter_count) {}
 
-std::map<std::string, int> const& BetaNetworkBuilder::get_bindings() const { return binding_to_idx_; }
+LhsBindingSlot const& BetaNetworkBuilder::binding_slot(BindingId id) const {
+    return binding_slots_.at(id);
+}
 
 rulesforge::RhsBindingLayout BetaNetworkBuilder::get_rhs_bindings(
     std::vector<rulesforge::BindingId> const& declarations) const {
@@ -66,21 +67,18 @@ rulesforge::RhsBindingLayout BetaNetworkBuilder::get_rhs_bindings(
     return result;
 }
 
-std::shared_ptr<ReteNode> BetaNetworkBuilder::build() {
-    logd("BetaNetworkBuilder::build starting. is_query: {}, param_count: {}", is_query_build_, parameter_count_);
-    last_node_ = nullptr;
+std::shared_ptr<ReteNode> BetaNetworkBuilder::build(std::shared_ptr<ReteNode> input) {
+    last_node_ = std::move(input);
     binding_slots_.clear();
-    binding_to_idx_.clear();
-    first_beta_node_in_chain = nullptr;
     int pattern_depth = 0;
 
     for (size_t i = 0; i < patterns_.size(); ++i) {
         ParsedPattern& pattern = patterns_[i];
 
-        if (is_query_build_ && i < parameter_count_) {
+        if (i < parameter_count_) {
             logd("  -> Processing query parameter pattern {}/{} at depth {}", i, parameter_count_, pattern_depth);
-            if (!pattern.binding.empty())
-                register_binding(pattern.binding_id, pattern.binding, pattern.fact_type, pattern_depth);
+            register_binding(pattern.binding_id, pattern.binding, pattern.fact_type, pattern_depth,
+                             pattern.binding_field);
             pattern_depth++;
             continue;
         }
@@ -103,16 +101,11 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::build() {
 
         std::shared_ptr<ReteNode> current_node = create_node_for_pattern(pattern, pattern_depth);
 
-        if (last_node_ == nullptr && current_node) {
-            first_beta_node_in_chain = current_node;
-            logd("  -> Set first beta node in chain to ID {}", current_node->id);
-        }
-
         if (current_node) { last_node_ = current_node; }
 
         if (auto const* query_call = std::get_if<ParsedQueryCall>(&pattern.source)) {
             for (auto const& output : query_call->projections) {
-                register_binding(output.id, output.name, output.fact_type, pattern_depth);
+                register_binding(output.id, output.name, output.fact_type, pattern_depth, output.field);
                 ++pattern_depth;
             }
         }
@@ -153,7 +146,6 @@ void BetaNetworkBuilder::register_binding(BindingId id, std::string const& name,
         throw std::logic_error("Unbound LHS declaration: " + name);
     if (!binding_slots_.emplace(id, LhsBindingSlot{depth, field, fact_type}).second)
         throw std::logic_error("Duplicate LHS declaration identity: " + name);
-    if (is_query_build_) binding_to_idx_.insert_or_assign(name, depth);
 }
 
 void BetaNetworkBuilder::collect_inline_bindings(ConstraintNode const* node, int depth, std::string const& fact_type) {
@@ -266,7 +258,7 @@ BetaNetworkBuilder::create_standard_node(int /*pattern_depth*/,
     validate_constraints_compile_time(join_constraints);
     std::vector<std::optional<rulesforge::RuntimePredicateRef>> const runtime_predicates;
 
-    if (!last_node_ && !is_query_build_) {
+    if (!last_node_) {
         // Initial node logic - always CrossProduct
         detail::BetaCacheKey key;
         key.kind = NodeKind::CrossProductJoin;
@@ -399,16 +391,21 @@ std::shared_ptr<ReteNode> BetaNetworkBuilder::create_query_call_node(ParsedPatte
     if (!p.binding.empty()) {
         throw std::runtime_error("query call row binding is not supported; use the query result pattern bindings");
     }
-    std::vector<int> input_depths;
-    input_depths.reserve(call.argument_ids.size());
-    for (auto id : call.argument_ids)
-        input_depths.push_back(binding_slots_.at(id).depth);
-    std::vector<std::string> output_bindings;
-    output_bindings.reserve(call.projections.size());
+    std::vector<QueryCallNode::Argument> arguments;
+    arguments.reserve(call.inputs.size());
+    for (std::size_t i = 0; i < call.inputs.size(); ++i) {
+        if (auto fact = call.fact_inputs.at(i)) {
+            arguments.emplace_back(binding_slot(*fact).depth);
+        } else {
+            arguments.emplace_back(rete_detail::lower_lhs_argument(call.inputs[i], binding_slots_));
+        }
+    }
+    std::vector<std::string> scalar_types;
+    scalar_types.reserve(call.projections.size());
     for (auto const& output : call.projections)
-        output_bindings.push_back(output.name);
+        scalar_types.push_back(output.field.empty() ? std::string{} : output.fact_type);
     auto node = network_.create_node<QueryCallNode>(
-        call.query_name, std::move(input_depths), std::move(output_bindings));
+        call.query_name, std::move(arguments), std::move(scalar_types));
     network_.query_call_nodes.push_back(static_cast<QueryCallNode*>(node.get()));
 
     if (last_node_) {

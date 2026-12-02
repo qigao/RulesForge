@@ -42,4 +42,4 @@ when
 then
     insert Decision { id = $request.id, action = "DENY", reason = "no-eligible-plan", target = $request.customer, metric = 0.0 }
 end
-query "Decisions" $row: Decision() end
+query Decisions() returns ($row: Decision) $row: Decision() end

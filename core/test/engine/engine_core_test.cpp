@@ -190,7 +190,7 @@ suite("RFL Engine") {
                         insert Alert { message = $c.name }
                     end
 
-                    query "Alerts"
+                    query Alerts() returns ($a: Alert)
                         $a : Alert()
                     end
                 )";
@@ -288,7 +288,7 @@ suite("RFL Engine") {
                     update $result { priority = Priority.HIGH }
                 end
 
-                query "Results"
+                query Results() returns ($result: Result)
                     $result : Result(currency != Currency.CNY, priority not in (Priority.LOW))
                 end
             )");
@@ -312,7 +312,7 @@ suite("RFL Engine") {
             auto session = build_session(R"(
                 enum Status Pending, Paid end
                 declare Order status: Status end
-                query "Paid"
+                query Paid() returns ($order: Order)
                     $order: Order(status == Status.Paid)
                 end
             )");
@@ -337,7 +337,7 @@ suite("RFL Engine") {
                 enum Status Pending, Paid end
                 enum Other Pending, Paid end
                 declare Order routes: List<Map<String, List<Status>>> end
-                query "Paid"
+                query Paid() returns ($order: Order)
                     $order: Order(routes[0]["west"][0] == Status.Paid)
                 end
             )");
@@ -367,7 +367,7 @@ suite("RFL Engine") {
                 then
                     update $order { routes = $routes, pending = false }
                 end
-                query "Paid"
+                query Paid() returns ($order: Order)
                     $order: Order(routes[0]["west"][0] == Status.Paid)
                 end
             )");
@@ -709,7 +709,7 @@ suite("RFL Engine") {
                 then
                     update $p { left = $p.right, right = $p.left + 0, pending = false }
                 end
-                query "Swapped"
+                query Swapped() returns ($p: Pair)
                     $p: Pair(left == 11, right == 7, pending == false)
                 end
             )");
@@ -1261,13 +1261,13 @@ suite("RFL Engine") {
                 declare Order
                     customerId: int
                 end
-                query "findOrders"(Customer $c)
+                query findOrders($c: Customer) returns ($o: Order)
                     $o : Order(customerId == $c.id)
                 end
                 rule "Parameterized Query Call Rule"
                 when
                     $c : Customer()
-                    "findOrders"($c)
+                    query findOrders($c) into ($o)
                 then
                 end
             )");
@@ -1296,18 +1296,18 @@ suite("RFL Engine") {
                 declare Order customerId: long end
                 declare Gate mode: long end
                 declare Result customerId: long mode: long end
-                query "Orders"(Customer $customer)
+                query Orders($customer: Customer) returns ($order: Order)
                     $order: Order(customerId == $customer.id)
                 end
-                query "Results" $r: Result() end
+                query Results() returns ($r: Result) $r: Result() end
                 rule "QueryBranchSlots" when
                     $c: Customer()
                     $g: Gate(mode == 1)
-                    "Orders"($c)
+                    query Orders($c) into ($order)
                 or
                     $g: Gate(mode == 2)
                     $c: Customer()
-                    "Orders"($c)
+                    query Orders($c) into ($order)
                 then
                     insert Result {customerId = $order.customerId, mode = $g.mode}
                 end
@@ -1351,16 +1351,16 @@ suite("RFL Engine") {
                 declare Result
                     customerId: int
                 end
-                query "findOrders"(Customer $c)
+                query findOrders($c: Customer) returns ($o: Order)
                     $o : Order(customerId == $c.id)
                 end
-                query "findResults"
+                query findResults() returns ($r: Result)
                     $r : Result()
                 end
                 rule "Projected Query Call RHS Rule"
                 when
                     $c : Customer()
-                    "findOrders"($c)
+                    query findOrders($c) into ($o)
                 then
                     insert Result { customerId = $o.customerId }
                 end

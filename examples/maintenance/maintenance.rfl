@@ -96,6 +96,6 @@ then
     insert ActionRequest { ticket = $evaluation.ticket, action = $evaluation.action }
 end
 
-query "Evaluations" $row: Evaluation() end
-query "Observations" $row: Observation() end
-query "ActionRequests" $row: ActionRequest() end
+query Evaluations() returns ($row: Evaluation) $row: Evaluation() end
+query Observations() returns ($row: Observation) $row: Observation() end
+query ActionRequests() returns ($row: ActionRequest) $row: ActionRequest() end

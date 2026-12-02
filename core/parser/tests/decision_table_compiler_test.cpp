@@ -79,7 +79,7 @@ suite("Decision table RFL generation") {
         }
         {
             auto table = make_base_table();
-            table.preamble_records.push_back({"QUERY", "find_customers", "$c Customer()"});
+            table.preamble_records.push_back({"QUERY", "find_customers() returns ($c: Customer)", "$c Customer()"});
             cases.push_back({"query_parse", std::move(table), false});
         }
         {

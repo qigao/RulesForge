@@ -71,4 +71,4 @@ when
 then
     insert Decision { id = $request.id, action = "MISMATCH", reason = "outside-explicit-tolerance", target = $request.key, metric = $comparison.difference }
 end
-query "Decisions" $row: Decision() end
+query Decisions() returns ($row: Decision) $row: Decision() end

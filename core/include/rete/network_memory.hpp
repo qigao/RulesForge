@@ -422,7 +422,8 @@ struct NetworkMemory {
     struct LeftMemoryItem {
       TokenWME const *wme;
       Fact *result_fact = nullptr;
-      bool result_propagated = false;
+      TokenWME const* result_wme = nullptr;
+      bool temporary_result = false;
       std::unique_ptr<IAccumulator> accumulator;
       std::vector<Fact *> contributing_facts_list;
 
@@ -466,8 +467,16 @@ struct NetworkMemory {
 
   // --- QueryCallNode state ---
   struct QueryCallMem {
-    std::unordered_map<TokenWME const *, Token> left;
-    std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> parent_to_children;
+    struct Row {
+      std::vector<QueryValue> values;
+      std::vector<std::unique_ptr<Fact>> scalars;
+      TokenWME const* token = nullptr;
+    };
+    struct Match {
+      Token parent;
+      std::vector<Row> rows;
+    };
+    std::unordered_map<TokenWME const*, Match> left;
   };
 
   // --- EvalNode state ---

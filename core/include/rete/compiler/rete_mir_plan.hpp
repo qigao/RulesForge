@@ -120,20 +120,34 @@ public:
                 return slots_by_id_[idx].ptr;
             }
         }
-        if (slots_by_ptr_.empty()) return nullptr;
-        auto it = slots_by_ptr_.find(fact);
-        return it != slots_by_ptr_.end() ? it->second.ptr : nullptr;
+        if (auto it = slots_by_ptr_.find(fact); it != slots_by_ptr_.end()) return it->second.ptr;
+        auto temporary = temporary_slots_.find(fact);
+        return temporary == temporary_slots_.end() ? nullptr : temporary->second.data();
     }
 
     FactSlot const* sync(Fact const& fact, FactTypeLayout const& layout, bool& has_fact_list) {
         std::size_t const field_count = layout.fields.size();
         FactSlot* dest = get_or_alloc(fact, field_count);
+        pack(fact, layout, dest, has_fact_list);
+        return dest;
+    }
 
+    void sync_temporary(Fact const& fact, FactTypeLayout const& layout) {
+        auto& slots = temporary_slots_[&fact];
+        slots.resize(layout.fields.size());
+        bool has_fact_list;
+        pack(fact, layout, slots.data(), has_fact_list);
+    }
+
+    void erase_temporary(Fact const* fact) noexcept { temporary_slots_.erase(fact); }
+
+private:
+    static void pack(Fact const& fact, FactTypeLayout const& layout, FactSlot* dest, bool& has_fact_list) {
         auto it = fact.fields.begin();
         auto const end = fact.fields.end();
         has_fact_list = false;
 
-        for (std::size_t s = 0; s < field_count; ++s) {
+        for (std::size_t s = 0; s < layout.fields.size(); ++s) {
             std::string_view const target = layout.fields[s];
             if (it != end && it->first.data() == target.data()) {
                 if (std::holds_alternative<FactList>(it->second)) has_fact_list = true;
@@ -159,9 +173,9 @@ public:
             if (std::holds_alternative<FactList>(it->second)) has_fact_list = true;
             ++it;
         }
-        return dest;
     }
 
+public:
     void erase(Fact const* fact) noexcept {
         if (!fact) return;
         int64_t const id = fact->id;
@@ -243,6 +257,7 @@ private:
     std::size_t cur_cap_ = 0;
     std::vector<SlotEntry> slots_by_id_;
     std::unordered_map<Fact const*, SlotEntry> slots_by_ptr_;
+    std::unordered_map<Fact const*, std::vector<FactSlot>> temporary_slots_;
 };
 
 // Flat bitset replacing std::unordered_set<int64_t> for AlphaExit passing state.

@@ -1,6 +1,7 @@
 #ifndef STATEFUL_SESSION_HPP
 #define STATEFUL_SESSION_HPP
 #include <cstdint>
+#include <list>
 
 #include "model/parsed_rule.hpp"
 #include "model/token.hpp"
@@ -38,6 +39,9 @@ public:
   friend class BetaNetworkBuilder;
   friend class KnowledgeBase;
   friend class TerminalNode;
+  friend class QueryEngine;
+  friend class QueryCallNode;
+  friend class AccumulateNode;
 
   struct private_key {
     explicit private_key() = default;
@@ -66,7 +70,7 @@ public:
   void set_script_invoker(rulesforge::ScriptInvoker *scripts);
   bool is_executing() const { return execution_active_; }
 
-  QueryResult execute_query(std::string const &query_name, std::vector<Fact *> const &args = {});
+  QueryResult execute_query(std::string const &query_name, std::vector<QueryValue> const& args = {});
 
   // --- User-facing Runtime API ---
   void add_fact(Fact *fact);
@@ -213,6 +217,8 @@ public:
       parent_wme = token_pool_.get_root();
     }
 
+    if (query_scratch_) return allocate_query_wme(parent_wme, fact);
+
     size_t parent_hash = parent_wme ? parent_wme->hash : 0;
     size_t fact_hash = std::hash<const void *>{}(fact);
     size_t hash = parent_hash ^ (fact_hash + 0x9e3779b9 + (parent_hash << 6) + (parent_hash >> 2));
@@ -237,6 +243,7 @@ public:
     if (!parent_wme) {
       parent_wme = token_pool_.get_root();
     }
+    if (query_scratch_) return allocate_query_wme(parent_wme, fact);
     return token_pool_.create_token(parent_wme, fact);
   }
 
@@ -285,7 +292,7 @@ private:
   void ensure_consistent_for_mutation(char const *operation) const;
   void validate_fact_for_insert(Fact const &fact) const;
   void prime_network_state();
-  void refresh_query_call_nodes();
+  void refresh_query_call_nodes(Fact const* modified = nullptr);
   int fire_all_rules_impl(int max_rules);
   void fire_activation(Activation &activation);
   std::shared_ptr<ReteNode> require_entry_point_route(std::string const &stream_name,
@@ -296,7 +303,17 @@ private:
 
   std::shared_ptr<KnowledgeBase const> kb_;
 
+  struct QueryScratch {
+    std::vector<TokenWME*> tokens;
+    std::vector<std::unique_ptr<Fact>> facts;
+  };
+  TokenWME* allocate_query_wme(TokenWME const* parent, Fact const* fact);
+  Fact* make_query_fact(std::string const& type);
+  void sync_temporary_slots(Fact const& fact);
+
   NetworkMemory net_mem_;
+  std::list<QueryScratch> query_workspaces_;
+  QueryScratch* query_scratch_ = nullptr;
 
   std::unique_ptr<rulesforge::RhsExecutor> rhs_executor_;
   std::unique_ptr<QueryEngine> query_engine_;

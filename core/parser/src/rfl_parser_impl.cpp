@@ -46,6 +46,8 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_DECLARE:          return TOK_DECLARE;
         case TokenType::TK_ENUM:             return TOK_ENUM;
         case TokenType::TK_QUERY:            return TOK_QUERY;
+        case TokenType::TK_RETURNS:          return TOK_RETURNS;
+        case TokenType::TK_INTO:             return TOK_INTO;
         case TokenType::TK_PACKAGE:          return TOK_PACKAGE;
         case TokenType::TK_IMPORT:           return TOK_IMPORT;
         case TokenType::TK_OR:               return TOK_OR;
@@ -91,7 +93,6 @@ static int token_type_to_lemon_id(enum TokenType t) {
         case TokenType::TK_RBRACKET:         return TOK_RBRACKET;
         case TokenType::TK_COLON:            return TOK_COLON;
         case TokenType::TK_COLON_EQ:         return TOK_COLON; // not used in grammar
-        case TokenType::TK_SEMICOLON:        return TOK_SEMICOLON;
         case TokenType::TK_COMMA:            return TOK_COMMA;
         case TokenType::TK_DOT:              return TOK_DOT;
         case TokenType::TK_DOTSTAR:          return TOK_DOTSTAR;
@@ -165,8 +166,8 @@ ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size
 
  // Read one parenthesized expression body, including a synthetic EOF at
  // the closing token. Used by eval and aggregate argument parsing alike.
- std::vector<RflToken> read_expression_body(RflLexer& lexer, RflToken& at) {
-    at = lexer.next_token();
+ std::vector<RflToken> read_expression_body(RflLexer& lexer, RflToken& at, bool opened = false) {
+    if (!opened) at = lexer.next_token();
     if (at.type != TokenType::TK_LPAREN)
         throw std::invalid_argument("Expected '(' before expression");
     std::vector<RflToken> body;
@@ -200,20 +201,63 @@ parser_state rfl_parse_lemon(std::string_view input,
     // Only rule/query conditions admit comparison operands. In declarations,
     // LT/GT remain generic-type delimiters owned by the Lemon grammar.
     bool in_conditions = false;
+    bool reading_query_returns = false;
+    bool reading_query_arguments = false;
     // The comma at depth one separates the aggregate source pattern from
     // its function. Inner pattern constraints/window arguments stay Lemon tokens.
     std::optional<size_t> aggregate_source_depth;
     std::optional<RflToken> pending;
     for (;;) {
         RflToken tok = pending ? *std::exchange(pending, std::nullopt) : lexer.next_token();
-        if (tok.type == TokenType::TK_WHEN || tok.type == TokenType::TK_QUERY)
+        if (tok.type == TokenType::TK_WHEN) {
             in_conditions = true;
-        else if (tok.type == TokenType::TK_THEN || tok.type == TokenType::TK_END)
+        } else if (tok.type == TokenType::TK_QUERY && in_conditions) {
+            reading_query_arguments = true;
+        } else if (tok.type == TokenType::TK_RETURNS) {
+            reading_query_returns = true;
+        } else if (tok.type == TokenType::TK_RPAREN && reading_query_returns) {
+            reading_query_returns = false;
+            in_conditions = true;
+        } else if (tok.type == TokenType::TK_THEN || tok.type == TokenType::TK_END) {
             in_conditions = false;
+        }
 
         if (tok.type == TokenType::TK_ERROR) {
             ctx.add_error(tok.line, tok.column,
                 "Unexpected character: '" + std::string(tok.text) + "'");
+            continue;
+        }
+
+        if (reading_query_arguments && tok.type == TokenType::TK_LPAREN) {
+            reading_query_arguments = false;
+            std::vector<RflToken> body;
+            std::size_t offset = 0;
+            RflToken at = tok;
+            try {
+                body = read_expression_body(lexer, at, true);
+                std::vector<rulesforge::ScalarArgument> arguments;
+                while (body[offset].type != TokenType::TK_EOF) {
+                    std::size_t consumed = 0;
+                    auto syntax = Descriptor::parse_tokens(std::span(body).subspan(offset), consumed);
+                    arguments.push_back(Descriptor::lower_argument(std::move(syntax)));
+                    offset += consumed;
+                    if (body[offset].type == TokenType::TK_EOF) break;
+                    if (body[offset].type != TokenType::TK_COMMA ||
+                        body[offset + 1].type == TokenType::TK_EOF) {
+                        throw std::invalid_argument("Expected another query argument after ','");
+                    }
+                    ++offset;
+                }
+                auto const index = ctx.query_arguments.size();
+                ctx.query_arguments.push_back(std::move(arguments));
+                RflParse(parser, TOK_QUERY_ARGUMENTS,
+                    {tok.text.data(), tok.text.size(), tok.line, tok.column, index});
+            } catch (std::logic_error const& error) {
+                if (offset < body.size()) at = body[offset];
+                ctx.add_error(at.line, at.column, error.what());
+                ctx.failed = true;
+                break;
+            }
             continue;
         }
 

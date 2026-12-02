@@ -78,6 +78,7 @@ public:
 private:
     void build_schema();
     void analyze_rule(ParsedRule& rule);
+    void prepare_query_fields(ParsedQuery& query);
     void analyze_query(ParsedQuery& query);
     void analyze_pattern_list(std::vector<ParsedPattern>& patterns, SymbolTable& symbols, int& depth,
                               ParsedRule const& rule);
@@ -91,6 +92,7 @@ private:
     std::vector<StructuredError> errors_;
     std::map<std::string, std::variant<ParsedDeclaration const*, ParsedEnum const*>> type_schemas_;
     ParsedDeclaration number_schema_;
+    std::map<std::string, ParsedDeclaration> query_scalar_schemas_;
     rulesforge::BindingId next_binding_id_ = 0;
 };
 

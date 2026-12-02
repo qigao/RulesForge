@@ -549,7 +549,7 @@ suite("Parser") {
                     name : String
                 end
 
-                query findPerson(NameHolder $name)
+                query findPerson($name: NameHolder) returns ($p: Person)
                     $p : Person(name == $name.value)
                 end
             )";
@@ -557,9 +557,10 @@ suite("Parser") {
             check(state.parsed_queries.size() == 1);
             auto const& query = state.parsed_queries[0];
             check(query.name == "findPerson");
-            check(query.parameter_count == 1);
+            check(query.parameters.size() == 1);
             check(query.patterns.size() == 2);
-            check(query.patterns[0].fact_type == "NameHolder");
+            check(query.parameters[0].type.custom_type == "NameHolder");
+            check(query.returns[0].name == "$p");
             check(query.patterns[0].binding == "$name");
             check(query.patterns[1].binding == "$p");
             check(query.patterns[1].fact_type == "Person");

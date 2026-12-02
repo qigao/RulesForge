@@ -44,5 +44,5 @@ then
     insert Decision { id = $request.id, action = "WAIT", reason = "no-ready-qualified-assignment", target = $request.operation, metric = 0.0 }
     update $request { done = true }
 end
-query "Decisions" $row: Decision() end
-query "Assignments" $row: AssignmentCandidate() end
+query Decisions() returns ($row: Decision) $row: Decision() end
+query Assignments() returns ($row: AssignmentCandidate) $row: AssignmentCandidate() end

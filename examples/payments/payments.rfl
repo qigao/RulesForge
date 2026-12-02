@@ -39,6 +39,6 @@ rule "Round Down Payment"
         update $order { finalPrice = floor($order.finalPrice) }
 end
 
-query "OrdersWithDiscount"
+query OrdersWithDiscount() returns ($order: Order)
     $order : Order( finalPrice > 0.01 )
 end

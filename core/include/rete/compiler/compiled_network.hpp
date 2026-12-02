@@ -112,8 +112,11 @@ struct CompiledNetwork {
   std::vector<ReteNode *> beta_root_nodes; // Optimization: only iterate these for priming
   std::map<std::string, std::shared_ptr<ReteNode>> alpha_entry_points;
   std::map<std::string, std::map<std::string, std::shared_ptr<ReteNode>>> named_entry_points;
-  std::map<std::string, std::shared_ptr<QueryTerminalNode>> query_nodes;
-  std::map<std::string, std::shared_ptr<QueryInputNode>> parameterized_query_inputs;
+  struct QueryPlan {
+    QueryInputNode* input;
+    QueryTerminalNode* terminal;
+  };
+  std::map<std::string, QueryPlan> queries;
   std::vector<QueryCallNode *> query_call_nodes;
   MemSlotCounts mem_slot_counts;
   int next_node_id = 0;
@@ -131,8 +134,7 @@ struct CompiledNetwork {
   ~CompiledNetwork() {
     alpha_cache_.clear();
     beta_cache_.clear();
-    parameterized_query_inputs.clear();
-    query_nodes.clear();
+    queries.clear();
     query_call_nodes.clear();
     named_entry_points.clear();
     alpha_entry_points.clear();

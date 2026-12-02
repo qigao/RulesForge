@@ -79,6 +79,26 @@ StatefulSession::StatefulSession(private_key, std::shared_ptr<KnowledgeBase cons
 StatefulSession::~StatefulSession() {
 }
 
+TokenWME* StatefulSession::allocate_query_wme(TokenWME const* parent, Fact const* fact) {
+    query_scratch_->tokens.push_back(nullptr);
+    auto& token = query_scratch_->tokens.back();
+    token = token_pool_.create_token(parent, fact);
+    return token;
+}
+
+Fact* StatefulSession::make_query_fact(std::string const& type) {
+    auto fact = std::make_unique<Fact>();
+    fact->type = type;
+    auto& stored = query_scratch_->facts.emplace_back(std::move(fact));
+    return stored.get();
+}
+
+void StatefulSession::sync_temporary_slots(Fact const& fact) {
+    if (auto const* layout = kb_->network().layout_for_type(fact.type)) {
+        net_mem_.fact_slots.sync_temporary(fact, *layout);
+    }
+}
+
 void StatefulSession::allocate_network_memory(MemSlotCounts const& counts) {
     net_mem_.allocate(counts);
 }
@@ -105,11 +125,11 @@ void StatefulSession::prime_network_state() {
     }
 }
 
-void StatefulSession::refresh_query_call_nodes() {
+void StatefulSession::refresh_query_call_nodes(Fact const* modified) {
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     for (auto* node : kb_->network().query_call_nodes) {
         if (node != nullptr) {
-            node->refresh(*this);
+            node->refresh(*this, modified);
         }
     }
 }
@@ -762,7 +782,7 @@ void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifie
             alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
         }
     }
-    refresh_query_call_nodes();
+    refresh_query_call_nodes(fact);
 }
 
 void StatefulSession::track_rhs_update_snapshot(Fact const& fact) {
@@ -800,7 +820,7 @@ void StatefulSession::propagate_modify(Fact* fact,
         }
     }
     current_modified_fields_ = nullptr;
-    refresh_query_call_nodes();
+    refresh_query_call_nodes(fact);
     if (timing_enabled) {
         auto t1 = std::chrono::steady_clock::now();
         runtime_counters_.propagate_modify_time_us +=
@@ -841,7 +861,7 @@ Fact* StatefulSession::get_fact_by_id(int64_t id) {
 }
 
 QueryResult StatefulSession::execute_query(std::string const& query_name,
-                                           std::vector<Fact*> const& args) {
+                                           std::vector<QueryValue> const& args) {
     ensure_consistent_for_mutation("executing queries");
     return query_engine_->execute(query_name, args, *this);
 }
@@ -1205,6 +1225,7 @@ void StatefulSession::reset() {
     tracer_.clear_trace();
 
     net_mem_ = NetworkMemory{};
+    query_workspaces_.clear();
     allocate_network_memory(kb_->network().mem_slot_counts);
 
     // Facts and tokens are session-owned; reset both after clearing WM/agenda/network references.

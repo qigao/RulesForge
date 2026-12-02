@@ -118,4 +118,4 @@ when
 then
     insert Decision { id = $review.id, action = "APPROVE", reason = "release-policy-passed", target = $review.environment, metric = $assessment.risk }
 end
-query "Decisions" $row: Decision() end
+query Decisions() returns ($row: Decision) $row: Decision() end

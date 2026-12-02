@@ -165,6 +165,8 @@ public:
     }
 
 private:
+    friend class QueryEngine;
+
     static void coerce_numeric(FieldType target, ConstraintValue& value) {
         if (auto const* real = std::get_if<double>(&value); real && (target == FT_Int || target == FT_Long)) {
             constexpr double min_i64 = static_cast<double>(std::numeric_limits<int64_t>::min());

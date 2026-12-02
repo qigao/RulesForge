@@ -316,7 +316,7 @@ then
     update $o { tier = "VIP" }
 end
 
-query "VipOrders"
+query VipOrders() returns ($o: Order)
     $o: Order(tier == "VIP")
 end
 )";

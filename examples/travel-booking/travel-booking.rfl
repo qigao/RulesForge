@@ -447,26 +447,26 @@ end
 // QUERIES
 // ============================================================================
 
-query "FlightQuotes"
+query FlightQuotes() returns ($quote: FlightQuote)
     $quote: FlightQuote()
 end
 
-query "HotelQuotes"
+query HotelQuotes() returns ($quote: HotelQuote)
     $quote: HotelQuote()
 end
 
-query "PackageQuotes"
+query PackageQuotes() returns ($quote: PackageQuote)
     $quote: PackageQuote()
 end
 
-query "BookingIssues"
+query BookingIssues() returns ($issue: BookingIssue)
     $issue: BookingIssue()
 end
 
-query "VisaAlerts"
+query VisaAlerts() returns ($alert: VisaAlert)
     $alert: VisaAlert()
 end
 
-query "BlockingIssues"
+query BlockingIssues() returns ($issue: BookingIssue)
     $issue: BookingIssue(blocking == true)
 end

@@ -40,5 +40,5 @@ when
 then
     insert Decision { id = $request.id, action = "NO_PLAN", reason = "no-candidate-satisfies-constraints", target = "site-1", metric = 0.0 }
 end
-query "Decisions" $row: Decision() end
-query "FeasiblePlans" $row: Feasible() end
+query Decisions() returns ($row: Decision) $row: Decision() end
+query FeasiblePlans() returns ($row: Feasible) $row: Feasible() end

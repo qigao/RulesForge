@@ -37,6 +37,8 @@ enum class TokenType : uint8_t {
     TK_DECLARE,
     TK_ENUM,
     TK_QUERY,
+    TK_RETURNS,
+    TK_INTO,
     TK_PACKAGE,
     TK_IMPORT,
     TK_OR,
@@ -101,7 +103,6 @@ enum class TokenType : uint8_t {
     TK_RBRACE,      // }
     TK_COLON,       // :
     TK_COLON_EQ,    // :=
-    TK_SEMICOLON,   // ;
     TK_COMMA,       // ,
     TK_DOT,         // .
     TK_DOTSTAR,     // .*
@@ -166,6 +167,8 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_DECLARE:          return "DECLARE";
         case TokenType::TK_ENUM:             return "ENUM";
         case TokenType::TK_QUERY:            return "QUERY";
+        case TokenType::TK_RETURNS:          return "RETURNS";
+        case TokenType::TK_INTO:             return "INTO";
         case TokenType::TK_PACKAGE:          return "PACKAGE";
         case TokenType::TK_IMPORT:           return "IMPORT";
         case TokenType::TK_OR:               return "OR";
@@ -220,7 +223,6 @@ inline char const* token_type_name(enum TokenType t) {
         case TokenType::TK_RBRACE:           return "}";
         case TokenType::TK_COLON:            return ":";
         case TokenType::TK_COLON_EQ:         return ":=";
-        case TokenType::TK_SEMICOLON:        return ";";
         case TokenType::TK_COMMA:            return ",";
         case TokenType::TK_DOT:              return ".";
         case TokenType::TK_DOTSTAR:          return ".*";

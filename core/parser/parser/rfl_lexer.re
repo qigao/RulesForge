@@ -112,6 +112,8 @@ RflToken RflLexer::scan_normal() {
         "declare" { return make_token(TokenType::TK_DECLARE, tok_); }
         "enum" { return make_token(TokenType::TK_ENUM, tok_); }
         "query" { return make_token(TokenType::TK_QUERY, tok_); }
+        "returns" { return make_token(TokenType::TK_RETURNS, tok_); }
+        "into" { return make_token(TokenType::TK_INTO, tok_); }
         "package" { return make_token(TokenType::TK_PACKAGE, tok_); }
         "import" { return make_token(TokenType::TK_IMPORT, tok_); }
         [oO][rR] { return make_token(TokenType::TK_OR, tok_); }
@@ -201,7 +203,6 @@ RflToken RflLexer::scan_normal() {
         "{"  { return make_token(TokenType::TK_LBRACE, tok_); }
         "}"  { return make_token(TokenType::TK_RBRACE, tok_); }
         ":"  { return make_token(TokenType::TK_COLON, tok_); }
-        ";"  { return make_token(TokenType::TK_SEMICOLON, tok_); }
         ","  { return make_token(TokenType::TK_COMMA, tok_); }
         "."  { return make_token(TokenType::TK_DOT, tok_); }
         "@"  { return make_token(TokenType::TK_AT, tok_); }

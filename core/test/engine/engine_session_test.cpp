@@ -42,11 +42,11 @@ static std::shared_ptr<KnowledgeBase> create_test_kb() {
             insert Adult { name = $p.name }
         end
 
-        query "findAdults"(NameParam $param)
-            $a: Adult(name == $param.name)
+        query findAdults($name: String) returns ($a: Adult)
+            $a: Adult(name == $name)
         end
 
-        query "allAdults"
+        query allAdults() returns ($a: Adult)
             $a: Adult()
         end
     )";
@@ -165,7 +165,7 @@ suite("Engine Session") {
             source += "rule \"Independent " + std::to_string(rule) +
                       "\" when $input: Input() then insert Output { ordinal = " +
                       std::to_string(rule) + ", key = $input.key } end\n";
-        source += "query \"Outputs\" $output: Output() end\n";
+        source += "query Outputs() returns ($output: Output) $output: Output() end\n";
         TestFixture fixture;
         fixture.build_session(source);
         auto &session = *fixture.session;
@@ -269,11 +269,7 @@ suite("Engine Session") {
             check(inserted_adult_name.has_value());
             check(inserted_adult_name.value() == "John");
 
-            auto query_arg_fact = std::make_shared<Fact>();
-            query_arg_fact->type = "com.example.testing.NameParam";
-            query_arg_fact->fields["name"] = "John";
-
-            QueryResult query_results = session->execute_query("findAdults", {query_arg_fact.get()});
+            QueryResult query_results = session->execute_query("findAdults", {ConstraintValue{std::string("John")}});
 
             check(query_results.size() == 1);
 
@@ -296,11 +292,7 @@ suite("Engine Session") {
             adult->fields["name"] = "John";
             session->add_fact(adult);
 
-            auto query_arg_fact = std::make_shared<Fact>();
-            query_arg_fact->type = "com.example.testing.NameParam";
-            query_arg_fact->fields["name"] = "John";
-
-            QueryResult query_results = session->execute_query("findAdults", {query_arg_fact.get()});
+            QueryResult query_results = session->execute_query("findAdults", {ConstraintValue{std::string("John")}});
             check(query_results.size() == 1);
         }
     }
@@ -469,7 +461,7 @@ suite("Engine Session") {
         it("executes query without parameters") {
             std::string drl = R"(
                 declare Item name:String end
-                query "GetAllItems" $i: Item() end
+                query GetAllItems() returns ($i: Item) $i: Item() end
             )";
             ParsingResult result;
             auto kb = build_knowledge_base(drl, result);
@@ -674,7 +666,7 @@ suite("Engine Session") {
                     insert Audit { code = 1 }
                     update $o { marker = 1, status = $input.values[0] }
                 end
-                query "Pending"
+                query Pending() returns ($o: Order)
                     $o: Order(marker == 0, status == Status.Pending)
                 end
             )");
@@ -706,7 +698,7 @@ suite("Engine Session") {
                         rule "Dynamic insert" when $input: Input() then
                     )") + action + R"( Result { routes = $input.values[0] }
                         end
-                        query "Paid"
+                        query Paid() returns ($result: Result)
                             $result: Result(routes["west"][0] == Status.Paid)
                         end
                     )");
@@ -750,7 +742,7 @@ suite("Engine Session") {
                         then
                     )") + action + R"( { value = $input.number / 2 }
                         end
-                        query "Converted" $result: Target(value == 4) end
+                        query Converted() returns ($result: Target) $result: Target(value == 4) end
                     )");
                     fixture.session->set_validation_mode(mode);
                     auto* target = fixture.session->create_fact("Target");
@@ -791,7 +783,7 @@ suite("Engine Session") {
                     code: int
                 end
 
-                query "findPeople"
+                query findPeople() returns ($p: Person)
                     $p : Person()
                 end
 
@@ -843,7 +835,7 @@ suite("Engine Session") {
                     code: int
                 end
 
-                query "findPeople"
+                query findPeople() returns ($p: Person)
                     $p : Person()
                 end
 

@@ -535,22 +535,22 @@ end
 // QUERIES
 // ============================================================================
 
-query "PolicyDecisions"
+query PolicyDecisions() returns ($decision: PolicyDecision)
     $decision: PolicyDecision()
 end
 
-query "ApprovedPolicies"
+query ApprovedPolicies() returns ($decision: PolicyDecision)
     $decision: PolicyDecision(approved == true)
 end
 
-query "DeclinedPolicies"
+query DeclinedPolicies() returns ($decision: PolicyDecision)
     $decision: PolicyDecision(approved == false)
 end
 
-query "HighRiskDrivers"
+query HighRiskDrivers() returns ($driver: DriverRiskProfile)
     $driver: DriverRiskProfile(riskScore > 60)
 end
 
-query "PremiumsByRange"
+query PremiumsByRange() returns ($premium: PremiumCalculation)
     $premium: PremiumCalculation(finalPremium > 0)
 end
