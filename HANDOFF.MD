@@ -1095,3 +1095,7 @@
   后续试跑成功。测试请求还需等待会话准备和 HTTP 响应，客户端 POST 期限改为
   15 秒，覆盖五秒 Wasm 编译预算以及请求处理。
   [CI 47313191939](https://github.com/qigao/RulesForge/actions/runs/47313191939)
+- **HIGH／事实** Linux 上直接从 Slate 输出目录加载 Toad 提供者的测试通过，放到
+  Program bundle 后则返回 `Plugin: load_failed`。正式恢复入口为原生 Linux
+  宿主从已验证的 Toad SDK 导出动态库搜索路径，使 bundle 与构建目录中的提供者使用同一
+  运行库位置。[CI 47314033719](https://github.com/qigao/RulesForge/actions/runs/47314033719)

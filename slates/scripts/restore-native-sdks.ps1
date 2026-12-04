@@ -51,4 +51,16 @@ if (-not $Local) {
     Add-Content -LiteralPath $env:GITHUB_PATH -Value $runtimeBin
   }
 }
+if ($IsLinux -and $Rid.StartsWith('linux-')) {
+  # A Program bundle can place its provider outside the Slate build tree.
+  $toadRuntime = Join-Path $restored['TOAD_ROOT'] 'lib'
+  $env:LD_LIBRARY_PATH = if ($env:LD_LIBRARY_PATH) {
+    $toadRuntime + [IO.Path]::PathSeparator + $env:LD_LIBRARY_PATH
+  } else {
+    $toadRuntime
+  }
+  if (-not $Local) {
+    Add-Content -LiteralPath $env:GITHUB_ENV -Value "LD_LIBRARY_PATH=$env:LD_LIBRARY_PATH"
+  }
+}
 Write-Host "Restored exact published SDKs for $Rid ($env:VCPKG_TARGET_TRIPLET)"
