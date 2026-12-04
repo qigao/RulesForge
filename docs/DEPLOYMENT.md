@@ -22,6 +22,27 @@ Build and test with the repository Slate presets. Package the header and binary
 from the same build; verify `ruleforge_get_version()` during startup when the
 host has a strict version requirement.
 
+## Upgrade from 0.1.1
+
+RulesForge 0.2.0 changes the C ABI and the build metadata. Rebuild native
+clients against the 0.2.0 header and link the matching native library and
+provider. Keep a separate 0.1.1 deployment with its original dependencies
+when rolling back.
+
+| 0.1.1 entry point | 0.2.0 entry point |
+| --- | --- |
+| `ruleforge_kb_load_drl_file` | `ruleforge_kb_load_drl_files` with a one-element file array |
+| Per-format object constructors, serializers, and writers | `ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and `ruleforge_data_bind_object_write` with the selected format |
+| Separate text and binary buffer release functions | `ruleforge_data_bind_buffer_free` |
+| Per-format fact ingestion and stream constructors | `ruleforge_session_add_facts`, `ruleforge_data_bind_stream_create`, `ruleforge_continuous_push`, and `ruleforge_continuous_stream_create` with format and selector arguments |
+| `ruleforge_session_query` with the session, name and result only | `ruleforge_session_query` with a typed argument array and count. Pass `NULL, 0` for a parameterless query |
+| `ruleforge_fact_get_enum_name` | `ruleforge_fact_get_field_as_enum` with a name buffer |
+
+Import `share/slate/RulesForge/pkg.json` for native consumers. Use the current
+RFL syntax and ToadScript 0.1.6 declaration syntax when migrating rule packs.
+[Public header](../rulesforge/include/rules_forge.h) · [Data ingestion](DATA_INGESTION.md) ·
+[RFL reference](dsl.md) · [ToadScript upgrade](SCRIPT_PROGRAM.md#toadscript)
+
 ## Lifecycle
 
 Compile each rule pack into a knowledge base once, including its MIR scalar

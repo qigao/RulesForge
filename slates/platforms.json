@@ -71,7 +71,7 @@
       "driver": "clang",
       "cc": "clang",
       "cxx": "clang++",
-      "ar": "ar",
+      "ar": "llvm-ar",
       "ld": "clang++",
       "hostOs": "macos"
     },

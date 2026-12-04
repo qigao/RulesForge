@@ -2,7 +2,7 @@
 
 **Embedded RETE rule execution for the Salts ecosystem.**
 
-RulesForge is an embedded rule engine for C and C++ applications. It compiles RFL rule packs, consumes typed facts, evaluates RETE matches, manages session/agenda state, and exposes stateful and continuous execution through a stable C ABI.
+RulesForge is an embedded rule engine for C and C++ applications. It compiles RFL rule packs, consumes typed facts, evaluates RETE matches, manages session/agenda state, and exposes stateful and continuous execution through a public C ABI.
 
 Downstream applications consume the `RulesForge` Slate target and the public C header. Start with the
 [RulesForge + Toad development guide](docs/DEVELOPMENT_GUIDE.md) to build a DLL
@@ -52,11 +52,9 @@ sessions and cross-build host tools. Slate reads declared settings from
 `.env`, with process values taking precedence. CI reads the release selectors
 from the checkout's `.env.example`, so each branch qualifies its own SDK set.
 
-The new releases publish Slate metadata, and DataBind ABI 15 replaces ABI 10.
-RulesForge uses the published SDK targets and explicit DataBind format and
-value APIs while keeping the C header and entry points compatible. To roll
-back, restore the earlier checkout and its matching SDK roots and use that
-checkout's build entry point.
+The current SDKs publish Slate metadata and use DataBind ABI 15. Upgrade
+applications together with the public header, native SDK, providers, and
+matching upstream dependencies. [Upgrade from RulesForge 0.1.1](docs/DEPLOYMENT.md#upgrade-from-011)
 
 ## What RulesForge owns
 
@@ -186,9 +184,10 @@ if (ruleforge_kb_create(&kb) != RULES_FORGE_OK) {
     return 1;
 }
 
+const char *files[] = {"rules/main.rfl"};
 const char *search_dirs[] = {"rules"};
-if (ruleforge_kb_load_drl_file(
-        kb, "rules/main.rfl", search_dirs, 1) != RULES_FORGE_OK) {
+if (ruleforge_kb_load_drl_files(
+        kb, files, 1, search_dirs, 1) != RULES_FORGE_OK) {
     ruleforge_kb_destroy(kb);
     return 1;
 }

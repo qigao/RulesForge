@@ -3,12 +3,13 @@
 
 #include "decision_table.hpp"
 
+#include <cstdint>
 #include <string>
 
 /**
  * @brief Column types for decision table (enum for O(1) comparison)
  */
-enum class ColumnType : uint8_t {
+enum class ColumnType : std::uint8_t {
     Condition,
     Action,
     RuleName,

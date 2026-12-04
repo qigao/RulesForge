@@ -24,9 +24,9 @@
 #endif
 // --- Version Information ---
 #define RULEFORGE_VERSION_MAJOR 0
-#define RULEFORGE_VERSION_MINOR 1
-#define RULEFORGE_VERSION_PATCH 2
-#define RULEFORGE_VERSION_STRING "0.1.2"
+#define RULEFORGE_VERSION_MINOR 2
+#define RULEFORGE_VERSION_PATCH 0
+#define RULEFORGE_VERSION_STRING "0.2.0"
 
 // --- Thread Safety ---
 // RulesForge thread safety guarantees:

@@ -1084,3 +1084,11 @@
   Script Program 的 26 个用例。构建和安装产物中的 `toad_script.dll` 均与发布 SDK
   的文件摘要一致。Web Editor 并发 ToadScript 草稿试跑分别返回 41 和 61。
   日志前缀为 `build/rf-toad-0.1.6-`。
+
+## Slate 发布候选的跨平台构建
+
+- **HIGH／事实** GitHub Linux 构建在 `decision_table_converter.hpp` 的
+  `ColumnType` 声明遇到未定义的 `uint8_t`。该头文件现在直接引用 `<cstdint>`。
+- **HIGH／事实** GitHub macOS 构建使用系统 `/usr/bin/ar`，它拒绝 Slate
+  `_archive` 传入的响应文件。macOS Slate 工具链显式选择发布流程已安装的 `llvm-ar`。
+  两处初始失败见 [CI 47313191939](https://github.com/qigao/RulesForge/actions/runs/47313191939)。
