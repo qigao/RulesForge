@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,14 +40,16 @@ struct FrontendCompileResult {
 // semantic analysis, and scalar/regex lowering without requiring RETE/engine/Toad.
 FrontendCompileResult compile_rfl_frontend(std::string_view source,
                                            std::string const& source_name = "<input>",
-                                           VirtualWorkspace const& workspace = {});
+                                           VirtualWorkspace const& workspace = {},
+                                           std::shared_ptr<ScriptCatalog const> scripts = {});
 
 // Parses a Decision Table CSV string, generates RFL, and validates it through
 // compile_rfl_frontend (including any virtual imports or DataBind schemas).
 FrontendCompileResult compile_decision_table_frontend(
     std::string_view csv_source,
     std::string const& source_name = "<decision_table.csv>",
-    VirtualWorkspace const& workspace = {});
+    VirtualWorkspace const& workspace = {},
+    std::shared_ptr<ScriptCatalog const> scripts = {});
 
 // Tokenizes RFL source using the canonical re2c lexer (including THEN -> RHS mode).
 std::vector<FrontendToken> tokenize_rfl_frontend(std::string_view source,

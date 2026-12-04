@@ -219,7 +219,7 @@ std::shared_ptr<ScriptCatalog const> load_script_catalog(std::string const &name
   auto native = get("native_modules");
   auto native_count = data_bind_value_count(native);
   if (native_count > RF_SCRIPT_NATIVE_MODULE_LIMIT)
-    invalid("Native module count exceeds Toad's attachment capacity");
+    invalid("Native module count exceeds the script attachment capacity");
   std::set<std::string> native_paths;
   for (size_t i = 0; i < native_count; ++i) {
     auto item = data_bind_value_at(native, i);
@@ -251,7 +251,7 @@ std::shared_ptr<ScriptCatalog const> load_script_catalog(std::string const &name
   if (l.source_bytes > kFileBytes || l.value_bytes > 4 * 1024 * 1024 || l.value_nodes > 65536 ||
       l.value_depth > 64 || l.recursion > 100 || l.retained_bytes > 128 * 1024 * 1024 ||
       l.stack_bytes > 1024 * 1024 || l.value_bytes > l.retained_bytes)
-    invalid("Limits exceed the released Toad profile");
+    invalid("Limits exceed the Program resource profile");
   std::map<std::string, size_t> modules;
   auto list = get("modules");
   auto count = data_bind_value_count(list);

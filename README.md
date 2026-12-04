@@ -4,65 +4,59 @@
 
 RulesForge is an embedded rule engine for C and C++ applications. It compiles RFL rule packs, consumes typed facts, evaluates RETE matches, manages session/agenda state, and exposes stateful and continuous execution through a stable C ABI.
 
-Downstream applications consume the RulesForge shared library through
-`RulesForge::RulesForge` and the public C header. Start with the
+Downstream applications consume the `RulesForge` Slate target and the public C header. Start with the
 [RulesForge + Toad development guide](docs/DEVELOPMENT_GUIDE.md) to build a DLL
 client and deploy your own schema, rules, script modules and native computations.
 
 RulesForge is deliberately not an application server or hidden workflow runtime. The host owns external I/O, scheduling, persistence, and side effects; RulesForge owns rule matching, session facts, agenda execution, queries, event-time state, and bounded continuous-rule coordination.
 
-**Tags:** C · C++ · RETE · rule-engine · inference · event-time · streaming · DataBind · CMeta · embedded-systems
+**Tags:** C 路 C++ 路 RETE 路 rule-engine 路 inference 路 event-time 路 streaming 路 DataBind 路 CMeta 路 embedded-systems
 
 ## Built on Salts
 
 RulesForge participates in the [Salts](https://github.com/qigao/salts) ecosystem rather than defining an independent type and data-binding stack.
 
-The build selects exact stable releases in the parent environment or local `.env`:
-[SaltsBase 0.1.8](https://github.com/qigao/salts-base/releases/tag/v0.1.8),
-[CMeta 0.1.7](https://github.com/qigao/cmeta/releases/tag/v0.1.7),
-[SaltsUtils 0.1.4](https://github.com/qigao/salts-utils/releases/tag/v0.1.4),
-[CNet 0.1.12](https://github.com/qigao/salts-cnet/releases/tag/v0.1.12), and
-[Toad 0.1.4](https://github.com/qigao/ToadScript/releases/tag/v0.1.4), plus
-[vcpkg-cache 0.1.3](https://github.com/qigao/vcpkg-cache/releases/tag/v0.1.3).
+The SDK restore selects the release set declared in `.env.example`.
 
-Base owns system services, logging, memory and UUIDs. CMeta owns reflection and
-CSTL. Utils owns DataBind and concrete parsers; CNet owns networking/crypto.
-Toad executes explicitly bound RHS computations, with ACE managing complete
-Program generations. See the [script Program guide](docs/SCRIPT_PROGRAM.md).
-These are independently published SDKs. The old aggregated `Salts.Native` SDK
-and floating NuGet versions are no longer build inputs. No upstream SDK is
-built from source during restoration.
+| SDK | Release |
+| --- | --- |
+| SaltsBase | [0.1.17](https://github.com/qigao/salts-base/releases/tag/v0.1.17) |
+| CMeta | [0.1.15](https://github.com/qigao/cmeta/releases/tag/v0.1.15) |
+| SaltsUtils | [0.1.16](https://github.com/qigao/salts-utils/releases/tag/v0.1.16) |
+| SaltsCNet | [0.1.29](https://github.com/qigao/salts-cnet/releases/tag/v0.1.29) |
+| CHttp | [0.2.3](https://github.com/qigao/chttp/releases/tag/v0.2.3) |
+| Toad | [0.1.6](https://github.com/qigao/ToadScript/releases/tag/v0.1.6) |
+| TurboDB | [0.1.13](https://github.com/qigao/turbodb/releases/tag/v0.1.13) |
+| TurboWasm | [0.5.1](https://github.com/qigao/turbowasm/releases/tag/v0.5.1) |
+| vcpkg-cache | [0.1.9](https://github.com/qigao/vcpkg-cache/releases/tag/v0.1.9) |
+
+SaltsBase supplies system services and parsers. CMeta provides reflection,
+CSTL and ACE. SaltsUtils supplies DataBind and QuickJS bindings. CHttp serves
+the HTTP API over SaltsCNet. ToadScript and QuickJS execute bound `CALL`
+computations. TurboWasm executes compiled RHS modules in the HTTP host, and
+its published SDK requires the selected TurboDB release.
 
 ## Upstream dependency versions
 
-The existing restore entry point verifies release asset sizes and SHA-256.
-Base and CMeta are also checked against their release manifests and successful
-producer CI, including exact Base/cache constraints and the selected triplet.
-Shared vcpkg-cache `resolve-release` produces a build-directory URL/hash lock;
-`locked` restores it. The returned receipt is the installation-root fact source.
-Lemon and re2c use the versioned host-tool packages from the same release.
+Restoration verifies release asset sizes and SHA-256 digests. The SaltsBase,
+CMeta, SaltsUtils, CHttp, TurboDB, TurboWasm and Toad manifests qualify the
+selected dependencies and platform SDKs. The restore checks the producing CI
+runs for Toad and TurboWasm.
+The shared vcpkg-cache `resolve-release` helper writes a URL/SHA-256 lock to
+`build/dependencies`. Its `locked` command restores the selected triplet.
+Lemon and re2c use the versioned host-tool packages from that release.
 
-`.env.example` lists exact selectors. Optional existing SDK/cache/tool roots may
-be shared with another project when version, compiler, profile and receipts
-match. Existing installations are never overwritten or used after a receipt
-mismatch. Without explicit roots, restoration creates versioned directories
-under ignored `build/dependencies`. Keep SDKs and cache from one compatible
-compiler/triplet composition. CMake neither reads `.env` nor downloads packages.
+Restore selects versioned destinations and exports verified roots in the
+current shell. `build/native-sdk-environment.json` records the roots for IDE
+sessions and cross-build host tools. Slate reads declared settings from
+`.env`, with process values taking precedence. CI reads the release selectors
+from the checkout's `.env.example`, so each branch qualifies its own SDK set.
 
-Toad 0.1.4 publishes Slate SDK metadata and uses `toad_script.dll` on Windows.
-RulesForge imports its runtime and plugin headers through the existing CMake
-targets. CI reads the selected Toad version from the checkout's `.env.example`.
-The published Toad manifest qualifies the exact Base, CMeta, Utils, CNet, CHttp
-and vcpkg-cache versions selected for the build. To roll back, restore the
-earlier RulesForge checkout and its matching SDK roots, then configure fresh.
-
-Splitting dependency owners preserves the public C API and DataBind ABI 10.
-UUID values in the internal C++ variant now own a 16-byte `std::array` and use
-Base's parse/format/equality API; copying, hashing and lexicographic ordering
-retain their value semantics. The removed CMeta UUID type has no compatibility
-shim. Reverting this migration requires the earlier source checkout and its
-matching published SDK environment, followed by a fresh configure; the build
-contains no automatic old-SDK fallback.
+The new releases publish Slate metadata, and DataBind ABI 15 replaces ABI 10.
+RulesForge uses the published SDK targets and explicit DataBind format and
+value APIs while keeping the C header and entry points compatible. To roll
+back, restore the earlier checkout and its matching SDK roots and use that
+checkout's build entry point.
 
 ## What RulesForge owns
 
@@ -179,12 +173,10 @@ The current build requires:
 
 ```text
 DataBind >= 3.0.0
-DataBind ABI == 10
+DataBind ABI == 15
 ```
 
-Configuration fails if the required version/ABI contract is not available.
-
-This is intentional: RulesForge depends on the DataBind public boundary rather than silently adapting to incompatible schema/value behavior.
+The build selects the exact SDK release. `ruleforge_init()` checks the linked DataBind version and ABI before use.
 
 ## Example lifecycle
 
@@ -208,51 +200,40 @@ See [User guide](docs/USER_GUIDE.md) for the complete integration flow.
 
 ## Build
 
-Requirements: CMake 3.27+, Ninja, Python 3.12+, GitHub CLI and a C17/C++20
-compiler matching the selected SDK profile. `mir-jit` (MIR::MIR) comes from the
-shared preinstalled vcpkg-cache tree; the payments CLI uses `Salts::CmdParser`
-from the released Base SDK. Only `BUILD_TESTS` and `BUILD_BENCHMARK`
-control tests and benchmarks; examples and modules assemble unconditionally.
+Use [Slate 0.1.26](https://github.com/qigao/slates-build/releases/tag/v0.1.26),
+Ninja, Python 3.12+, PowerShell 7, GitHub CLI and a C17/C++20 compiler matching
+the selected SDK profile. `mir-jit` comes from the restored vcpkg-cache tree.
+The `tests` preset enables the formal test suites. The `benchmarks` preset
+adds the benchmark suite.
 
-For Windows LLVM-MinGW, in one PowerShell session:
+For Windows LLVM-MinGW x64, merge the build settings from `.env.example`
+and point `VCPKG_CACHE_REPOSITORY_ROOT` at a clean checkout of the selected tag.
+Run the following commands in one PowerShell session and stop on failure.
 
 ```powershell
 $env:GITHUB_TOKEN = gh auth token
-./cmake/ci/restore-native-sdks.ps1 -Rid windows-x64 -Profile windows-llvm-mingw-x64 -Local
-cmake --fresh --preset native-release-user
-cmake --build --preset native-release-user
-ctest --preset native-release-user --output-on-failure --no-tests=error
-cmake --build --preset install-native-release-user
+./slates/scripts/restore-native-sdks.ps1 -Rid windows-x64 -Local
+slate doctor --preset tests
+slate build --preset tests
+slate test --preset tests
+slate install --preset tests --target RulesForge --target rulesforge_toad `
+  --target rulesforge_quickjs --target rulesforge_stream_worker --components runtime,dev --prefix build/stage
 ```
 
-Run each command only after its predecessor succeeds. The wrapper loads only
-non-secret build fields from `.env`, and exports qualified roots/runtime paths
-after every dependency succeeds. The preset selects the complete formal test
-graph. Module tests remain with their owner under `core/parser/tests`,
-`core/test` and `rulesforge/tests`; verification uses those targets and CTest.
-
-CI uses the same exact restore entry and existing presets for Windows
-LLVM-MinGW x64, Linux Clang x64, macOS Clang arm64 and Android arm64. Native
-profiles execute the complete CTest graph. Android cross-build/install and
-16 KiB ELF alignment checks do not establish device runtime behavior.
-`release-sdk.yml` delegates to the same workflow for manual qualification;
-no independent installed-consumer validation project is used.
+CI uses the same restore entry for Windows LLVM-MinGW x64, Linux Clang x64,
+macOS Clang arm64 and Android arm64. The first three profiles execute the
+complete Slate test graph. Android cross-builds and checks installed ELF load
+segment alignment. Its runtime requires a separate device test.
 
 ### Benchmarks
 
-Use the existing benchmark switch with the same restored SDK environment:
-
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON -DBUILD_BENCHMARK=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -L '^benchmark$' -j 1 -V --no-tests=error
+slate test --preset benchmarks --label benchmark
 ```
 
-Run the seven registered benchmark suites serially. The
-[measurement protocol and dated results](docs/architecture/core-ownership-and-dispatch.md#benchmark-snapshot)
-explain sample counts, setup costs and the difference between MIR warm calls
-and a complete program lifecycle. The current measurements establish a
-baseline; they do not establish a speedup against an older revision.
+The [measurement protocol](docs/architecture/core-ownership-and-dispatch.md#benchmark-snapshot)
+explains sample counts, setup costs and the difference between MIR warm calls
+and a complete Program lifecycle.
 
 ## Design principles
 
@@ -262,7 +243,7 @@ baseline; they do not establish a speedup against an older revision.
 - **Explicit acknowledgement.** Releasing a result handle is not the same as acknowledging its batch.
 - **Deterministic recovery.** Failed continuous steps recover from the last committed state through bounded replay.
 - **No hidden runtime.** The host drives scheduling, I/O, event delivery, persistence, and lifecycle.
-- **Fail-fast compatibility.** Incompatible DataBind ABI/version combinations fail during configuration.
+- **Fail-fast compatibility.** Incompatible DataBind ABI/version combinations fail at initialization.
 
 ## Documentation
 
@@ -274,6 +255,7 @@ baseline; they do not establish a speedup against an older revision.
 | Continuous/event-time processing | [Continuous engine](docs/CONTINUOUS_RULE_ENGINE_DESIGN.md) |
 | RFL syntax | [DSL reference](docs/dsl.md) |
 | Production deployment | [Deployment guide](docs/DEPLOYMENT.md) |
+| Try and deploy rules with Wasm and ToadScript | [Studio and TurboWasm](docs/DEPLOYMENT.md#http-execution-with-turbowasm) |
 | Run and interpret benchmarks | [Benchmark snapshot](docs/architecture/core-ownership-and-dispatch.md#benchmark-snapshot) |
 | Example rule packs | [Examples](examples/README.md) |
 | Run seven domain scenarios with mock APIs | [Scenario guide](docs/SCENARIOS.md) |

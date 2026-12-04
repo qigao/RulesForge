@@ -1,0 +1,202 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "boiler_physics": {
+      "kind": "cmeta_plugin",
+      "sources": {
+        "files": [
+          "native/physics.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "toad_plugin_abi"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,-z,max-page-size=16384",
+              "-Wl,-z,common-page-size=16384"
+            ]
+          }
+        }
+      ]
+    },
+    "boiler_statistics": {
+      "kind": "cmeta_plugin",
+      "sources": {
+        "files": [
+          "native/statistics.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "toad_plugin_abi"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,-z,max-page-size=16384",
+              "-Wl,-z,common-page-size=16384"
+            ]
+          }
+        }
+      ]
+    },
+    "boiler_scoring": {
+      "kind": "cmeta_plugin",
+      "sources": {
+        "files": [
+          "native/scoring.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "toad_plugin_abi"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,-z,max-page-size=16384",
+              "-Wl,-z,common-page-size=16384"
+            ]
+          }
+        }
+      ]
+    },
+    "boiler_room_schema_native": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "$builddir/examples/boiler_room/idl/boiler_room_schema_native.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$builddir/examples/boiler_room/idl"
+        ],
+        "deps": [
+          "data_bind",
+          "cmeta_cmeta",
+          "cserde"
+        ]
+      },
+      "preTasks": [
+        {
+          "name": "boiler_schema",
+          "tool": "salts-idlc",
+          "inputs": [
+            "$moduledir/boiler.schema",
+            "${envPath:SALTS_UTILS_HOST_ROOT}/bin/salts-idlc${host:exe}"
+          ],
+          "outputs": [
+            "$builddir/examples/boiler_room/idl/boiler_room_schema_native.c",
+            "$builddir/examples/boiler_room/idl/boiler_room_schema_native.h"
+          ],
+          "args": [
+            "$moduledir/boiler.schema",
+            "--lang",
+            "c",
+            "--output",
+            "$builddir/examples/boiler_room/idl/boiler_room_schema_native.h",
+            "--binary-codec",
+            "--source-output",
+            "$builddir/examples/boiler_room/idl/boiler_room_schema_native.c"
+          ]
+        }
+      ]
+    },
+    "boiler_room_simulation": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "simulation.cpp",
+          "runtime.cpp",
+          "text.cpp",
+          "$builddir/examples/boiler_room/labels.cpp"
+        ]
+      },
+      "public": {
+        "deps": [
+          "RulesForge",
+          "salts"
+        ],
+        "includeDirs": [
+          "."
+        ]
+      },
+      "private": {
+        "deps": [
+          "boiler_room_schema_native",
+          "data_bind",
+          "simd"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux"
+          },
+          "public": {
+            "flags": [
+              "-pthread"
+            ],
+            "linkFlags": [
+              "-pthread"
+            ]
+          }
+        }
+      ],
+      "preTasks": [
+        {
+          "name": "boiler_labels",
+          "tool": "re2c",
+          "inputs": [
+            "$moduledir/labels.re",
+            "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
+          ],
+          "outputs": [
+            "$builddir/examples/boiler_room/labels.cpp"
+          ],
+          "args": [
+            "-W",
+            "--no-debug-info",
+            "-o",
+            "$builddir/examples/boiler_room/labels.cpp",
+            "$moduledir/labels.re"
+          ]
+        }
+      ]
+    },
+    "boiler_room_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "main.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "boiler_room_simulation"
+        ]
+      }
+    }
+  }
+}

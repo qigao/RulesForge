@@ -4,6 +4,20 @@
 实际配置、支持范围和使用方法见 [Script Programs](../SCRIPT_PROGRAM.md)，
 公开契约以 `rulesforge/include/rules_forge.h` 为准。
 
+## ACE 脚本后端
+
+Program 根据 bundle 的 `provider` 路径加载一个实现 `rf_script_service` 的 CMeta 组件。
+组件统一提供 `open`、`invoke`、`close`。ACE 在候选 generation 中完成依赖解析与验证，
+发布后由 session scope 持有 provider 租约。每个 provider 持有自己的会话运行时，
+在 owner 线程同步借用参数，并将结果借给 `ScriptValues` 校验和复制。参数和结果均不跨
+调用保留。失败通过 `RhsExecutor` 回滚，销毁会话后才能释放 scope 并卸载代码。
+
+直接在 `CALL` 内分支选择 VM 会把运行时类型和生命周期扩散到 RHS。统一 CMeta 服务让
+ToadScript 保持 MIR JIT，由提供者适配原生值视图。QuickJS 使用 SaltsUtils 的 CMeta 值
+转换支持同步 JavaScript，附加整数边界检查并使用独立 VM。现有 bundle 格式继续使用，
+升级时同时替换 RulesForge 主库和配套 provider。回退部署时使用原版本的主库和 provider。
+QuickJS 的连续回放需要确定性执行契约，当前在会话准入时拒绝。
+
 ## 目标与范围
 
 RETE 负责模式匹配、约束、agenda 和触发；Toad 执行 RHS 中的复杂计算，返回类型化

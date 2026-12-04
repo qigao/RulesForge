@@ -1,0 +1,20 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "service_entitlements_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "main.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support"
+        ]
+      }
+    }
+  }
+}

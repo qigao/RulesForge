@@ -1,0 +1,62 @@
+{
+  "targets": {
+    "fraud_example_test": {
+      "kind": "executable",
+      "private": {
+        "deps": [
+          "tinytest",
+          "engine"
+        ],
+        "includeDirs": [
+          ".",
+          "include"
+        ],
+        "defines": {
+          "RFL_TEST_DATA_DIR": "\"$moduledir/test\"",
+          "RULESFORGE_FRAUD_EXAMPLE_RFL": "\"$root/examples/fraud-detection/fraud-detection.rfl\""
+        }
+      },
+      "test": {
+        "timeout": 180,
+        "name": "fraud_example_test.engine"
+      },
+      "sources": {
+        "files": [
+          "engine/fraud_example_test.cpp"
+        ]
+      }
+    },
+    "documented_examples_test": {
+      "kind": "executable",
+      "private": {
+        "deps": [
+          "tinytest",
+          "engine"
+        ],
+        "includeDirs": [
+          ".",
+          "include"
+        ],
+        "defines": {
+          "RFL_TEST_DATA_DIR": "\"$moduledir/test\"",
+          "RULESFORGE_DOC_EXAMPLES_DIR": "\"$root/examples\""
+        }
+      },
+      "test": {
+        "timeout": 180,
+        "name": "documented_examples_test.engine"
+      },
+      "sources": {
+        "files": [
+          "engine/documented_examples_test.cpp"
+        ]
+      }
+    }
+  },
+  "include": [
+    "engine/module.json",
+    "data/module.json",
+    "core/module.json",
+    "api/module.json"
+  ]
+}

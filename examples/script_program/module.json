@@ -1,0 +1,17 @@
+{
+  "targets": {
+    "script_program_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "script_program_demo.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge"
+        ]
+      }
+    }
+  }
+}

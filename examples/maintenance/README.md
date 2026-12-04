@@ -115,15 +115,14 @@ delete a fact that another rule might still need.
 From the repository root, after restoring/loading the released SDK environment:
 
 ```powershell
-cmake --preset native-release-user
-cmake --build --preset native-release-user --parallel 3
-ctest --preset native-release-user -R '^maintenance_(program_test|demo\.example)$' -V
+slate build --preset tests
+slate test --preset tests --filter 'maintenance'
 ```
 
 Or run the example directly in the same runtime environment:
 
 ```powershell
-./build/native-release-user/bin/maintenance_demo.exe build/native-release-user/examples/maintenance/bundle/bundle.json
+./out/tests/windows-x64/llvm-mingw-x64/bin/maintenance_demo.exe out/tests/windows-x64/llvm-mingw-x64/examples/maintenance/bundle/bundle.json
 ```
 
 The normal build prepares the original schema/scripts, generated bundle and

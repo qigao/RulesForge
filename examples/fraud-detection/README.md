@@ -121,7 +121,7 @@ python examples/tools/flatten_example_data.py \
 Then run the dedicated example runner:
 
 ```bash
-./build/native-release-user/bin/fraud_stream_runner.exe \
+./out/tests/windows-x64/llvm-mingw-x64/bin/fraud_stream_runner.exe \
   examples/fraud-detection/fraud-detection.rfl \
   build/fraud-flat.json
 ```

@@ -373,7 +373,8 @@ std::optional<std::string> detail::generate_decision_table_rfl(
 
 FrontendCompileResult compile_rfl_frontend(std::string_view source,
                                            std::string const& source_name,
-                                           VirtualWorkspace const& workspace) {
+                                           VirtualWorkspace const& workspace,
+                                           std::shared_ptr<ScriptCatalog const> scripts) {
     FrontendCompileResult result;
     std::string const effective_source = source_name.empty() ? "<input>" : source_name;
     std::map<std::string, std::string> files;
@@ -398,6 +399,7 @@ FrontendCompileResult compile_rfl_frontend(std::string_view source,
     compiler.load(source, effective_source, identity, true);
     if (!result.errors.empty()) return result;
 
+    compiler.state.script_catalog = std::move(scripts);
     result.package_name = compiler.state.package_name;
     if (!import_databind_schemas_from_memory(compiler.state, workspace.schemas, result.errors, effective_source)
         || !detail::analyze_rfl_workspace(compiler.state, effective_source, result.errors)) {
@@ -410,12 +412,13 @@ FrontendCompileResult compile_rfl_frontend(std::string_view source,
 
 FrontendCompileResult compile_decision_table_frontend(std::string_view csv_source,
                                                       std::string const& source_name,
-                                                      VirtualWorkspace const& workspace) {
+                                                      VirtualWorkspace const& workspace,
+                                                      std::shared_ptr<ScriptCatalog const> scripts) {
     FrontendCompileResult result;
     auto const effective_source = source_name.empty() ? std::string("<decision_table.csv>") : source_name;
     auto generated = detail::generate_decision_table_rfl(csv_source, effective_source, result.errors);
     if (!generated) return result;
-    result = compile_rfl_frontend(*generated, effective_source, workspace);
+    result = compile_rfl_frontend(*generated, effective_source, workspace, std::move(scripts));
     result.generated_rfl = std::move(*generated);
     return result;
 }

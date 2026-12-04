@@ -225,7 +225,7 @@ checks native ordinals before storing them. Session validators borrow the
 immutable KB declarations when checking incoming named enum fields. Keeping
 widths on declarations avoids copying layout metadata into each fact and
 keeps admission consistent across single and batched inserts.
-[DataBind enum storage contract](https://github.com/qigao/salts-utils/blob/v0.1.4/databind/schema/ENUM_CONTRACT.md)
+[DataBind enum storage contract](https://github.com/qigao/salts-utils/blob/v0.1.16/databind/schema/ENUM_CONTRACT.md)
 
 RFL field declarations own their ordered tree of type arguments. The parser
 moves children into the declaration and checks explicit argument counts at

@@ -692,3 +692,395 @@
   当前分支为 85.56 秒，两次各通过 41 个用例。临时基线工作树已清理。日志为
   `build/dsl-4d3b-full-ctest.log`、`build/dsl-4d3b-baseline-boiler.log` 和
   `build/dsl-4d3b-boiler-isolated.log`。
+- 完整 CTest 再次运行通过 72/72。按 `BUILD_BENCHMARK=ON` 配置同一 preset 后，
+  由 CTest 运行 `fact_rule_benchmark.engine` 和 `scalar_program_benchmark.engine`，
+  两项均通过。日志为 `build/dsl-4d3b-repeat-full-ctest.log` 和
+  `build/dsl-4d3b-benchmarks.log`。
+- **MED／事实** GitHub Actions #77 首次尝试的 macOS 作业等待约 15 分钟后取消。
+  作业的 `runner_id=0`，GitHub 在 `check-runs/142672398602/annotations` 说明
+  macOS arm64 runner 容量不足。执行
+  `gh run rerun 46655919636 --repo qigao/RulesForge --job 142672398602`
+  后，提交 `e4eda11` 的 macOS 作业与 SDK 打包通过。Windows、Linux 和 macOS 的
+  正式 CTest 各 72/72，Android arm64 的构建、安装与 16 KiB ELF 对齐检查通过。
+  [GitHub Actions #77](https://github.com/qigao/RulesForge/actions/runs/46655919636)
+
+## DSL.4d.3c 枚举准入
+
+- **MED／事实** `capi_test` 只链接 C API DLL。回归用例直接调用未导出的
+  `Fact::get_field` 时，完整构建在链接阶段失败。改用该测试已有的 `Fact::fields`
+  查找检查 `UINT64_MAX` 的存储值，随后用 C API 读取成员名并验证规则查询。
+  首轮失败日志为 `build/dsl-4d3c-build.log`。
+- Windows LLVM-MinGW 的 `cmake --build --preset native-release-user --parallel 6`
+  完整构建通过。`ctest --preset native-release-user --output-on-failure
+  --no-tests=error --timeout 60` 全量 72/72，重点回归 6/6。日志为
+  `build/dsl-4d3c-build-final.log`、`build/dsl-4d3c-full-ctest.log` 和
+  `build/dsl-4d3c-focused-ctest.log`。
+- 同一 preset 启用 `BUILD_BENCHMARK=ON` 后完成构建，CTest 串行运行
+  `fact_rule_benchmark.engine` 和 `scalar_program_benchmark.engine`，2/2 通过。
+  结果见 `build/dsl-4d3c-benchmarks.log`。已将本地缓存恢复到 `OFF`，CTest
+  重新列出 72 项测试。
+- 提交 `d0bdeeb` 的 Windows、Linux 和 macOS 正式 CTest 各 72/72。
+  Android arm64 构建、安装与 16 KiB ELF 对齐检查通过，SDK NuGet 打包通过。
+  [GitHub Actions #78](https://github.com/qigao/RulesForge/actions/runs/46671774631)
+  [PR #61](https://github.com/qigao/RulesForge/pull/61)
+
+## DSL.4d.3d 嵌套枚举类型
+
+- **HIGH／事实** 基线 `d0bdeeb` 的声明转换只保留了嵌套泛型的第一个参数。
+  `List<Map<String, List<Status>>>` 的编辑器输出缺少必需的值类型，实际查询在解析
+  `routes[0]["west"][0]` 时失败。仅加入两条回归后，原生 CTest 的两个目标均复现，
+  日志为 `build/dsl-4d3d-baseline-ctest.log`。
+- 修复让 Lemon 直接构造拥有全部参数的类型树。字段路径每次索引取出对应的子类型，
+  `Map` 的两个参数也进入集合谓词、OR 绑定和编辑器元数据。错误的参数个数及
+  Lemon 栈溢出均通过已有解析诊断返回。
+- Windows LLVM-MinGW 的 `cmake --build --preset native-release-user --parallel 6`
+  完整构建通过，重点 CTest 7/7，全量 CTest 72/72。日志为
+  `build/dsl-4d3d-build.log`、`build/dsl-4d3d-focused-ctest.log` 和
+  `build/dsl-4d3d-full-ctest.log`。
+- 同一 preset 临时启用 `BUILD_BENCHMARK=ON`，经 CTest 串行运行
+  `fact_rule_benchmark.engine` 和 `scalar_program_benchmark.engine`，2/2 通过。
+  日志为 `build/dsl-4d3d-benchmarks.log`，本地缓存已恢复 `OFF`。
+- 提交 `e84d269` 的 Windows、Linux 和 macOS 正式 CTest 各 72/72。
+  Android arm64 构建、安装及 16 KiB ELF 对齐检查通过，SDK NuGet 打包通过。
+  [GitHub Actions #79](https://github.com/qigao/RulesForge/actions/runs/46686832310)
+  [PR #62](https://github.com/qigao/RulesForge/pull/62)
+
+## DSL.4d.3e 枚举集合准入
+
+- **HIGH／事实** 基线 `e84d269` 的 `engine_session_test.engine` 复现 Strict
+  接受了含另一命名枚举的列表，`capi_test` 则在合法 DataBind 枚举集合导入时报告
+  `DataBind enum value is not an integer kind`。复现日志为
+  `build/dsl-4d3e-baseline-ctest.log`。
+- `child_declared_type` 为容器返回元素或映射值的类型名。转换器先保留容器，再按
+  该类型名转换子值。准入校验沿声明的集合参数访问枚举值，复用标量的身份、范围和
+  存储校验，每个字段只报告第一个不匹配的条目。
+- Windows LLVM-MinGW 的 `cmake --build --preset native-release-user --parallel 6`
+  完整构建通过。`ctest --preset native-release-user --output-on-failure
+  --no-tests=error` 全量 72/72，重点 7/7。原两项复现均通过，日志分别为
+  `build/dsl-4d3e-full-ctest.log`、`build/dsl-4d3e-focused-ctest.log` 和
+  `build/dsl-4d3e-repro-fixed-ctest.log`。
+- 同一 preset 启用 `BUILD_BENCHMARK=ON`，通过 CTest 串行运行匹配及标量
+  benchmark，2/2 通过。日志为 `build/dsl-4d3e-benchmarks.log`，缓存已恢复 `OFF`。
+- **MED／事实** GitHub Actions #80 的 macOS 作业 `143001018491` 在排队约 15 分钟
+  后取消。GitHub 的检查注释标明托管 macOS arm64 runner 容量不足，作业未获分配。
+  执行 `gh run rerun 46747428815 --repo qigao/RulesForge --job 143001018491`
+  复用其余平台的成功作业并重跑 macOS 及其依赖的打包。
+  [首次尝试](https://github.com/qigao/RulesForge/actions/runs/46747428815/attempts/1)
+- 提交 `0c9544a` 的第二次尝试中，macOS CTest 72/72，SDK NuGet 打包通过。
+  Windows 和 Linux 正式 CTest 各 72/72，Android arm64 的构建、安装及
+  16 KiB ELF 对齐检查通过。
+  [GitHub Actions #80](https://github.com/qigao/RulesForge/actions/runs/46747428815/attempts/2)
+  [PR #63](https://github.com/qigao/RulesForge/pull/63)
+
+## DSL.4d.3f RHS 枚举集合赋值
+
+- **HIGH／事实** 基线 `0c9544a` 将 RHS 字段引用压缩为外层集合类型，
+  `update $o { history = $other }` 能将 `List<Other>` 赋给 `List<Status>`。
+  `parser_semantic_test.parser` 的基线日志为 `build/dsl-4d3f-baseline-ctest.log`。
+- 赋值检查携带字段绑定或索引路径已解析的类型树，沿声明参数比较集合类型和命名枚举。
+  编译和事实准入共用 `TypeParameter::contains_named_enum()`。
+- 端到端回归初稿使用 `routes.size == 0` 时，基线的规则触发次数为 0。
+  赋值回归改用显式 `pending` 字段触发，验证更新后查询能匹配多级索引处的枚举。
+  修复后的最小回归 2/2 通过，日志为 `build/dsl-4d3f-repro-fixed-ctest.log`。
+- Windows LLVM-MinGW 的 `cmake --build --preset native-release-user --parallel 6`
+  完整构建通过。`ctest --preset native-release-user --output-on-failure
+  --no-tests=error` 全量 72/72，重点 8/8。日志为 `build/dsl-4d3f-build.log`、
+  `build/dsl-4d3f-focused-ctest.log` 和 `build/dsl-4d3f-full-ctest.log`。
+- 同一 preset 启用 `BUILD_BENCHMARK=ON` 后，通过 CTest 串行运行匹配及标量
+  benchmark，2/2 通过。日志为 `build/dsl-4d3f-benchmarks.log`，缓存已恢复 `OFF`。
+- **MED／事实** GitHub Actions #81 的 macOS `engine_core_test.engine` 断言
+  `condition_eval_us > 0` 失败。`rhs_executor.cpp` 用整数微秒累计单次条件耗时，
+  亚微秒的条件执行计为 0。提交 `9b284f3` 改用已有 `expression_exec_count` 验证
+  一次条件执行，继续检查实际更新和计划执行结果。修正后的重点 CTest 8/8，日志为
+  `build/dsl-4d3f-timing-focused-ctest.log`。[GitHub Actions #81](https://github.com/qigao/RulesForge/actions/runs/46758573151)
+- `9b284f3` 本机全量 CTest 72/72，日志为 `build/dsl-4d3f-final-full-ctest.log`。
+  CI 的 Windows、Linux 和 macOS 各 72/72，Android arm64 构建、安装与 16 KiB ELF
+  对齐检查通过，SDK NuGet 打包通过。
+  [GitHub Actions #82](https://github.com/qigao/RulesForge/actions/runs/46759957247)
+  [PR #64](https://github.com/qigao/RulesForge/pull/64)
+
+## DSL.4d.3g RHS 枚举运行时校验
+
+- **HIGH／事实** 基线 `9b284f3` 的 Strict 会话允许将 `Other` 写入 `Status`，
+  而 `None` 会话允许 RHS 插入含越界枚举的集合。两条回归均复现为预期异常未抛出，
+  日志为 `build/dsl-4d3g-baseline-ctest.log`。
+- 更新在改动字段前检查拟写入值。`insert` 和 `insertLogical` 经会话同一次准入校验
+  检查命名枚举，且校验先于 working memory 和 TMS 写入。失败交给现有 RHS 回滚，
+  宿主事实准入按会话所选策略处理。
+- Windows LLVM-MinGW 的 `cmake --build --preset native-release-user --parallel 6`
+  完整构建通过，重点 CTest 8/8。日志为 `build/dsl-4d3g-build.log` 和
+  `build/dsl-4d3g-focused-ctest.log`。
+- **MED／事实** 首轮本机全量 CTest 71/72，`boiler_room_test` 达到既定 180 秒上限。
+  用同一 preset 和 `-R '^boiler_room_test$' --output-on-failure --no-tests=error`
+  单独运行，128.99 秒通过。日志为 `build/dsl-4d3g-full-ctest.log` 和
+  `build/dsl-4d3g-boiler-isolated.log`。同一提交的 Windows CI 中，该场景 15.18 秒通过。
+- 同一 preset 运行两项 CTest benchmark，2/2 通过。恢复 `BUILD_BENCHMARK=OFF`
+  后全量 CTest 72/72，`boiler_room_test` 为 165.44 秒。日志为
+  `build/dsl-4d3g-benchmarks.log` 和 `build/dsl-4d3g-repeat-full-ctest.log`。
+- **MED／事实** GitHub Actions #83 首轮 macOS 作业 `143060800629` 等待约 15 分钟后
+  取消。GitHub 检查注释标明托管 macOS arm64 runner 容量不足。执行
+  `gh run rerun 46764269604 --repo qigao/RulesForge --job 143060800629`
+  重跑 macOS 及 SDK 打包。[首次尝试](https://github.com/qigao/RulesForge/actions/runs/46764269604/attempts/1)
+- `af0d7a8` 的第二次尝试中，macOS CTest 72/72，SDK NuGet 打包通过。Windows 和
+  Linux 各通过 72/72，Android arm64 构建、安装和 16 KiB ELF 对齐检查通过。
+  [GitHub Actions #83](https://github.com/qigao/RulesForge/actions/runs/46764269604/attempts/2)
+  [PR #65](https://github.com/qigao/RulesForge/pull/65)
+
+## DSL.5a RHS 更新前求值
+
+- **HIGH／事实** 基线 `af0d7a8` 按字段写入 `update`，交换两字段时第二项
+  读到新值。后续枚举校验失败时，早先写入的字段触发回滚传播，即使最终字段值
+  已恢复。通过 `runtime_counters().propagate_modify_calls` 可验证这次传播；只查
+  最终字段会漏掉它。重复 RHS 字段也能通过解析。三个回归见
+  `build/dsl-5a-baseline-ctest.log`。
+- `update` 在首次写入前准备所有值，写入实际变更并传播一次。会话在第一次
+  写入前记录回滚快照。动作列表拒绝重复字段，错误定位到第二次出现的字段名。
+- Windows LLVM-MinGW Release 完整构建通过。用 `native-release-user` preset
+  跑重点 CTest 11/11、全量 72/72。`boiler_room_test` 用时 95.79 秒。以同一
+  preset 开启 `BUILD_BENCHMARK`，`fact_rule_benchmark.engine` 与
+  `scalar_program_benchmark.engine` 均通过，再恢复 `BUILD_BENCHMARK=OFF`。
+  日志见 `build/dsl-5a-{build,focused-ctest,full-ctest,benchmarks}.log`。
+  CodeGraph 已同步。
+- `32fd534` 的 Windows x64、Linux x64 和 macOS arm64 CTest 各 72/72。
+  Android arm64 构建、安装和 16 KiB ELF 对齐通过，SDK NuGet 打包通过。
+  [GitHub Actions #84](https://github.com/qigao/RulesForge/actions/runs/46770789351)
+  [PR #66](https://github.com/qigao/RulesForge/pull/66)
+
+## DSL 声明类型与可选访问
+
+- **HIGH／事实** `32fd534` 在 RHS 的 `update` 将 `7 / 2` 写入声明为 `int`
+  的字段。新增测试在该基线复现，在修复后覆盖了三种规则写入和三个宿主校验模式。
+  规则写入在发布前由同一声明校验器转换和检查。已有宿主写入继续由会话模式控制。
+- `?.` 使用统一词法和字段路径。缺失接收字段进入可选段时产生 `nil`。
+  C++ 回滚失败测试改由已准入的无效宿主事实触发。C ABI 的不一致状态映射测试
+  由求值传播失败触发。日志为 `build/dsl-completion-{narrowing-baseline-ctest,typing-full-ctest}.log`。
+- **MED／事实** Windows LLVM-MinGW 完整构建使用六个并行 job 时出现
+  `LLVM ERROR: out of memory`。保留日志 `build/dsl-completion-typing-build.log`，
+  在原 preset 用 `--parallel 2` 完整构建通过。CTest 72/72，日志为
+  `build/dsl-completion-typing-build-j2.log` 和 `build/dsl-completion-typing-full-ctest.log`。
+- `6d4a7fc` 的 Windows、Linux、macOS CTest 通过。Android arm64 构建、安装和
+  16 KiB ELF 对齐通过，SDK NuGet 打包通过。
+  [GitHub Actions #85](https://github.com/qigao/RulesForge/actions/runs/46776289509)
+  [PR #67](https://github.com/qigao/RulesForge/pull/67)
+
+## DSL 声明式规则与事件时间迁移
+
+- [PR #68](https://github.com/qigao/RulesForge/pull/68) 的 `4a0a554` 通过本地
+  `native-release-user` 全量 CTest 72/72。原生 Windows、Linux、macOS CTest、
+  Android arm64 构建、安装、16 KiB ELF 对齐和 SDK NuGet 打包也通过。
+  [GitHub Actions](https://github.com/qigao/RulesForge/actions/runs/46859272559)
+- **HIGH／事实** 窗口成员在 `(watermark - duration, watermark]` 内可见。窗口过期
+  与会话事件保留期过期分别计数，测试用不同保留期隔离这两种行为。流处理 worker
+  回归先设水位线再提交未来事件，在水位线到达时验证输出。锅炉房示例用总和、计数
+  和实际风险中断时间处理空分组。全量 CTest 72/72，记录在
+  `build/dsl-completion-event-compiler-full-ctest.log`。
+- **MED／事实** `1c6d7ec` 在 Linux 链接 HTTP 工具时出现缺失的
+  `KnowledgeBase::create`。完成共享前端分析后的发布入口放回运行时目标，使
+  parser 静态库只提供前端。`7af055d` 用原 preset 完整构建，运行重点 CTest 5/5
+  和全量 72/72，记录在 `build/rfl-compiler-link-{build,full-ctest}.log`。
+  [触发问题的 Linux 作业](https://github.com/qigao/RulesForge/actions/runs/46863561550/job/143398943339)
+- `2c2993f` 迁移了仍引用旧 `DecisionTableCompiler` 的基准。在同一 preset 开启
+  `BUILD_BENCHMARK`，`fact_rule_benchmark.engine`、`scalar_program_benchmark.engine`
+  和 `continuous_session_benchmark.engine` 共 3/3 通过，并恢复该开关。CSV 基准
+  使用共享前端，10 个样本平均每份 24.107 µs，覆盖了新增的语义阶段。日志为
+  `build/rfl-compiler-benchmark-ctest.log`。该提交通过原生 Windows、Linux、macOS
+  CTest、Android arm64 构建、安装、16 KiB ELF 对齐和 SDK NuGet 打包。
+  [GitHub Actions](https://github.com/qigao/RulesForge/actions/runs/46866412787)
+  [PR #69](https://github.com/qigao/RulesForge/pull/69)。
+
+## DSL 类型化查询与 RETE 撤销
+
+- **HIGH／事实** 两个不同匹配投影到相同查询值时，撤销一个逻辑结果会再次触发
+  查询刷新。如果刷新在旧行表上重入，另一条逻辑结果也会被撤销。更新先提交
+  保留的行，再传播撤销和断言。正式引擎测试确认两次触发、第一次撤销后保留
+  一项，以及最后一次撤销后清空。
+- 主机调用和规则内查询共用参数校验和有序列投影。调用临时 token 在复制结果后
+  通过 RETE 撤销回收。常驻无参查询继续共享 join。C ABI 测试覆盖超出双精度整数
+  精确范围的 `9007199254740993` 和嵌套集合的借用生命周期。
+- `cbf19dc` 的完整 `native-release-user` 构建和 CTest 72/72 通过，三个正式基准
+  均通过。日志为 `build/dsl-completion-typed-query-full-{build,ctest}.log` 和
+  `build/dsl-completion-typed-query-benchmark-ctest.log`。该提交通过 Windows、
+  Linux、macOS CTest、Android 构建、安装、16 KiB ELF 对齐和 SDK NuGet 打包。
+  [GitHub Actions](https://github.com/qigao/RulesForge/actions/runs/46867890590)
+  [PR #70](https://github.com/qigao/RulesForge/pull/70)。
+
+## DSL 规范语法、类型化收集与查询集合
+
+- **HIGH／事实** 否定复合谓词和重叠析取需要保留原有布尔树。RETE 对每个元组
+  求值一次，缺失普通字段在否定下仍不产生匹配。正式引擎测试覆盖了该边界。
+- **MED／事实** `1b86396` 拒绝 `List<Order>() from collect(...)` 中的 `<`，
+  同时 C 查询把字符串列表当作 `List<int>` 接收。Lemon 将比较操作数限定在
+  模式约束中，并保留 `List<T>` 的已解析元素类型。查询入口复用声明校验器检查
+  嵌套集合类型。回归覆盖空收集、顺序、事实身份、Strict 模式下撤销，以及无效
+  列表元素、集合元素和映射键值。复现日志为
+  `build/dsl-completion-rfl-typed-collection-red-ctest.log`。
+- **MED／事实** 启用 `BUILD_BENCHMARK` 时，TinyTest 先包含的 `check(...)`
+  宏展开了校验器头文件中的同名 lambda。`45ae77b` 将其改名为
+  `requires_validation`。失败构建日志为
+  `build/dsl-completion-rfl-typed-collection-benchmark-macro.log`。
+- `45ae77b` 在 `dsl/rfl-2-completion` 上用 `cmake --build --preset
+  native-release-user --parallel 2` 构建完整图，`ctest --preset
+  native-release-user --no-tests=error --output-on-failure -j 3` 通过 72/72。
+  三个正式基准通过。连续会话基准的 10 个样本平均每个事件 1.711 µs，保留了
+  该 fixture 的触发上限警告。日志为 `build/dsl-completion-final-exact-ctest.log`
+  和 `build/dsl-completion-rfl-typed-collection-benchmark-ctest.log`。
+  [PR #71](https://github.com/qigao/RulesForge/pull/71)。
+- 草稿栈通过 `gh workflow run native-nuget-release.yml --ref dsl/8-canonical-rfl`
+  触发原生验证。已核对 `headSha` 为 `45ae77b`，Windows、Linux 和 macOS
+  正式 CTest 全部通过，Android arm64 构建、安装及 16 KiB ELF 对齐通过，
+  NuGet SDK 打包通过。
+  [GitHub Actions](https://github.com/qigao/RulesForge/actions/runs/46873809097)
+
+## Toad 0.1.4 发布 SDK 接入
+
+- **事实** Toad 0.1.4 的四个已发布 SDK 使用 `share/Toad/module.json`，Windows
+  共享库名称为 `toad_script.dll`。CMake 源码和安装入口复用同一个导入模块。
+  SDK 清单要求 Base 0.1.8、CMeta 0.1.7、Utils 0.1.4、CNet 0.1.12、CHttp 0.1.0
+  和 vcpkg-cache 0.1.3。恢复入口按该组合校验，CI 读取 checkout 的 Toad 选择器。
+  [Toad 0.1.4](https://github.com/qigao/ToadScript/releases/tag/v0.1.4)
+- **MED／事实** 机器上的 `vcpkg-cache` checkout 有现存 GmSSL 改动，正式恢复入口
+  要求与标签一致的干净 checkout。恢复使用 `build/dependencies/vcpkg-cache-source-0.1.3`
+  下的 `v0.1.3`，`.env` 使用同一次恢复给出的根路径。正式 `-Local` 包装器重跑通过。
+- `3d074dd` 用 `cmake --fresh --preset native-release-user` 配置，
+  `cmake --build --preset native-release-user --parallel 2` 完整构建，
+  `ctest --preset native-release-user --no-tests=error --output-on-failure -j 3`
+  通过 72/72，`cmake --build --preset install-native-release-user` 安装通过。
+  Windows 导入表使用 `toad_script.dll`。日志为 `build/toad-0.1.4-native-*.log`
+  与 `build/toad-0.1.4-local-wrapper.log`。
+  [PR #72](https://github.com/qigao/RulesForge/pull/72)
+- `3d074dd` 的 Windows、Linux、macOS 正式 CTest 通过，Android arm64
+  构建、安装和 16 KiB ELF 对齐通过，NuGet SDK 打包通过。
+  [GitHub Actions](https://github.com/qigao/RulesForge/actions/runs/46898512848)
+- **事实** 最新 Base 0.1.15 使用 vcpkg-cache 0.1.9，CMeta 0.1.13 的发布清单
+  选择 Base 0.1.11。Toad 0.1.4 的各平台清单仍选择前述组合。全套升级需要各上游
+  提供依赖声明一致的发布 SDK。
+  [SaltsBase 0.1.15](https://github.com/qigao/salts-base/releases/tag/v0.1.15)
+  [CMeta 0.1.13](https://github.com/qigao/cmeta/releases/tag/v0.1.13)
+
+## Slate 构建与发布 SDK 同步
+
+- **HIGH／事实** 新版发布资产使用 Slate 元数据。Toad 0.1.5 的清单要求
+  SaltsBase 0.1.17、CMeta 0.1.15、SaltsUtils 0.1.16、SaltsCNet 0.1.29、
+  CHttp 0.2.3 和 vcpkg-cache 0.1.9。TurboDB 0.1.12 的清单与同一组合匹配。
+  CI 从当前 checkout 的 `.env.example` 读取对应变量。目标和主机 SDK 由正式入口恢复。
+  [Toad 0.1.5](https://github.com/qigao/ToadScript/releases/tag/v0.1.5)
+  [TurboDB 0.1.12](https://github.com/qigao/turbodb/releases/tag/v0.1.12)
+- **HIGH／事实** SaltsUtils 0.1.16 的 DataBind ABI 为 15。C API 通过
+  `data_bind_object_from`、文本编解码和带状态的值 getter 对接。连续事件批量及流式
+  入口复用同一记录转换。CSV 行索引、非空二进制输入、时间类型和回调错误继续由正式测试覆盖。
+- **MED／事实** Slate 0.1.26 将不同源路径的同名运行库判为冲突，即使文件哈希相同。
+  LLVM-MinGW 的 `libc++.dll` 和 `libunwind.dll` 统一取 SaltsBase SDK 路径。
+  Slate 安装显式选择 RulesForge、provider 和 worker 三个目标，正常部署包从
+  `plugins/rulesforge_toad.dll` 取得 Windows provider。
+- Windows LLVM-MinGW 用 `slate build --preset tests` 构建完整图，测试注册与旧
+  CTest 72 项逐一对应，`slate test --preset tests` 通过 72/72。
+  `slate test --preset benchmarks --label benchmark` 通过 7/7。指定 SDK 目标安装
+  19 个文件，`llvm-readobj --coff-exports` 比较迁移前后 DLL，85 个导出符号一致。
+  再次构建报告 Ninja 无待执行工作。日志位于 `build/slate-windows-*.log`。
+- 四个 CI profile 的上游发布资产名称和 SHA-256 元数据已核对，workflow 通过
+  `actionlint`。Linux、macOS 与 Android 构建和平台运行仍待 CI 验证。
+
+## TurboDB 0.1.13 与 TurboWasm 0.5.1
+
+- **事实** TurboWasm 的发布清单精确选择 TurboDB 0.1.13、Slate 0.1.26 和既有
+  Salts/CHttp 组合。恢复入口对照 ZIP 的平台、triplet、大小、SHA-256 和发布 CI，
+  使用共享 vcpkg-cache 解包器恢复到版本化目录。四个 CI profile 的资产元数据均匹配。
+  [TurboDB 0.1.13](https://github.com/qigao/turbodb/releases/tag/v0.1.13)
+  [TurboWasm 0.5.1](https://github.com/qigao/turbowasm/releases/tag/v0.5.1)
+- Windows LLVM-MinGW 的正式 `restore-native-sdks.ps1 -Local` 恢复通过。将
+  `TURBODB_VERSION` 临时设为 0.1.12 时，恢复以退出码 1 拒绝该组合，成功回执仍指向
+  0.1.13。完整 Slate 构建图已核对，`slate test --preset tests` 通过 72/72。
+  日志为 `build/slate-turbowasm-0.5.1-{build,test,incompatible}.log`。
+
+## Windows 默认 Slate SDK profile
+
+- **MED／事实** 省略 `-Profile` 的 Windows 恢复曾选择 MSVC，并在读取
+  Toad 0.1.5 时因该 profile 没有发布资产而失败。默认已改为 Slate
+  `windows-x64` 使用的 LLVM-MinGW profile 与 triplet。
+- `restore-native-sdks.ps1 -Rid windows-x64 -Local`、`slate doctor --preset tests`
+  和完整构建通过，`slate test --preset tests` 通过 72/72。日志见
+  `build/slate-default-windows-*.log`。已比较 TurboWasm 0.5.1 的发布标签、清单
+  和本地 SDK 摘要，确认 RulesForge 继续消费同一资产。
+- 使用 `release` 预设完成 Windows LLVM-MinGW 构建与 SDK 安装。检查归档确认其中
+  包含公开头文件、Slate 元数据、RulesForge DLL、Toad provider 和 stream worker。
+  日志见 `build/slate-windows-release-{build,install}.log`。
+
+## Stream worker 路由校验与 SDK 联测
+
+- worker 在 `R` 后接受 `V`。JSON 事件和预检共用连续会话的入口路由检查，
+  预检保留水位线、窗口及批次。旧 worker 会拒绝未知命令，Flowie 配对部署时
+  需要同时更新 worker、RulesForge 动态库和 provider。
+- Windows LLVM-MinGW 的完整 `slate test --preset tests` 通过 72/72。
+  用正式 `slate install` 安装的 worker 和 provider 通过 Flowie 的
+  `rulesforge-live` 端到端测试。用发行归档布局打包和解包后确认 DLL 导出
+  `ruleforge_continuous_validate_route`。日志位于
+  `build/flowie-route-sdk-suite.log` 和 `build/flowie-route-sdk-install-final.log`。
+
+## CALL 的 ACE 提供者与浏览器 RHS
+
+- **事实** `rf_script_service` 使用 RulesForge 的通用参数视图、结果 sink 和不透明会话。
+  `provider` 选择 ToadScript 或 SaltsUtils QuickJS。CMeta ACE 验证和发布 generation，
+  session scope 固定原有 provider。Windows 导入表已核对，主库和 QuickJS provider
+  无 `toad_script.dll` 导入，Toad provider 负责加载并校验该 SDK。
+- **HIGH／事实** QuickJS-NG 0.16.2 的 `JS_ToBigInt64` 会按 64 位取模。QuickJS
+  provider 用 SaltsUtils 转换后重建 BigInt 并做严格比较，超过 `int64` 的结果触发
+  RHS 错误。`script_program_test` 覆盖双 provider 并存、代际固定、同步结果、类型边界、
+  对已有事实的回滚、导入和连续回放拒绝，以及循环中断。
+- **MED／事实** 锁定的 MIR `mir2c` 不支持 `MIR_SWITCH`。RHS C 生成器处理当前 MIR
+  指令，并在不支持的指令处失败。`slate run` 的工作目录是构建输出目录，编译 bundle
+  到 C 时应传绝对路径。命令见 [浏览器 RHS](docs/SCRIPT_PROGRAM.md#browser-rhs-preview)。
+  `pricing.rfl` 经过 Clang 和 `wasm-ld` 得到 Wasm，Node 回归通过，Headless Chrome
+  验证总价 `40`、原始 JS 异常传播和分支作用域。完整引擎的 `wasm32` SDK 尚未验证。
+- **MED／事实** Windows 上完整测试仍使用 `libRulesForge.dll` 时，原构建目录重新链接
+  可能以 `Permission denied` 失败。本机通过进程模块表定位到 `boiler_room_test.exe`，
+  进程退出后在同一构建图重跑。原失败日志为 `build/rf-call-ace-final-build.log`。
+- Windows LLVM-MinGW 以 Slate 0.1.26 完成全量构建、`slate test --preset tests`
+  72/72 和安装。`build/ace-script-stage` 包含两种 provider、Toad 运行库及
+  QuickJS 版权文件。最后一轮重新生成 `pricing.wasm` 后 Node 回归 4/4。
+
+## HTTP 服务端的 TurboWasm RHS
+
+- **事实** `rulesforge_web_editor` 使用 `--program` 和 `--rhs-wasm` 配置单个
+  Program。启动时核对 Wasm 导出和 RHS 控制流指纹，匹配后注册
+  `POST /api/v1/rules/execute`。每个 HTTP 请求在同一 CHttp worker 上创建、执行并销毁
+  独立 Wasm 实例与会话，通过同一 `RhsExecutor` 执行 DataBind 事实操作和 ACE `CALL`。
+- **MED／事实** TurboWasm 的 SDK 包含 Salts 运行库副本。HTTP 构建直接使用已验证 SDK
+  的静态核心库，沿用项目已选定的 CMeta、SIMD 和 Salts 目标，以避免 Slate 将两份
+  同名 Salts 运行库判为冲突。先通过正式 restore 填入 `TURBOWASM_ROOT`，再生成构建图。
+- Windows LLVM-MinGW 完整 `slate build --preset tests` 与 `slate test --preset tests`
+  通过，72/72。`web_editor_test` 覆盖真／假分支、脚本异常、无效输入、并发请求和模块错配。
+  在同一生成 C 的入口加入 `__builtin_trap()` 并重新链接后，正式 HTTP server 返回 422
+  与 `RHS Wasm trapped: unreachable`，且响应没有事实结果。新旧 DLL 的 86 个导出一致。
+  构建日志为 `build/http-api-wasm-final-{build,test}.log`。
+
+## Studio 草稿试跑
+
+- **事实** `POST /api/v1/rules/try` 用当前 RFL／CSV、虚拟文件和 JSON 事实构建会话。
+  试跑与校验使用已配置 Program 的同一份 `CALL` 声明。窗口试跑在执行前把水位线推进到
+  输入中最大的 `event_time_ms`。启动、请求格式及状态码见
+  [部署指南](docs/DEPLOYMENT.md#try-a-draft-in-rulesforge-studio)。
+- **MED／事实** Windows 上用相同生成 C 比较 `clang -o - -` 和 `clang -o 文件 -`，
+  前者的输出未通过 `WebAssembly.validate`，TurboWasm 返回 `malformed_module`。
+  服务端把 C 交给标准输入，令链接器写入每次请求独占的临时文件。TurboWasm 加载后释放
+  该文件，启动编译器失败时同样清理。Studio 和 HTTP 测试需要 PATH 上的 Wasm
+  Clang 与 `wasm-ld`。本机原生 LLVM-MinGW 的 Clang 未启用 Wasm 目标。
+- Windows LLVM-MinGW 的 Slate 构建和全量测试通过，72/72。Chrome 验证了未保存的
+  RFL 修改、CSV、多文件和时间窗口试跑。实际 HTTP 进程验证了并发 ToadScript
+  试跑隔离，以及缺少 Clang 时返回 503 并清理临时目录。相关日志位于
+  `build/rf-draft-trial-build.log`、`build/rf-draft-trial-http-test.log` 和
+  `build/rf-draft-trial-all-test.log`。
+
+## Toad 0.1.6 SDK 与脚本语法
+
+- **HIGH／事实** 0.1.6 的解析器要求使用 `function` 声明函数。已将 16 个
+  `.toad` 文件及测试内嵌脚本迁移到新版语法。向 RulesForge 提供同步 `CALL` 导出的
+  外部 bundle 也需迁移源文本。[Toad 0.1.6 发布说明](https://github.com/qigao/ToadScript/releases/tag/v0.1.6)
+- 使用正式 restore 恢复 Windows LLVM-MinGW x64 SDK。归档 SHA-256 为
+  `864279f89352c4660e815212295499d61e85009d979199695c4db1a5ad7abb0b`。
+  发布清单记录源提交 `40b1247ba23b22d7d9a6483075a1b31ba33dfc8a` 和生产者
+  `47309846602`，依赖版本与本轮选定的 SDK 匹配。公开头文件的原生 ABI 编号为 3。
+- Windows 的 `slate build --preset tests`、`slate test --preset tests` 和
+  `rulesforge_toad` runtime 安装通过。全量 72/72，包括 provider 的 3 个用例与
+  Script Program 的 26 个用例。构建和安装产物中的 `toad_script.dll` 均与发布 SDK
+  的文件摘要一致。Web Editor 并发 ToadScript 草稿试跑分别返回 41 和 61。
+  日志前缀为 `build/rf-toad-0.1.6-`。

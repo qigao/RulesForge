@@ -1,0 +1,18 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "rulesforge_example_support": {
+      "kind": "header_only",
+      "public": {
+        "deps": [
+          "RulesForge"
+        ],
+        "includeDirs": [
+          "."
+        ]
+      }
+    }
+  }
+}

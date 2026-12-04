@@ -1,4 +1,4 @@
-func calculate(sample, mean, variance, lastTick, lastEpoch, lastSequence, samples) {
+function calculate(sample, mean, variance, lastTick, lastEpoch, lastSequence, samples) {
     // Keep integer state in a record: numeric scalar locals use MIR number slots.
     trend = map {lastTick:lastTick, lastEpoch:lastEpoch, lastSequence:lastSequence, samples:samples};
     risk = 0.0; valid = false; mismatch = false;

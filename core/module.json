@@ -1,0 +1,115 @@
+{
+  "include": [
+    "parser/module.json",
+    "test/module.json",
+    "example/module.json",
+    "benchmark/module.json"
+  ],
+  "targets": {
+    "engine": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "src/diagnostics/rete_profiler.cpp",
+          "src/diagnostics/rule_execution_tracer.cpp",
+          "src/execution/rfl_accumulators.cpp",
+          "src/execution/rhs_backend_plan.cpp",
+          "src/execution/rhs_executor.cpp",
+          "src/execution/rhs_wasm_codegen.cpp",
+          "src/model/data_bind_fact.cpp",
+          "src/rete/compiler/beta_builder.cpp",
+          "src/rete/compiler/rete_mir_plan.cpp",
+          "src/rete/detail/evaluation.cpp",
+          "src/rete/nodes/base.cpp",
+          "src/rete/nodes/join.cpp",
+          "src/rete/nodes/query.cpp",
+          "src/rete/nodes/transform.cpp",
+          "src/runtime/continuous_session.cpp",
+          "src/runtime/knowledge_base.cpp",
+          "src/runtime/query_engine.cpp",
+          "src/runtime/rfl_compiler.cpp",
+          "src/runtime/stateful_session.cpp",
+          "src/runtime/tms.cpp",
+          "src/script/script_catalog.cpp",
+          "src/script/script_program.cpp",
+          "src/script/script_values.cpp"
+        ]
+      },
+      "public": {
+        "deps": [
+          "rfl_parser",
+          "salts"
+        ],
+        "includeDirs": [
+          "include"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cmeta_cstl",
+          "data_bind",
+          "cmeta_ace",
+          "json_parser",
+          "mir_jit"
+        ],
+        "includeDirs": [
+          "src"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "public": {
+            "defines": {
+              "NOMINMAX": null,
+              "WIN32_LEAN_AND_MEAN": null
+            }
+          }
+        },
+        {
+          "when": {
+            "config": [
+              "release",
+              "benchmark",
+              "asan-ubsan",
+              "tsan"
+            ]
+          },
+          "public": {
+            "defines": {
+              "RULEFORGE_ACTIVE_LOG_LEVEL": "2"
+            }
+          }
+        },
+        {
+          "when": {
+            "os": "linux"
+          },
+          "public": {
+            "flags": [
+              "-pthread"
+            ],
+            "linkFlags": [
+              "-pthread"
+            ]
+          }
+        }
+      ]
+    },
+    "mir_jit": {
+      "provider": {
+        "root": "$vcpkg"
+      },
+      "public": {
+        "requiredIncludeDirs": [
+          "include"
+        ],
+        "libs": [
+          "lib/libmir_jit.a"
+        ]
+      }
+    }
+  }
+}

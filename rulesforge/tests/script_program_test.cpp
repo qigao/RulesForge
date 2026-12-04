@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <string_view>
 #include <thread>
 #include <tinytest.hpp>
 #include <vector>
@@ -25,6 +26,17 @@ void write(char const *name, std::string const &source) {
 void ok(ruleforge_status_t s) {
   if (s != RULES_FORGE_OK)
     throw std::runtime_error(ruleforge_get_last_error_message());
+}
+void use_quickjs() {
+  auto bundle = read("bundle.json");
+  std::string_view provider_key = "\"provider\":";
+  auto provider = bundle.find(provider_key);
+  auto first_quote = bundle.find('"', provider + provider_key.size());
+  auto last_quote = bundle.find('"', first_quote + 1);
+  bundle.replace(first_quote + 1, last_quote - first_quote - 1, RF_QUICKJS_PROVIDER_NAME);
+  write("bundle.json", bundle);
+  write("pricing.toad", "export function calculate(amount) { return {total: amount + 5}; }");
+  write("tax.toad", "export function calculate(total) { return total * 2; }");
 }
 struct Fixture {
   ruleforge_program_t program = nullptr;
@@ -138,11 +150,124 @@ double window_price(ruleforge_continuous_result_t result) {
 }
 } // namespace
 
+suite("QuickJS script Program C API") {
+  it("runs QuickJS alongside a pinned ToadScript Program") {
+    Fixture toad;
+    toad.create();
+    auto toad_session = toad.session();
+    Fixture quickjs;
+    use_quickjs();
+    quickjs.create();
+    check_equal(quickjs.run(quickjs.session()), 40.0);
+    check_equal(toad.run(toad_session), 40.0);
+  }
+  it("calls named exports and pins the original script generation for old sessions") {
+    Fixture f;
+    use_quickjs();
+    write("pricing.toad", R"(
+      let counter = 0;
+      export function calculate(amount) { return {total: amount + 4 + ++counter}; }
+    )");
+    f.create();
+    auto original = f.session();
+    check_equal(f.run(original), 40.0);
+    check_equal(f.run(original), 40.0);
+    write("pricing.toad", "export function calculate(amount) { return {total: amount + 10}; }");
+    f.reload();
+    check_equal(f.run(original), 40.0);
+    check_equal(f.run(f.session()), 50.0);
+  }
+  it("rolls back a fact update on a QuickJS exception") {
+    Fixture f;
+    use_quickjs();
+    write("pricing.rfl",
+          "import schema \"order.schema\"\nrule \"Fail\" when $order: Order(done == false) then "
+          "update $order { total = 99.0 } call \"pricing.calculate\"($order.amount) into $price "
+          "update $order {done=true} end\n");
+    write("pricing.toad", "export function calculate(amount) { throw new Error('price failed'); }");
+    f.create();
+    auto s = f.session();
+    auto fact = f.add_order(s);
+    int fired = 0;
+    check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
+    check_contains(ruleforge_get_last_error_message(), "price failed");
+    double total = -1.0;
+    ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
+    check_equal(total, 0.0);
+  }
+  it("rejects imports at Program admission") {
+    Fixture f;
+    use_quickjs();
+    write("pricing.toad", "import './outside.js'; export function calculate(amount) { return {total: amount}; }");
+    check_not_equal(ruleforge_program_create((directory / "bundle.json").string().c_str(), &f.program),
+                    RULES_FORGE_OK);
+    check_null(f.program);
+  }
+  it("rejects continuous replay at session admission") {
+    Fixture f;
+    use_quickjs();
+    f.create();
+    ruleforge_continuous_config_t config;
+    ok(ruleforge_continuous_config_init(&config));
+    ruleforge_continuous_session_t session = nullptr;
+    check_equal(ruleforge_program_create_continuous_session(f.program, &config, &session),
+                RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_null(session);
+    check_contains(ruleforge_get_last_error_message(), "without native modules or replay");
+    check_equal(f.run(f.session()), 40.0);
+  }
+  it("rejects asynchronous jobs queued by a synchronous export") {
+    Fixture f;
+    use_quickjs();
+    write("pricing.toad", "export function calculate(amount) { "
+                          "Promise.resolve().then(() => {}); return {total: amount}; }");
+    f.create();
+    auto s = f.session();
+    f.add_order(s);
+    int fired = 0;
+    check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
+    check_contains(ruleforge_get_last_error_message(), "cannot schedule asynchronous jobs");
+  }
+  it("rejects a BigInt outside the int64 range") {
+    Fixture f;
+    use_quickjs();
+    auto bundle = read("bundle.json");
+    std::string_view signature = "\"result\":\"Price\"";
+    bundle.replace(bundle.find(signature), signature.size(), "\"result\":\"int64\"");
+    write("bundle.json", bundle);
+    write("pricing.rfl",
+          "import schema \"order.schema\"\nrule \"BigInt\" when $order: Order(done == false) then "
+          "call \"pricing.calculate\"($order.amount) into $price update $order {done=true} end\n");
+    write("pricing.toad", "export function calculate(amount) { return 18446744073709551616n; }");
+    f.create();
+    auto s = f.session();
+    f.add_order(s);
+    int fired = 0;
+    check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
+    check_contains(ruleforge_get_last_error_message(), "Unsupported QuickJS value");
+  }
+  it("interrupts an unbounded JavaScript loop within the Program budget") {
+    Fixture f;
+    use_quickjs();
+    auto bundle = read("bundle.json");
+    auto loops = bundle.find("\"loops\":10000");
+    bundle.replace(loops, sizeof("\"loops\":10000") - 1, "\"loops\":1");
+    write("bundle.json", bundle);
+    write("pricing.toad", "export function calculate(amount) { for (;;) {} }");
+    f.create();
+    auto s = f.session();
+    f.add_order(s);
+    int fired = 0;
+    check_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_contains(ruleforge_get_last_error_message(), "QuickJS interrupt budget exhausted");
+  }
+}
+
 suite("Toad script Program C API") {
   it("runs an iterative calculation in the admitted Toad export") {
     Fixture f;
     write("pricing.toad", R"(
-func calculate(amount) {
+function calculate(amount) {
     var increments = 5;
     var total = amount;
     while (increments > 0) {
@@ -213,7 +338,7 @@ export("calculate");
     stream_owner.release();
 
     write("pricing.toad",
-          "func calculate(amount){return map {total:amount+10};};export(\"calculate\");");
+          "function calculate(amount){return map {total:amount+10};};export(\"calculate\");");
     f.reload();
     auto second = f.continuous_session();
     ok(ruleforge_program_close(f.program));
@@ -238,7 +363,7 @@ export("calculate");
     f.create();
     auto first = f.session();
     write("pricing.toad",
-          "func calculate(amount){return map {total:amount+10};};export(\"calculate\");");
+          "function calculate(amount){return map {total:amount+10};};export(\"calculate\");");
     f.reload();
     auto second = f.session();
     check_equal(f.run(first), 40.0);
@@ -288,7 +413,7 @@ export("calculate");
           "import schema \"order.schema\"\nrule \"Fail\" when $order: Order(done == false) then "
           "update $order { total = 99 } call \"pricing.calculate\"($order.amount) into $price "
           "update $order {done=true} end\n");
-    write("pricing.toad", "func calculate(amount){throw \"failed\";};export(\"calculate\");");
+    write("pricing.toad", "function calculate(amount){throw \"failed\";};export(\"calculate\");");
     f.create();
     auto s = f.session();
     ruleforge_fact_t fact = f.add_order(s);
@@ -301,7 +426,7 @@ export("calculate");
   }
   it("does not retain script globals between computations") {
     Fixture f;
-    write("pricing.toad", "count=0;func calculate(amount){count=count+1;return map "
+    write("pricing.toad", "count=0;function calculate(amount){count=count+1;return map "
                          "{total:count};};export(\"calculate\");");
     f.create();
     auto s = f.session();
@@ -367,7 +492,7 @@ export("calculate");
         });
       ready.arrive_and_wait();
       write("pricing.toad",
-            "func calculate(amount){return map {total:amount+10};};export(\"calculate\");");
+            "function calculate(amount){return map {total:amount+10};};export(\"calculate\");");
       auto reloaded =
           ruleforge_program_reload(f.program, (directory / "bundle.json").string().c_str());
       published.arrive_and_wait();
@@ -464,7 +589,7 @@ export("calculate");
   it("rejects a wrong result type and rolls back previous commands") {
     Fixture f;
     write("pricing.toad",
-          "func calculate(amount){return map {total:\"bad\"};};export(\"calculate\");");
+          "function calculate(amount){return map {total:\"bad\"};};export(\"calculate\");");
     f.create();
     auto s = f.session();
     ruleforge_fact_t fact = f.add_order(s);

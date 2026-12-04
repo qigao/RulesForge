@@ -22,19 +22,14 @@ Restore the released SDKs and load their environment as described in the
 repository root:
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -R '^boiler_room' --output-on-failure
-ctest --preset llvm-mingw-x64-release-user -R '^boiler_room_demo\.example$' -V
-ctest --preset llvm-mingw-x64-release-user -R '^boiler_room_dispatch\.example$' -V
-ctest --preset llvm-mingw-x64-release-user -R '^boiler_room_window\.example$' -V
+slate build --preset tests
+slate test --preset tests --filter 'boiler_room'
+slate test --preset tests --filter 'boiler_room_demo.example'
+slate test --preset tests --filter 'boiler_room_dispatch.example'
+slate test --preset tests --filter 'boiler_room_window.example'
 ```
 
-`llvm-mingw-x64-release-user` inherits release defaults with `BUILD_TESTS=OFF`.
-Pass `-DBUILD_TESTS=ON` when configuring this preset for CTest; otherwise no tests
-are registered and CTest reports `No tests were found`. Each configure/build/test
-command must select the same preset and build directory. The existing
-`native-release-user` preset already enables tests and can also run this example.
+The `tests` preset registers the boiler-room suite. Each demo test stages its deployment bundle before running.
 
 The default scenario runs 185 seconds of **logical time** as quickly as the
 calculation permits. Thread scheduling and `sleep` do not drive business time.
@@ -42,13 +37,13 @@ The `window` CLI scenario runs 240 logical seconds to include evidence rebuildin
 For another scenario, use the same built executable and bundle:
 
 ```powershell
-& ./build/llvm-mingw-x64-release-user/bin/boiler_room_demo.exe `
-  ./build/llvm-mingw-x64-release-user/examples/boiler_room/bundle/bundle.json inefficient
+& ./out/tests/windows-x64/llvm-mingw-x64/bin/boiler_room_demo.exe `
+  ./out/tests/windows-x64/llvm-mingw-x64/examples/boiler_room/bundle-circulation/bundle.json inefficient
 ```
 
 The CLI accepts `normal`, `circulation`, `inefficient`, `cold`, `dispatch` and `window`. Invalid arguments,
 configuration, script/native calculation failures and exhausted bounds fail with
-a nonzero exit code. The CTest suite additionally injects malformed payloads,
+a nonzero exit code. The Slate suite additionally injects malformed payloads,
 conflicting IDs, meter restart, native formula failure and producer failure.
 
 ## Inputs and concurrency

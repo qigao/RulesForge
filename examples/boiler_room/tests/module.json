@@ -1,0 +1,169 @@
+{
+  "targets": {
+    "boiler_room_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "boiler_room_test.cpp",
+          "text_test.cpp",
+          "window_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "boiler_room_simulation",
+          "tinytest"
+        ],
+        "defines": {
+          "BOILER_BUNDLE": "\"$builddir/examples/boiler_room/bundle/bundle.json\""
+        }
+      },
+      "test": {
+        "timeout": 180,
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/examples/boiler_room/bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../boiler.schema",
+          "--asset",
+          "$moduledir/../boiler.rfl",
+          "--asset",
+          "$moduledir/../scripts/thermal.toad",
+          "--asset",
+          "$moduledir/../scripts/pump.toad",
+          "--asset",
+          "$moduledir/../scripts/balance.toad",
+          "--asset",
+          "$moduledir/../scripts/alert.toad",
+          "--asset",
+          "$moduledir/../scripts/dispatch.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:boiler_physics}",
+          "--plugin",
+          "${artifact:boiler_statistics}",
+          "--plugin",
+          "${artifact:boiler_scoring}",
+          "--run",
+          "${artifact:boiler_room_test}"
+        ]
+      }
+    },
+    "boiler_room_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/boiler_room/bundle-circulation",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../boiler.schema",
+          "--asset",
+          "$moduledir/../boiler.rfl",
+          "--asset",
+          "$moduledir/../scripts/thermal.toad",
+          "--asset",
+          "$moduledir/../scripts/pump.toad",
+          "--asset",
+          "$moduledir/../scripts/balance.toad",
+          "--asset",
+          "$moduledir/../scripts/alert.toad",
+          "--asset",
+          "$moduledir/../scripts/dispatch.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:boiler_physics}",
+          "--plugin",
+          "${artifact:boiler_statistics}",
+          "--plugin",
+          "${artifact:boiler_scoring}",
+          "--run",
+          "${artifact:boiler_room_demo}",
+          "$builddir/examples/boiler_room/bundle-circulation/bundle.json",
+          "circulation"
+        ],
+        "timeout": 180,
+        "tool": "stage-bundle"
+      }
+    },
+    "boiler_room_dispatch.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/boiler_room/bundle-dispatch",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../boiler.schema",
+          "--asset",
+          "$moduledir/../boiler.rfl",
+          "--asset",
+          "$moduledir/../scripts/thermal.toad",
+          "--asset",
+          "$moduledir/../scripts/pump.toad",
+          "--asset",
+          "$moduledir/../scripts/balance.toad",
+          "--asset",
+          "$moduledir/../scripts/alert.toad",
+          "--asset",
+          "$moduledir/../scripts/dispatch.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:boiler_physics}",
+          "--plugin",
+          "${artifact:boiler_statistics}",
+          "--plugin",
+          "${artifact:boiler_scoring}",
+          "--run",
+          "${artifact:boiler_room_demo}",
+          "$builddir/examples/boiler_room/bundle-dispatch/bundle.json",
+          "dispatch"
+        ],
+        "timeout": 180,
+        "tool": "stage-bundle"
+      }
+    },
+    "boiler_room_window.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/boiler_room/bundle-window",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../boiler.schema",
+          "--asset",
+          "$moduledir/../boiler.rfl",
+          "--asset",
+          "$moduledir/../scripts/thermal.toad",
+          "--asset",
+          "$moduledir/../scripts/pump.toad",
+          "--asset",
+          "$moduledir/../scripts/balance.toad",
+          "--asset",
+          "$moduledir/../scripts/alert.toad",
+          "--asset",
+          "$moduledir/../scripts/dispatch.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:boiler_physics}",
+          "--plugin",
+          "${artifact:boiler_statistics}",
+          "--plugin",
+          "${artifact:boiler_scoring}",
+          "--run",
+          "${artifact:boiler_room_demo}",
+          "$builddir/examples/boiler_room/bundle-window/bundle.json",
+          "window"
+        ],
+        "timeout": 180,
+        "tool": "stage-bundle"
+      }
+    }
+  }
+}

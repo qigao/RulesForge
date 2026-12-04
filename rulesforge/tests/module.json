@@ -1,0 +1,348 @@
+{
+  "targets": {
+    "examples_cli_and_data": {
+      "kind": "header_only",
+      "testOnly": true,
+      "runtimeDeps": [],
+      "test": {
+        "tool": "python",
+        "args": [
+          "$moduledir/examples_test.py",
+          "--root",
+          "$root",
+          "--demo",
+          "${artifact:capi_demo}"
+        ],
+        "timeout": 180
+      }
+    },
+    "maintenance_program_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "maintenance_program_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_MAINTENANCE_BUNDLE": "\"$builddir/rulesforge-tests/maintenance/bundle.json\"",
+          "RF_MAINTENANCE_CONSERVATIVE_BUNDLE": "\"$builddir/rulesforge-tests/maintenance/bundle-conservative.json\""
+        }
+      },
+      "test": {
+        "timeout": 180,
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/rulesforge-tests/maintenance",
+          "$root/examples/maintenance/bundle.json.in",
+          "--asset",
+          "$root/examples/maintenance/maintenance.schema",
+          "--asset",
+          "$root/examples/maintenance/maintenance.rfl",
+          "--asset",
+          "$root/examples/maintenance/signal.toad",
+          "--asset",
+          "$root/examples/maintenance/decision.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:maintenance_math}",
+          "--maintenance",
+          "--run",
+          "${artifact:maintenance_program_test}"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux"
+          },
+          "public": {
+            "flags": [
+              "-pthread"
+            ],
+            "linkFlags": [
+              "-pthread"
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "windows"
+          },
+          "private": {
+            "defines": {
+              "RF_MAINTENANCE_PROVIDER_NAME": "\"rulesforge_toad.dll\"",
+              "RF_MAINTENANCE_PROVIDER_PATH": "\"$builddir/plugins/rulesforge_toad.dll\""
+            }
+          }
+        },
+        {
+          "when": {
+            "os": [
+              "linux",
+              "android"
+            ]
+          },
+          "private": {
+            "defines": {
+              "RF_MAINTENANCE_PROVIDER_NAME": "\"librulesforge_toad.so\"",
+              "RF_MAINTENANCE_PROVIDER_PATH": "\"$builddir/plugins/librulesforge_toad.so\""
+            }
+          }
+        },
+        {
+          "when": {
+            "os": "macos"
+          },
+          "private": {
+            "defines": {
+              "RF_MAINTENANCE_PROVIDER_NAME": "\"librulesforge_toad.dylib\"",
+              "RF_MAINTENANCE_PROVIDER_PATH": "\"$builddir/plugins/librulesforge_toad.dylib\""
+            }
+          }
+        }
+      ]
+    },
+    "maintenance_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/maintenance/bundle",
+          "$root/examples/maintenance/bundle.json.in",
+          "--asset",
+          "$root/examples/maintenance/maintenance.schema",
+          "--asset",
+          "$root/examples/maintenance/maintenance.rfl",
+          "--asset",
+          "$root/examples/maintenance/signal.toad",
+          "--asset",
+          "$root/examples/maintenance/decision.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:maintenance_math}",
+          "--maintenance",
+          "--run",
+          "${artifact:maintenance_demo}",
+          "$builddir/examples/maintenance/bundle/bundle.json"
+        ],
+        "timeout": 180,
+        "tool": "stage-bundle"
+      }
+    },
+    "toad_provider_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "toad_provider_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cmeta_ace",
+          "data_bind",
+          "tinytest"
+        ],
+        "includeDirs": [
+          "$root/core/include"
+        ]
+      },
+      "test": {
+        "timeout": 180
+      },
+      "runtimeDeps": [
+        "rulesforge_toad"
+      ],
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "private": {
+            "defines": {
+              "RF_TOAD_PROVIDER_PATH": "\"$builddir/plugins/rulesforge_toad.dll\""
+            }
+          }
+        },
+        {
+          "when": {
+            "os": [
+              "linux",
+              "android"
+            ]
+          },
+          "private": {
+            "defines": {
+              "RF_TOAD_PROVIDER_PATH": "\"$builddir/plugins/librulesforge_toad.so\""
+            }
+          }
+        },
+        {
+          "when": {
+            "os": "macos"
+          },
+          "private": {
+            "defines": {
+              "RF_TOAD_PROVIDER_PATH": "\"$builddir/plugins/librulesforge_toad.dylib\""
+            }
+          }
+        }
+      ]
+    },
+    "script_program_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "script_program_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_PROGRAM_TEST_DIR": "\"$builddir/rulesforge-tests/program-mutable\""
+        },
+        "includeDirs": [
+          "$root/core/include"
+        ]
+      },
+      "test": {
+        "timeout": 180,
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/rulesforge-tests/program-mutable",
+          "$moduledir/fixtures/program/bundle.json.in",
+          "--asset",
+          "$moduledir/fixtures/program/order.schema",
+          "--asset",
+          "$moduledir/fixtures/program/pricing.rfl",
+          "--asset",
+          "$moduledir/fixtures/program/pricing.toad",
+          "--asset",
+          "$moduledir/fixtures/program/tax.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--plugin",
+          "${artifact:rulesforge_quickjs}",
+          "--run",
+          "${artifact:script_program_test}"
+        ]
+      },
+      "variants": [
+        {
+          "when": {"os": "windows"},
+          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"rulesforge_quickjs.dll\""}}
+        },
+        {
+          "when": {"os": "linux"},
+          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"librulesforge_quickjs.so\""}}
+        },
+        {
+          "when": {"os": "macos"},
+          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"librulesforge_quickjs.dylib\""}}
+        },
+        {
+          "when": {"os": "android"},
+          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"librulesforge_quickjs.so\""}}
+        },
+        {
+          "when": {
+            "os": "linux"
+          },
+          "public": {
+            "flags": [
+              "-pthread"
+            ],
+            "linkFlags": [
+              "-pthread"
+            ]
+          }
+        }
+      ]
+    },
+    "script_program_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/rulesforge-tests/program-fixture",
+          "$moduledir/fixtures/program/bundle.json.in",
+          "--asset",
+          "$moduledir/fixtures/program/order.schema",
+          "--asset",
+          "$moduledir/fixtures/program/pricing.rfl",
+          "--asset",
+          "$moduledir/fixtures/program/pricing.toad",
+          "--asset",
+          "$moduledir/fixtures/program/tax.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:script_program_demo}",
+          "$builddir/rulesforge-tests/program-fixture/bundle.json",
+          "Order",
+          "{\"amount\":15,\"total\":0,\"done\":false}"
+        ],
+        "timeout": 180,
+        "tool": "stage-bundle"
+      }
+    },
+    "rulesforge_stream_worker_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/rulesforge-tests/worker-fixture",
+          "$moduledir/fixtures/program/bundle.json.in",
+          "--asset",
+          "$moduledir/fixtures/program/order.schema",
+          "--asset",
+          "$moduledir/fixtures/program/pricing.rfl",
+          "--asset",
+          "$moduledir/fixtures/program/pricing.toad",
+          "--asset",
+          "$moduledir/fixtures/program/tax.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "python",
+          "$moduledir/stream_worker_test.py",
+          "${artifact:rulesforge_stream_worker}",
+          "$builddir/rulesforge-tests/worker-fixture"
+        ],
+        "timeout": 30
+      }
+    },
+    "capi_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "capi_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge",
+          "tinytest",
+          "data_bind",
+          "salts"
+        ],
+        "includeDirs": [
+          "$root/core/include"
+        ]
+      },
+      "test": {
+        "timeout": 180
+      }
+    }
+  }
+}

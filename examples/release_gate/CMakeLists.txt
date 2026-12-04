@@ -1,1 +1,0 @@
-rulesforge_add_scenario(release_gate)

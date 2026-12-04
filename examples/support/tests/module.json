@@ -1,0 +1,24 @@
+{
+  "targets": {
+    "scenario_support_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "mock_api_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support",
+          "tinytest"
+        ]
+      },
+      "test": {
+        "timeout": 180,
+        "labels": [
+          "scenario"
+        ]
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-func assess(samples, spec) {
+function assess(samples, spec) {
     if (spec.upper <= spec.lower || spec.maxDispersion < 0) { throw "invalid quality specification"; };
     total = 0.0; count = 0.0; inSpec = true;
     for (value in samples.values) {

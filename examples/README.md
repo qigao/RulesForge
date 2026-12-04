@@ -3,15 +3,14 @@
 SDK application developers should start with the
 [RulesForge + Toad DLL client guide](../docs/DEVELOPMENT_GUIDE.md). The examples
 below are source-tree references; their support classes are not installed SDK
-targets. Downstream clients use `RulesForge::RulesForge` and the public C ABI.
+targets. Downstream clients use the `RulesForge` Slate target and the public C ABI.
 
 Run commands from the repository root after restoring the selected SDKs and
 loading their environment as described in the [root README](../README.md#upstream-dependency-versions).
-The introductory commands use the Windows LLVM-MinGW `native-release-user`
-preset. The seven-scenario section uses `llvm-mingw-x64-release-user` with
-`BUILD_TESTS=ON`.
+The commands use the `tests` preset. Direct executable paths below use the
+Windows LLVM-MinGW output directory.
 
-Runnable examples keep their source and CMake files in `payments/`,
+Runnable examples keep their source and Slate manifests in `payments/`,
 `script_program/`, `maintenance/`, `boiler_room/` and the seven domain directories
 listed below. Shared preprocessing lives in `tools/`, shared sample documents in
 `data/`, and the scenario mock host in `support/`. The older domain rule packs
@@ -20,12 +19,15 @@ retain their named directories below.
 ## Build and run
 
 ```powershell
-cmake --preset native-release-user
-cmake --build --preset native-release-user --parallel 3
-ctest --preset native-release-user -R '^(capi_demo_.*|script_program_demo\.example|maintenance_(program_test|demo\.example)|documented_examples_test\.engine|examples_cli_and_data)$' --output-on-failure
+slate build --preset tests
+slate test --preset tests --filter capi_demo_
+slate test --preset tests --filter script_program_demo.example
+slate test --preset tests --filter maintenance_
+slate test --preset tests --filter documented_examples_test
+slate test --preset tests --filter examples_cli_and_data
 ```
 
-The payments and Toad programs run through the existing CTest entries. The
+The payments and Toad programs run through the corresponding Slate tests. The
 rule-pack regression also compiles the documented domain rules and executes
 the modular Gold-customer pricing scenario. CLI regressions check invalid data,
 missing arrays/types and the scenario preprocessor.
@@ -54,9 +56,9 @@ missing arrays/types and the scenario preprocessor.
 ## Payments
 
 ```powershell
-./build/native-release-user/bin/capi_demo.exe -r examples/payments/payments.rfl -j examples/payments/payments_test_data.json -m testOrders:Order -q OrdersWithDiscount -b order -f quantity,unitPrice,finalPrice
-./build/native-release-user/bin/capi_demo.exe -r examples/payments/payments.rfl -c examples/payments/payments_test_data.csv -T Order -q OrdersWithDiscount -b order -f quantity,unitPrice,finalPrice
-./build/native-release-user/bin/capi_demo.exe -r examples/payments/payments.rfl -c examples/payments/payments_test_data.csv -T Order --validation warn --trace --memory -q OrdersWithDiscount -b order -f quantity,finalPrice
+./out/tests/windows-x64/llvm-mingw-x64/bin/capi_demo.exe -r examples/payments/payments.rfl -j examples/payments/payments_test_data.json -m testOrders:Order -q OrdersWithDiscount -b order -f quantity,unitPrice,finalPrice
+./out/tests/windows-x64/llvm-mingw-x64/bin/capi_demo.exe -r examples/payments/payments.rfl -c examples/payments/payments_test_data.csv -T Order -q OrdersWithDiscount -b order -f quantity,unitPrice,finalPrice
+./out/tests/windows-x64/llvm-mingw-x64/bin/capi_demo.exe -r examples/payments/payments.rfl -c examples/payments/payments_test_data.csv -T Order --validation warn --trace --memory -q OrdersWithDiscount -b order -f quantity,finalPrice
 ```
 
 RFL imports `payments.schema`; there is no separate CLI schema source. The
@@ -82,11 +84,11 @@ produces total 40 and marks the order done. Its CLI prints `fired=1`; the Progra
 regression separately checks the returned fact values.
 
 ```powershell
-ctest --preset native-release-user -R '^script_program_demo\.example$' -V
+slate test --preset tests --filter 'script_program_demo.example'
 ```
 
 The test build prepares the bundle, scripts, schema and native provider under
-`build/native-release-user/rulesforge/tests/program-fixture`. To create your own
+`out/tests/windows-x64/llvm-mingw-x64/rulesforge-tests/program-fixture`. To create your own
 deployment, follow the [Script Program guide](../docs/SCRIPT_PROGRAM.md).
 The executable accepts `<bundle.json> <fact-type> <fact-json>`.
 
@@ -98,7 +100,7 @@ maintenance decisions, forward chaining, transaction rollback and
 generation-isolated policy updates.
 
 ```powershell
-ctest --preset native-release-user -R '^maintenance_(program_test|demo\.example)$' -V
+slate test --preset tests --filter 'maintenance'
 ```
 
 ## Scenario preprocessing
@@ -123,7 +125,7 @@ python examples/tools/flatten_example_data.py travel examples/travel-booking/tra
 Run fraud detection after preprocessing:
 
 ```powershell
-./build/native-release-user/bin/fraud_stream_runner.exe examples/fraud-detection/fraud-detection.rfl build/fraud-flat.json
+./out/tests/windows-x64/llvm-mingw-x64/bin/fraud_stream_runner.exe examples/fraud-detection/fraud-detection.rfl build/fraud-flat.json
 ```
 
 The runner inserts transactions into `transaction-stream`, consolidates alerts
@@ -146,9 +148,8 @@ Run all seven domain demos, their formal regression tests and the shared mock AP
 tests through the existing preset:
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -L '^scenario$' -j 1 -V --no-tests=error
+slate build --preset tests
+slate test --preset tests --label scenario
 ```
 
 Each command must succeed before continuing. This label selects execution only;

@@ -25,8 +25,8 @@
 // --- Version Information ---
 #define RULEFORGE_VERSION_MAJOR 0
 #define RULEFORGE_VERSION_MINOR 1
-#define RULEFORGE_VERSION_PATCH 1
-#define RULEFORGE_VERSION_STRING "0.1.1"
+#define RULEFORGE_VERSION_PATCH 2
+#define RULEFORGE_VERSION_STRING "0.1.2"
 
 // --- Thread Safety ---
 // RulesForge thread safety guarantees:
@@ -213,7 +213,7 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_data_bind_object_destroy(
 
 // --- Script Program Management ---
 // bundle_path is a trusted UTF-8 JSON deployment path, borrowed until return.
-// create validates and publishes one complete rules/schema/Toad generation.
+// create validates and publishes one complete rules/schema/script generation.
 // Output handles are NULL on failure; successful outputs are caller-owned.
 // Program control operations (reload/close/destroy) must be caller-serialized.
 // create_session may overlap reload; it observes one complete generation.
@@ -282,7 +282,7 @@ ruleforge_continuous_config_init(ruleforge_continuous_config_t *config);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_session_create(
     ruleforge_knowledge_base_t kb, const ruleforge_continuous_config_t *config,
     ruleforge_continuous_session_t *out_session);
-// Pins the current Program generation, including its schema and Toad bindings.
+// Pins the current Program generation, including its schema and script bindings.
 // Uses the same config, output ownership, watermark and acknowledgement contracts.
 // Use and destroy the session and its DataBind streams on the creating thread.
 // Bundles with native modules are rejected because recovery can replay CALL.
@@ -292,6 +292,14 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_program_create_continuous_session
     ruleforge_continuous_session_t *out_session);
 RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_session_destroy(
     ruleforge_continuous_session_t session);
+
+// Checks that a named entry point accepts a schema-imported fact type.
+// Use on the session owner thread. Both names must be nonempty NUL-terminated
+// strings and are borrowed for the call. Returns RULES_FORGE_OK for a known
+// route or RULES_FORGE_ERROR_INVALID_ARGUMENT for an invalid session or route.
+// This check leaves events, the watermark, and outstanding batches untouched.
+RULES_FORGE_C_API ruleforge_status_t ruleforge_continuous_validate_route(
+    ruleforge_continuous_session_t session, const char *entry_point, const char *fact_type);
 
 // Commits an existing DataBindObject as one event. The session copies the
 // object's value; ownership remains with the caller. event_id and entry_point

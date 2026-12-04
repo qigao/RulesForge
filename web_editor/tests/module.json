@@ -1,0 +1,35 @@
+{
+  "targets": {
+    "web_editor_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "web_editor_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_web_editor_service",
+          "chttp_client",
+          "json_parser",
+          "tinytest"
+        ],
+        "defines": {"RF_WEB_EDITOR_WASM_DIR": "\"$builddir/web-editor-tests/wasm\""}
+      },
+      "test": {
+        "timeout": 180,
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/web-editor-tests/wasm",
+          "$moduledir/fixtures/wasm/bundle.json.in",
+          "--asset", "$moduledir/fixtures/wasm/pricing.rfl",
+          "--asset", "$moduledir/fixtures/wasm/pricing.js",
+          "--asset", "$moduledir/fixtures/wasm/pricing.wasm",
+          "--asset", "$root/rulesforge/tests/fixtures/program/order.schema",
+          "--plugin", "${artifact:rulesforge_quickjs}",
+          "--run", "${artifact:web_editor_test}"
+        ]
+      }
+    }
+  }
+}

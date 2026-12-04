@@ -13,21 +13,22 @@ permissions:
 concurrency:
   group: rulesforge-sdk-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
-env:
-  VCPKG_CACHE_VERSION: ${{ vars.VCPKG_CACHE_VERSION }}
-  SALTS_BASE_VERSION: ${{ vars.SALTS_BASE_VERSION }}
-  CMETA_VERSION: ${{ vars.CMETA_VERSION }}
-  SALTS_UTILS_VERSION: ${{ vars.SALTS_UTILS_VERSION }}
-  SALTS_CORE_VERSION: ${{ vars.SALTS_CORE_VERSION }}
-  # Exact release selected by .env.example; no unconfigured repository variable.
-  CHTTP_VERSION: '0.1.0'
 jobs:
   metadata:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
-      toad_version: ${{ steps.version.outputs.toad_version }}
+      SLATE_VERSION: ${{ steps.version.outputs.SLATE_VERSION }}
+      VCPKG_CACHE_VERSION: ${{ steps.version.outputs.VCPKG_CACHE_VERSION }}
+      SALTS_BASE_VERSION: ${{ steps.version.outputs.SALTS_BASE_VERSION }}
+      CMETA_VERSION: ${{ steps.version.outputs.CMETA_VERSION }}
+      SALTS_UTILS_VERSION: ${{ steps.version.outputs.SALTS_UTILS_VERSION }}
+      SALTS_CORE_VERSION: ${{ steps.version.outputs.SALTS_CORE_VERSION }}
+      CHTTP_VERSION: ${{ steps.version.outputs.CHTTP_VERSION }}
+      TURBODB_VERSION: ${{ steps.version.outputs.TURBODB_VERSION }}
+      TURBOWASM_VERSION: ${{ steps.version.outputs.TURBOWASM_VERSION }}
+      TOAD_VERSION: ${{ steps.version.outputs.TOAD_VERSION }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,20 +36,22 @@ jobs:
           persist-credentials: false
       - name: Check SDK restore syntax
         shell: bash
-        run: python3 -c 'from pathlib import Path; p = Path("cmake/ci/restore-native-sdks.py"); compile(p.read_text(encoding="utf-8"), str(p), "exec")'
+        run: python3 -c 'from pathlib import Path; p = Path("slates/scripts/restore-native-sdks.py"); compile(p.read_text(encoding="utf-8"), str(p), "exec")'
       - id: version
         shell: bash
         run: |
           set -euo pipefail
-          toad_version="$(awk -F= '$1 == "TOAD_VERSION" { print $2 }' .env.example)"
-          [[ "$toad_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "toad_version=$toad_version" >> "$GITHUB_OUTPUT"
+          for key in SLATE_VERSION VCPKG_CACHE_VERSION SALTS_BASE_VERSION CMETA_VERSION SALTS_UTILS_VERSION SALTS_CORE_VERSION CHTTP_VERSION TURBODB_VERSION TURBOWASM_VERSION TOAD_VERSION; do
+            value="$(awk -F= -v key="$key" '$1 == key { print $2 }' .env.example)"
+            [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "$key=$value" >> "$GITHUB_OUTPUT"
+          done
 
-          version="$(awk '/^[[:space:]]*VERSION [0-9]/{print $2; exit}' CMakeLists.txt)"
+          version="$(python3 -c 'import json; print(json.load(open("slate.json", encoding="utf-8"))["version"])')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           vcpkg_version="$(python3 -c 'import json; print(json.load(open("vcpkg.json", encoding="utf-8"))["version-semver"])')"
           if [[ "$vcpkg_version" != "$version" ]]; then
-            echo "release version mismatch: CMake=$version vcpkg=$vcpkg_version" >&2
+            echo "release version mismatch: Slate=$version vcpkg=$vcpkg_version" >&2
             exit 1
           fi
 
@@ -58,13 +61,13 @@ jobs:
           header_string="$(awk '/^#define RULEFORGE_VERSION_STRING / {gsub(/"/, "", $3); print $3; exit}' rulesforge/include/rules_forge.h)"
           header_version="$header_major.$header_minor.$header_patch"
           if [[ "$header_version" != "$version" || "$header_string" != "$version" ]]; then
-            echo "release version mismatch: CMake=$version public-header=$header_version public-header-string=$header_string" >&2
+            echo "release version mismatch: Slate=$version public-header=$header_version public-header-string=$header_string" >&2
             exit 1
           fi
 
           nuget_version="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("packaging/nuget/RulesForge.Native.csproj").find(".//PackageVersion").text)')"
           if [[ "$nuget_version" != "$version" ]]; then
-            echo "release version mismatch: CMake=$version NuGet=$nuget_version" >&2
+            echo "release version mismatch: Slate=$version NuGet=$nuget_version" >&2
             exit 1
           fi
 
@@ -87,10 +90,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: windows-latest, rid: windows-x64, profile: windows-llvm-mingw-x64, preset: ci-llvm-mingw-x64-release-user, triplet: qigao-x64-windows-llvm-mingw, host: windows-x64, native: true}
-          - {runner: ubuntu-24.04, rid: linux-x64, profile: linux-clang-x64, preset: ci-llvm-native-release-user, triplet: x64-linux, host: linux-x64, native: true}
-          - {runner: macos-15, rid: macos-arm64, profile: macos-clang-arm64, preset: ci-llvm-native-release-user, triplet: arm64-osx, host: macos-arm64, native: true}
-          - {runner: ubuntu-24.04, rid: android-arm64-v8a, profile: android-arm64, preset: ci-android-arm64-release-user, triplet: arm64-android, host: linux-x64, native: false}
+          - {runner: windows-latest, rid: windows-x64, profile: windows-llvm-mingw-x64, platform: windows-x64, compiler: llvm-mingw, triplet: qigao-x64-windows-llvm-mingw, host: windows-x64, native: true}
+          - {runner: ubuntu-24.04, rid: linux-x64, profile: linux-clang-x64, platform: linux-x64, compiler: clang, triplet: x64-linux, host: linux-x64, native: true}
+          - {runner: macos-15, rid: macos-arm64, profile: macos-clang-arm64, platform: macos-arm64, compiler: clang, triplet: arm64-osx, host: macos-arm64, native: true}
+          - {runner: ubuntu-24.04, rid: android-arm64-v8a, profile: android-arm64, platform: android-arm64, compiler: clang, triplet: arm64-android, host: linux-x64, native: false}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -100,9 +103,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       VCPKG_CACHE_REPOSITORY_ROOT: ${{ github.workspace }}/build/infrastructure
-      LLVM_NATIVE_TARGET_TRIPLET: ${{ matrix.triplet }}
-      TOAD_VERSION: ${{ needs.metadata.outputs.toad_version }}
-      PRESET: ${{ matrix.preset }}
+      SLATE_VERSION: ${{ needs.metadata.outputs.SLATE_VERSION }}
+      VCPKG_CACHE_VERSION: ${{ needs.metadata.outputs.VCPKG_CACHE_VERSION }}
+      SALTS_BASE_VERSION: ${{ needs.metadata.outputs.SALTS_BASE_VERSION }}
+      CMETA_VERSION: ${{ needs.metadata.outputs.CMETA_VERSION }}
+      SALTS_UTILS_VERSION: ${{ needs.metadata.outputs.SALTS_UTILS_VERSION }}
+      SALTS_CORE_VERSION: ${{ needs.metadata.outputs.SALTS_CORE_VERSION }}
+      CHTTP_VERSION: ${{ needs.metadata.outputs.CHTTP_VERSION }}
+      TURBODB_VERSION: ${{ needs.metadata.outputs.TURBODB_VERSION }}
+      TURBOWASM_VERSION: ${{ needs.metadata.outputs.TURBOWASM_VERSION }}
+      TOAD_VERSION: ${{ needs.metadata.outputs.TOAD_VERSION }}
+      SLATE_PLATFORM: ${{ matrix.platform }}
+      SLATE_COMPILER: ${{ matrix.compiler }}
+      BUILD_DIR: build/${{ matrix.profile }}
       RID: ${{ matrix.rid }}
       SDK_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
@@ -125,13 +138,14 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang ninja-build pkg-config
+          sudo apt-get install -y --no-install-recommends clang llvm lld ninja-build pkg-config
       - name: Install macOS build tools
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
           brew install ninja pkgconf llvm@18
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
       - name: Install Windows build tools
         if: runner.os == 'Windows'
         run: |
@@ -147,49 +161,63 @@ jobs:
         run: |
           $root = $env:COMPILER_ROOT.Replace('\', '/')
           "LLVM_MINGW_ROOT=$root" >> $env:GITHUB_ENV
-      - uses: ./build/infrastructure/.github/actions/setup-llvm-native
-        if: matrix.native && runner.os != 'Windows'
       - name: Select Android NDK
         if: '!matrix.native'
         run: |
           if (!$env:ANDROID_NDK_HOME) { throw 'ANDROID_NDK_HOME is required' }
-          Get-Content (Join-Path $env:ANDROID_NDK_HOME 'source.properties')
+          "ANDROID_NDK_TOOLCHAIN_DIR=$env:ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64" >> $env:GITHUB_ENV
+      - name: Install pinned Slate CLI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "v$env:SLATE_VERSION"
+          $extension = if ($IsWindows) { 'zip' } else { 'tar.gz' }
+          $name = "slate-$env:SLATE_VERSION-${{ matrix.host }}"
+          $asset = "$name.$extension"
+          $release = gh api "repos/qigao/slates-build/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = $release.assets | Where-Object name -eq $asset
+          gh release download $tag -R qigao/slates-build --pattern $asset --dir build/tools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = "build/tools/$asset"
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("sha256:$hash" -ne $metadata.digest -or (Get-Item -LiteralPath $archive).Length -ne $metadata.size) {
+            throw "Release asset size/digest mismatch: $asset"
+          }
+          tar -xf $archive -C build/tools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Resolve-Path "build/tools/$name/bin").Path >> $env:GITHUB_PATH
       - name: Restore exact published SDKs and generator tools
         run: |
-          ./cmake/ci/restore-native-sdks.ps1 -Rid '${{ matrix.rid }}' -HostRid '${{ matrix.host }}' -Profile '${{ matrix.profile }}'
+          ./slates/scripts/restore-native-sdks.ps1 -Rid '${{ matrix.rid }}' -HostRid '${{ matrix.host }}' -Profile '${{ matrix.profile }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "SALTS_CI_VCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLED_DIR" >> $env:GITHUB_ENV
-      - name: Configure the complete build graph
+      - name: Build the complete Slate graph
         run: |
-          $configure = @('--fresh', '--preset', $env:PRESET)
-          if ('${{ matrix.native }}' -eq 'false') {
-            $configure += @(
-              "-DSaltsUtils_IDLC_EXECUTABLE:FILEPATH=$env:SALTS_UTILS_HOST_ROOT/bin/salts-idlc",
-              "-DSaltsUtils_IDLC_HOST_SALTS_BASE_ROOT:PATH=$env:SALTS_BASE_HOST_ROOT",
-              "-DSaltsUtils_IDLC_HOST_CMETA_ROOT:PATH=$env:CMETA_HOST_ROOT")
-          }
-          cmake @configure
+          $preset = if ('${{ matrix.native }}' -eq 'true') { 'tests' } else { 'release' }
+          slate build --preset $preset --platform $env:SLATE_PLATFORM --compiler $env:SLATE_COMPILER --build-dir $env:BUILD_DIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build the complete graph
-        run: |
-          cmake --build --preset $env:PRESET --parallel 3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run the complete formal CTest suite
+      - name: Run the complete formal Slate test suite
         if: matrix.native
         run: |
-          ctest --preset $env:PRESET --no-tests=error --output-on-failure --timeout 180 --output-junit "build/$env:PRESET/ctest.xml"
+          if ($IsWindows) {
+            $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
+            $env:Path = "$llvm;$env:Path"
+          }
+          slate test --preset tests --platform $env:SLATE_PLATFORM --compiler $env:SLATE_COMPILER --build-dir $env:BUILD_DIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install and archive the SDK
         run: |
-          cmake --build --preset "install-$env:PRESET"
+          $preset = if ('${{ matrix.native }}' -eq 'true') { 'tests' } else { 'release' }
+          $prefix = "$env:BUILD_DIR/stage"
+          slate install --preset $preset --platform $env:SLATE_PLATFORM --compiler $env:SLATE_COMPILER --build-dir $env:BUILD_DIR `
+            --target RulesForge --target rulesforge_toad --target rulesforge_quickjs --target rulesforge_stream_worker --components runtime,dev --prefix $prefix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $prefix = "build/$env:PRESET/stage"
           @{schema=1; version=$env:SDK_VERSION; commit='${{ github.event.pull_request.head.sha || github.sha }}';
             rid=$env:RID; profile='${{ matrix.profile }}'; producer_run=$env:GITHUB_RUN_ID;
             native_tests='${{ matrix.native }}';
             dependencies=@{vcpkg_cache=$env:VCPKG_CACHE_VERSION; SaltsBase=$env:SALTS_BASE_VERSION;
               CMeta=$env:CMETA_VERSION; SaltsUtils=$env:SALTS_UTILS_VERSION;
-              CNet=$env:SALTS_CORE_VERSION; Toad=$env:TOAD_VERSION}} |
+              CNet=$env:SALTS_CORE_VERSION; Toad=$env:TOAD_VERSION; CHttp=$env:CHTTP_VERSION;
+              TurboDB=$env:TURBODB_VERSION; TurboWasm=$env:TURBOWASM_VERSION; Slate=$env:SLATE_VERSION}} |
             ConvertTo-Json -Depth 5 | Set-Content "$prefix/rulesforge-sdk-manifest.json" -Encoding utf8
           New-Item -ItemType Directory -Path "stage/$env:RID", dist -Force | Out-Null
           Copy-Item -Path "$prefix/*" -Destination "stage/$env:RID" -Recurse
@@ -199,7 +227,7 @@ jobs:
         if: '!matrix.native'
         run: |
           $readelf = Join-Path $env:ANDROID_NDK_HOME 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf'
-          $libraries = Get-ChildItem "build/$env:PRESET/stage" -Recurse -Filter '*.so'
+          $libraries = Get-ChildItem "$env:BUILD_DIR/stage" -Recurse -Filter '*.so'
           if (!$libraries) { throw 'Android SDK contains no shared ELF libraries' }
           foreach ($library in $libraries) {
             $headers = & $readelf --program-headers --wide $library.FullName
@@ -222,10 +250,9 @@ jobs:
         with:
           name: rulesforge-diagnostics-${{ matrix.profile }}
           path: |
-            build/${{ matrix.preset }}/ctest.xml
-            build/${{ matrix.preset }}/CMakeCache.txt
-            build/${{ matrix.preset }}/Testing/Temporary
-            build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
+            build/${{ matrix.profile }}/build.ninja
+            build/${{ matrix.profile }}/toolchains.json
+            build/${{ matrix.profile }}/compile_commands.json
           if-no-files-found: warn
   pack:
     needs: [metadata, build]
@@ -255,7 +282,8 @@ jobs:
           done
           for rid in windows-x64 linux-x64 macos-arm64 android-arm64-v8a; do
             test -f "package/sdk/$rid/include/rules_forge.h"
-            test -f "package/sdk/$rid/lib/cmake/RulesForge/RulesForgeTargets.cmake"
+            test -f "package/sdk/$rid/share/slate/RulesForge/pkg.json"
+            test -f "package/sdk/$rid/rulesforge-sdk-manifest.json"
           done
           dotnet pack packaging/nuget/RulesForge.Native.csproj --configuration Release --output dist \
             "-p:PackageVersion=$SDK_VERSION" "-p:PackageRoot=$GITHUB_WORKSPACE/package"

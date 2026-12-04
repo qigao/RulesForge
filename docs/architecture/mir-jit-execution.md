@@ -51,6 +51,24 @@
 
 ---
 
+## 浏览器 RHS 预编译
+
+`rhs_wasm_compile` 对已部署的 Program bundle 执行原生 RFL 前端和签名校验，在
+`MIR_finish_module` 后将 RHS 控制流生成 C。固定规则包在构建机上由 Clang 和 `wasm-ld`
+链接，浏览器实例化产出的 Wasm。RHS 使用四个固定宽度的执行槽，生成器按字段映射槽号，
+浏览器宿主收到请求类型和索引两个 `i32`。构建示例见 [Script Programs](../SCRIPT_PROGRAM.md#browser-rhs-preview)。
+
+锁定的上游 `mir2c` 缺少 RHS 继续执行所需的 `MIR_SWITCH`。专用生成器处理实际 RHS
+指令，遇到新指令或存储布局即报错。RHS 前端与 MIR 降低继续共享。原生构建继续将同一
+模块交给 `MIR_gen`，浏览器产物通过独立的显式构建命令发布。回退部署时使用原生 SDK
+执行同一 bundle。 [锁定版本的 `mir2c` 实现](https://github.com/vnmakarov/mir/blob/477d820e7b3054980ea1b936ecb2945c0e6465e8/mir2c/mir2c.c)
+
+每次执行的帧由 Wasm 函数持有，返回时失效。每个实例允许一个同步调用，JS 独立持有
+宿主请求处理器、参数、结果和待提交状态。回调错误通过失败状态退出 Wasm，桥接层重新
+抛出原始错误。浏览器示例将 `UPDATE` 结果暂存在 JS 中，成功返回后由调用方发布。
+完整运行时移植仍需 `wasm32` 的 SaltsBase、CMeta 和 SaltsUtils，以及按目标布局生成
+标量和 RETE 的 MIR。届时 `RhsExecutor` 可继续拥有会话事实事务。
+
 ## 2. 总体目标架构
 
 ```mermaid
@@ -86,7 +104,7 @@ flowchart LR
    - 从 [script_catalog.cpp](../../core/src/script/script_catalog.cpp) 的 `kBundleSchema` 与解析逻辑中删除 `mode` 字段，删除 [script_types.h](../../core/include/script/script_types.h) 的 `rf_script_limits::mode`。
    - [provider.cpp](../../rulesforge/toad/provider.cpp#L104) 固定写入 `options.mode = TOAD_SCRIPT_EXEC_JIT`；编译/实例化失败直接向上传播诊断，禁止回退到 `TOAD_SCRIPT_EXEC_INTERPRETER`。
 2. **统一部署包与测试资产**：
-   - [Scenario.cmake](../../examples/support/Scenario.cmake) 取消 `foreach(mode interpreter jit)` 双包生成，每个场景仅生成唯一 `bundle.json`。
+   - 历史的场景构建 helper 取消 `foreach(mode interpreter jit)` 双包生成，每个场景仅生成唯一 `bundle.json`。
    - 同步更新 7 个场景测试与 CMake、`boiler_room`、`maintenance`、`script_program`、`toad_provider_test` 及全部文档（[SCRIPT_PROGRAM.md](../SCRIPT_PROGRAM.md)、[SCENARIOS.md](../SCENARIOS.md)、[USER_GUIDE.md](../USER_GUIDE.md)、[DEVELOPMENT_GUIDE.md](../DEVELOPMENT_GUIDE.md)、[DEPLOYMENT.md](../DEPLOYMENT.md)）。
 
 #### 风险与前置验证
@@ -99,7 +117,7 @@ flowchart LR
 ### Layer 2：RHS 控制流与动作计划编译为 MIR-JIT 原生函数
 
 #### 设计方案
-1. **依赖归属**：在 [core/CMakeLists.txt](../../core/CMakeLists.txt) 为 `engine` 增加 `PRIVATE MIR::MIR`（复用已有共享 vcpkg-cache 的 `mir-jit` 包，不引入新依赖）。
+1. **依赖归属**：在 当时的引擎构建配置 为 `engine` 增加 `PRIVATE MIR::MIR`（复用已有共享 vcpkg-cache 的 `mir-jit` 包，不引入新依赖）。
 2. **编译单元**：将 `RhsBackendPlan` 从“持有 `CompiledAction` 指针的校验表”升级为 **KB 级单一 `MIR_context_t` 编译器**：
    - 一个 `RhsBackendPlan` 拥有一个 `MirContextOwner`（加载阶段独占编译与 `MIR_gen`，编译完成后冻结为只读函数表；销毁 `KnowledgeBase` 时释放）。
    - 每条含非空 RHS 的规则编译为 1 个原生入口函数 `int64_t rhs_rule_<idx>(RhsMirFrame* frame)`。

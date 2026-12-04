@@ -1,6 +1,6 @@
 // Record state plus checked conversion retains integer identity at ABI boundaries.
 // Physical state and operator acknowledgement are independent.
-func advance_alert(tick, valid, bad, recovered, phase, since, occurrence, revision, acknowledged, raiseMs, clearMs) {
+function advance_alert(tick, valid, bad, recovered, phase, since, occurrence, revision, acknowledged, raiseMs, clearMs) {
     state = map {phase:phase, since:since, occurrence:occurrence, revision:revision,
         acknowledged:acknowledged, notify:0};
     if (!valid) {
@@ -33,7 +33,7 @@ func advance_alert(tick, valid, bad, recovered, phase, since, occurrence, revisi
 };
 export("advance_alert");
 
-func acknowledge(phase, occurrence, revision, acknowledged, expectedOccurrence, expectedRevision) {
+function acknowledge(phase, occurrence, revision, acknowledged, expectedOccurrence, expectedRevision) {
     state = map {accepted:false, acknowledged:acknowledged, revision:revision, notify:0};
     if (occurrence == expectedOccurrence && revision == expectedRevision && (phase == 2 || phase == 3)) {
         state.accepted = true;

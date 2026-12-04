@@ -156,6 +156,17 @@ void execute(ruleforge_continuous_session_t session, std::FILE *out, std::string
   ruleforge_continuous_result_t raw = nullptr;
   ruleforge_status_t status;
   switch (command) {
+  case 'V': {
+    auto entry_point = read_name(request);
+    auto fact_type = read_name(request);
+    require_empty(request);
+    status = ruleforge_continuous_validate_route(session, entry_point.c_str(), fact_type.c_str());
+    if (status == RULES_FORGE_OK)
+      write_frame(out, "K");
+    else
+      write_error(out, status);
+    return;
+  }
   case 'P': {
     auto time = std::bit_cast<std::int64_t>(decode<std::uint64_t>(request));
     auto event_id = read_name(request);

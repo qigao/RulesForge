@@ -1,0 +1,63 @@
+{
+  "targets": {
+    "rhs_wasm_compile": {
+      "kind": "executable",
+      "sources": {
+        "files": ["rhs_wasm_compile.cpp"]
+      },
+      "private": {
+        "deps": ["engine"],
+        "includeDirs": ["../src"]
+      }
+    },
+    "drills_engine": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "drills_engine.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "engine"
+        ]
+      },
+      "preTasks": [
+        {
+          "name": "drills_data_0",
+          "builtin": "copy_if_different",
+          "inputs": [
+            "$moduledir/valid_rules.rfl"
+          ],
+          "outputs": [
+            "$builddir/bin/valid_rules.rfl"
+          ]
+        },
+        {
+          "name": "drills_data_1",
+          "builtin": "copy_if_different",
+          "inputs": [
+            "$moduledir/invalid_rules.rfl"
+          ],
+          "outputs": [
+            "$builddir/bin/invalid_rules.rfl"
+          ]
+        }
+      ]
+    },
+    "fraud_stream_runner": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "fraud_stream_runner.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "engine",
+          "json_parser"
+        ]
+      }
+    }
+  }
+}

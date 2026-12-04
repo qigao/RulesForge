@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -14,6 +15,7 @@ struct ParsedRule;
 namespace rulesforge {
 
 class ExpressionDescriptor;
+inline constexpr std::size_t kRhsMaxNestingDepth = 64;
 
 enum class RhsMirStatus : int64_t {
     Done = 0,
@@ -81,9 +83,14 @@ public:
     RhsCompiledCommandProgram const* command_program_for_rule(std::size_t rule_index) const;
 
 private:
+    friend uint64_t write_rhs_wasm_c(std::ostream&, std::vector<ParsedRule> const&);
+
     struct MirState;
+    struct WasmOutput;
 
     RhsBackendPlan();
+    static std::unique_ptr<RhsBackendPlan> compile_impl(std::vector<ParsedRule> const& rules,
+                                                       WasmOutput* wasm);
 
     // mir_state_ must outlive command_programs_ (members destroy in reverse order).
     std::unique_ptr<MirState> mir_state_;

@@ -33,14 +33,14 @@ suite("Typed script value diagnostics") {
                       "Field reading: Field heatKw: Script value does not match its schema");
   }
   it("identifies the nested returned field without accepting an integer as a double") {
-    toad_script_value_view_t integer{};
-    integer.kind = TOAD_SCRIPT_VALUE_INT64;
+    rf_script_value_view integer{};
+    integer.kind = RF_SCRIPT_VALUE_INT64;
     integer.as.integer = 42;
-    toad_script_record_entry_view_t inner{{"heatKw", 6}, integer};
-    toad_script_value_view_t record{};
-    record.kind = TOAD_SCRIPT_VALUE_RECORD;
+    rf_script_record_entry_view inner{{"heatKw", 6}, integer};
+    rf_script_value_view record{};
+    record.kind = RF_SCRIPT_VALUE_RECORD;
     record.as.record = {&inner, 1};
-    toad_script_record_entry_view_t outer{{"reading", 7}, record};
+    rf_script_record_entry_view outer{{"reading", 7}, record};
     record.as.record = {&outer, 1};
     ScriptValues values(limits());
     check_throws_with(values.copy(record, record_shape()),

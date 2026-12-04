@@ -1,0 +1,20 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "energy_dispatch_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "main.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support"
+        ]
+      }
+    }
+  }
+}

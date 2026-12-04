@@ -1,5 +1,0 @@
-set(CMAKE_COLOR_DIAGNOSTICS ON)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set_property(GLOBAL PROPERTY USE_FOLDERS ON)
-option(BUILD_TESTS "Build the formal test suites" ON)
-option(BUILD_BENCHMARK "Build the benchmarks" OFF)

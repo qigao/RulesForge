@@ -65,6 +65,11 @@ EventEnvelope ContinuousSession::clone_envelope(EventEnvelope const& event) {
   return copy;
 }
 
+void ContinuousSession::validate_route(std::string const& entry_point,
+                                       std::string const& fact_type) const {
+  session_->validate_entry_point_route(entry_point, fact_type);
+}
+
 void ContinuousSession::validate_events(std::span<EventEnvelope const> events) {
   if (!is_consistent()) throw std::runtime_error("Continuous session is inconsistent");
   if (events.empty() || events.size() > config_.max_input_batch_size) {
@@ -112,7 +117,7 @@ void ContinuousSession::validate_events(std::span<EventEnvelope const> events) {
         throw std::invalid_argument("Event time exceeds configured watermark lead");
       }
     }
-    session_->validate_entry_point_route(event.entry_point, event.fact->type);
+    validate_route(event.entry_point, event.fact->type);
   }
 }
 

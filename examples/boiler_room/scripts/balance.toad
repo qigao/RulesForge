@@ -1,4 +1,4 @@
-func calculate(sample) {
+function calculate(sample) {
     gap = 0.0; deficit = 0.0; demand = 0.0;
     if (sample.heatValid) {
         gap = boiler_balance_pct(sample.heatA + sample.heatB, sample.headerKw);
