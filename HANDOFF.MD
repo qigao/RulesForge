@@ -1091,4 +1091,7 @@
   `ColumnType` 声明遇到未定义的 `uint8_t`。该头文件现在直接引用 `<cstdint>`。
 - **HIGH／事实** GitHub macOS 构建使用系统 `/usr/bin/ar`，它拒绝 Slate
   `_archive` 传入的响应文件。macOS Slate 工具链显式选择发布流程已安装的 `llvm-ar`。
-  两处初始失败见 [CI 47313191939](https://github.com/qigao/RulesForge/actions/runs/47313191939)。
+- **MED／事实** 同一次 Windows CI 的草稿试跑在测试客户端的五秒期限触发超时，
+  后续试跑成功。测试请求还需等待会话准备和 HTTP 响应，客户端 POST 期限改为
+  15 秒，覆盖五秒 Wasm 编译预算以及请求处理。
+  [CI 47313191939](https://github.com/qigao/RulesForge/actions/runs/47313191939)

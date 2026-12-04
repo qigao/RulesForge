@@ -100,7 +100,8 @@ ClientReply http_post_json(HttpClientGuard& guard,
     opts.header_count = 1u;
     opts.body = json_body.data();
     opts.body_size = json_body.size();
-    opts.timeout_ms = 5000u;
+    // Leave time for request processing around the five-second Wasm compiler budget.
+    opts.timeout_ms = 15000u;
     opts.protocol = CHTTP_HTTP_1_1;
 
     chttp_response resp{};
