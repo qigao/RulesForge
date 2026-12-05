@@ -32,3 +32,4 @@ CMETA_INTERFACE(rf_script_service, RF_SCRIPT_METHODS);
 CMETA_OBJECT_INTERFACE_ADAPTER(rf_script_service);
 
 #define RF_SCRIPT_PROVIDER_EXPORT "rulesforge.script.provider"
+#define RF_TOAD_PLUGIN_ID "rulesforge.toad"

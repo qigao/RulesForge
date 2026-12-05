@@ -31,8 +31,8 @@ The SDK restore selects the release set declared in `.env.example`.
 | vcpkg-cache | [0.1.9](https://github.com/qigao/vcpkg-cache/releases/tag/v0.1.9) |
 
 SaltsBase supplies system services and parsers. CMeta provides reflection,
-CSTL and ACE. SaltsUtils supplies DataBind and QuickJS bindings. CHttp serves
-the HTTP API over SaltsCNet. ToadScript and QuickJS execute bound `CALL`
+CSTL and ACE. SaltsUtils supplies DataBind. CHttp serves
+the HTTP API over SaltsCNet. ToadScript executes bound `CALL`
 computations. TurboWasm executes compiled RHS modules in the HTTP host, and
 its published SDK requires the selected TurboDB release.
 
@@ -48,9 +48,12 @@ Lemon and re2c use the versioned host-tool packages from that release.
 
 Restore selects versioned destinations and exports verified roots in the
 current shell. `build/native-sdk-environment.json` records the roots for IDE
-sessions and cross-build host tools. Slate reads declared settings from
-`.env`, with process values taking precedence. CI reads the release selectors
-from the checkout's `.env.example`, so each branch qualifies its own SDK set.
+sessions and cross-build host tools. With `restore-native-sdks.ps1 -Local`,
+entries in `.env` override matching process values for the supported restore
+settings. Settings omitted from `.env` retain their existing process values.
+Slate itself gives process values precedence for declared build settings.
+CI reads the release selectors from the checkout's `.env.example`, so each
+branch qualifies its own SDK set.
 
 The current SDKs publish Slate metadata and use DataBind ABI 15. Upgrade
 applications together with the public header, native SDK, providers, and
@@ -216,7 +219,8 @@ slate doctor --preset tests
 slate build --preset tests
 slate test --preset tests
 slate install --preset tests --target RulesForge --target rulesforge_toad `
-  --target rulesforge_quickjs --target rulesforge_stream_worker --components runtime,dev --prefix build/stage
+  --target rulesforge_stream_worker --components runtime,dev --prefix build/stage
+slate exec check-installed-sdk -- build/stage --platform windows-x64
 ```
 
 CI uses the same restore entry for Windows LLVM-MinGW x64, Linux Clang x64,

@@ -1,6 +1,6 @@
 # Script Programs
 
-A Program binds an immutable RFL/schema snapshot to named script exports. RETE
+A Program binds an immutable RFL/schema snapshot to named ToadScript exports. RETE
 selects the activation, a `call` command computes a value, and ordinary RHS
 commands update session facts. The host continues to own external I/O.
 
@@ -35,9 +35,10 @@ and `undefined` after handling a command or scope change. A thrown error stops
 the rule and is rethrown to the caller. [WebAssembly JS API](https://www.w3.org/TR/wasm-js-api-2/)
 
 The preview takes a matched `Order` and returns an updated copy with `total` set
-to `40`. The JavaScript example owns values and the pending update. RETE matching,
-scalar expression evaluation and RulesForge working-memory transactions are
-available through the native runtime. [RHS compilation design](architecture/mir-jit-execution.md#浏览器-rhs-预编译)
+to `40`. JavaScript owns browser host callbacks, values and the pending update.
+RulesForge Program scripts use ToadScript. Toad 0.1.6 publishes a separate numeric AOT
+Wasm example. The native RulesForge HTTP host runs ToadScript through the installed
+provider. [RHS compilation design](architecture/mir-jit-execution.md#浏览器-rhs-预编译) · [Toad browser Wasm supplement](https://github.com/qigao/ToadScript/releases/tag/v0.1.6)
 
 ## Deployment
 
@@ -45,15 +46,15 @@ Use the same exact SDK restoration entry as the rest of RulesForge, selecting
 Toad 0.1.6 through `TOAD_VERSION` and its qualified `TOAD_ROOT`. Base, CMeta,
 Utils, CNet, CHttp and cache versions must match the Toad manifest. Slate imports the published SDK metadata. Windows uses `toad_script.dll`.
 
-Install the selected `rulesforge_toad` or `rulesforge_quickjs` target with Slate. A deployment
+Install the `rulesforge_toad` target with Slate. A deployment
 directory contains its provider DLL/so/dylib, the JSON bundle, RFL, signature
 schema and scripts. Referenced paths must resolve inside that directory,
 including symlinks; duplicate binding/module names and unknown JSON fields fail.
 RFL schema imports are relative to the rule file and resolve within the same
 deployment directory.
-The provider path selects the runtime and stays fixed for a Program's lifetime.
-Create a new Program to change runtime. Script reload updates source bundles.
-Deploy the host library and its providers from the same RulesForge build.
+The provider path names the ToadScript plugin and stays fixed for a Program's lifetime.
+Script reload updates source bundles. Deploy the host library and the ToadScript provider
+from the same RulesForge build.
 
 Toad is an external runtime dependency alongside Base and Utils, with its own
 LICENSE/NOTICE/THIRD_PARTY_NOTICES. The restore entry configures native runtime
@@ -94,30 +95,6 @@ Toad CALL exports execute through the released Toad MIR-JIT backend
 instance and does not retain script globals between calls. There is no bundle
 `mode` switch or interpreter fallback. Core RFL scalar expressions and RHS
 control flow compile to their own MIR-JIT programs and retain RFL semantics.
-
-### QuickJS
-
-Set `provider` to `rulesforge_quickjs.dll` on Windows, `librulesforge_quickjs.so`
-on Linux or Android, or `librulesforge_quickjs.dylib` on macOS. Keep the existing
-RFL rule, signature schema and binding names. Point each module `path` at a
-JavaScript file with a named ES module export whose function arity matches the
-binding. For the double-to-`Price` signature above, `pricing.js` can contain:
-
-```js
-export function calculate(amount) {
-    return { total: amount + 5 };
-}
-```
-
-QuickJS uses the published SaltsUtils binding. `int64` values cross as `BigInt`
-and floating-point values as `Number`. Arrays and plain records are copied
-within the Program's value limits. Every call gets a fresh runtime with the
-configured memory and stack limits. Its interrupt budget is the smaller of
-`steps` and `loops`, measured in QuickJS interrupt polls. The `recursion` limit
-counts Toad frames in the Toad backend. QuickJS uses `stack_bytes` for depth.
-This provider accepts synchronous stateful sessions with self-contained ES
-modules. Imports, native modules, asynchronous jobs, promise results and continuous replay are
-rejected. [QuickJS embedding contract](https://quickjs-ng.github.io/quickjs/developer-guide/intro/)
 
 ### Program limits
 

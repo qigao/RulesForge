@@ -230,29 +230,11 @@
           "$moduledir/fixtures/program/tax.toad",
           "--plugin",
           "${artifact:rulesforge_toad}",
-          "--plugin",
-          "${artifact:rulesforge_quickjs}",
           "--run",
           "${artifact:script_program_test}"
         ]
       },
       "variants": [
-        {
-          "when": {"os": "windows"},
-          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"rulesforge_quickjs.dll\""}}
-        },
-        {
-          "when": {"os": "linux"},
-          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"librulesforge_quickjs.so\""}}
-        },
-        {
-          "when": {"os": "macos"},
-          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"librulesforge_quickjs.dylib\""}}
-        },
-        {
-          "when": {"os": "android"},
-          "private": {"defines": {"RF_QUICKJS_PROVIDER_NAME": "\"librulesforge_quickjs.so\""}}
-        },
         {
           "when": {
             "os": "linux"

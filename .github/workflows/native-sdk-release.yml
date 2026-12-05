@@ -39,44 +39,7 @@ jobs:
         run: python3 -c 'from pathlib import Path; p = Path("slates/scripts/restore-native-sdks.py"); compile(p.read_text(encoding="utf-8"), str(p), "exec")'
       - id: version
         shell: bash
-        run: |
-          set -euo pipefail
-          for key in SLATE_VERSION VCPKG_CACHE_VERSION SALTS_BASE_VERSION CMETA_VERSION SALTS_UTILS_VERSION SALTS_CORE_VERSION CHTTP_VERSION TURBODB_VERSION TURBOWASM_VERSION TOAD_VERSION; do
-            value="$(awk -F= -v key="$key" '$1 == key { print $2 }' .env.example)"
-            [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            echo "$key=$value" >> "$GITHUB_OUTPUT"
-          done
-
-          version="$(python3 -c 'import json; print(json.load(open("slate.json", encoding="utf-8"))["version"])')"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          vcpkg_version="$(python3 -c 'import json; print(json.load(open("vcpkg.json", encoding="utf-8"))["version-semver"])')"
-          if [[ "$vcpkg_version" != "$version" ]]; then
-            echo "release version mismatch: Slate=$version vcpkg=$vcpkg_version" >&2
-            exit 1
-          fi
-
-          header_major="$(awk '/^#define RULEFORGE_VERSION_MAJOR / {print $3; exit}' rulesforge/include/rules_forge.h)"
-          header_minor="$(awk '/^#define RULEFORGE_VERSION_MINOR / {print $3; exit}' rulesforge/include/rules_forge.h)"
-          header_patch="$(awk '/^#define RULEFORGE_VERSION_PATCH / {print $3; exit}' rulesforge/include/rules_forge.h)"
-          header_string="$(awk '/^#define RULEFORGE_VERSION_STRING / {gsub(/"/, "", $3); print $3; exit}' rulesforge/include/rules_forge.h)"
-          header_version="$header_major.$header_minor.$header_patch"
-          if [[ "$header_version" != "$version" || "$header_string" != "$version" ]]; then
-            echo "release version mismatch: Slate=$version public-header=$header_version public-header-string=$header_string" >&2
-            exit 1
-          fi
-
-          tag="v$version"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            if [[ "$GITHUB_REF_NAME" != "$tag" ]]; then
-              echo "release tag mismatch: pushed=$GITHUB_REF_NAME expected=$tag" >&2
-              exit 1
-            fi
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=$version-ci.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: python3 slates/scripts/check-repository.py --github-output "$GITHUB_OUTPUT"
   build:
     name: ${{ matrix.profile }}
     needs: metadata
@@ -203,7 +166,9 @@ jobs:
           $preset = if ('${{ matrix.native }}' -eq 'true') { 'tests' } else { 'release' }
           $prefix = "$env:BUILD_DIR/stage"
           slate install --preset $preset --platform $env:SLATE_PLATFORM --compiler $env:SLATE_COMPILER --build-dir $env:BUILD_DIR `
-            --target RulesForge --target rulesforge_toad --target rulesforge_quickjs --target rulesforge_stream_worker --components runtime,dev --prefix $prefix
+            --target RulesForge --target rulesforge_toad --target rulesforge_stream_worker --components runtime,dev --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          slate exec check-installed-sdk -- $prefix --platform $env:SLATE_PLATFORM
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @{schema=1; version=$env:SDK_VERSION; commit='${{ github.event.pull_request.head.sha || github.sha }}';
             rid=$env:RID; profile='${{ matrix.profile }}'; producer_run=$env:GITHUB_RUN_ID;

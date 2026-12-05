@@ -16,6 +16,7 @@
         ],
         "defines": {"RF_WEB_EDITOR_WASM_DIR": "\"$builddir/web-editor-tests/wasm\""}
       },
+      "runtimeDeps": ["rulesforge_toad"],
       "test": {
         "timeout": 180,
         "tool": "stage-bundle",
@@ -23,10 +24,10 @@
           "$builddir/web-editor-tests/wasm",
           "$moduledir/fixtures/wasm/bundle.json.in",
           "--asset", "$moduledir/fixtures/wasm/pricing.rfl",
-          "--asset", "$moduledir/fixtures/wasm/pricing.js",
+          "--asset", "$moduledir/fixtures/wasm/pricing.toad",
           "--asset", "$moduledir/fixtures/wasm/pricing.wasm",
           "--asset", "$root/rulesforge/tests/fixtures/program/order.schema",
-          "--plugin", "${artifact:rulesforge_quickjs}",
+          "--plugin", "${artifact:rulesforge_toad}",
           "--run", "${artifact:web_editor_test}"
         ]
       }

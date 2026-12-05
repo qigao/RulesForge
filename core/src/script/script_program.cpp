@@ -239,10 +239,14 @@ struct ScriptProgram::State {
       started = false;
     }
     if (loaded) {
-      bool quiet = false;
-      plugin(cmeta_plugin_registry_poll_quiescent(&registry, provider, &quiet));
-      if (!quiet)
-        throw std::length_error("Script provider is not quiescent");
+      cmeta_plugin_lifecycle_info lifecycle{};
+      plugin(cmeta_plugin_registry_get_lifecycle(&registry, provider, &lifecycle));
+      if (lifecycle.state == CMETA_PLUGIN_LIFECYCLE_STOPPING) {
+        bool quiet = false;
+        plugin(cmeta_plugin_registry_poll_quiescent(&registry, provider, &quiet));
+        if (!quiet)
+          throw std::length_error("Script provider is not quiescent");
+      }
       plugin(cmeta_plugin_registry_unload(&registry, provider));
       loaded = false;
     }
@@ -304,6 +308,11 @@ ScriptProgram::ScriptProgram(std::string const &bundle, NativeModules modules) :
   s.provider_path = catalog->provider_path;
   plugin(cmeta_plugin_registry_load(&s.registry, s.provider_path.c_str(), &s.provider));
   s.loaded = true;
+  cmeta_plugin_ref toad{};
+  auto provider_status = cmeta_plugin_registry_find(&s.registry, RF_TOAD_PLUGIN_ID, &toad);
+  if (provider_status == CMETA_PLUGIN_UNKNOWN_PLUGIN)
+    throw std::invalid_argument("Program provider must be ToadScript (" RF_TOAD_PLUGIN_ID ")");
+  plugin(provider_status);
   plugin(cmeta_plugin_registry_start(&s.registry, s.provider));
   s.started = true;
   host(salts_service_host_runtime_init(&s.runtime));

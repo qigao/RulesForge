@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from os.path import normcase
 import re
 import subprocess
 import sys
@@ -23,7 +24,27 @@ def main() -> int:
     parser.add_argument("--run", nargs=argparse.REMAINDER)
     args = parser.parse_args()
 
-    plugins = {path.stem.removeprefix("lib"): path.name for path in args.plugin}
+    destinations: dict[str, str | None] = {normcase("bundle.json"): None}
+    if args.maintenance:
+        destinations[normcase("bundle-conservative.json")] = None
+    inputs = args.asset + args.plugin
+    for path in inputs:
+        name = normcase(path.name)
+        source = str(path)
+        if name in destinations and destinations[name] != source:
+            parser.error(f"Duplicate staged filename {path.name!r} for {path}")
+        destinations[name] = source
+
+    plugins: dict[str, str] = {}
+    aliases: dict[str, str] = {}
+    for path in args.plugin:
+        alias = path.stem.removeprefix("lib")
+        key = normcase(alias)
+        source = str(path)
+        if key in aliases and aliases[key] != source:
+            parser.error(f"Duplicate provider alias {alias!r} for {aliases[key]} and {path}")
+        aliases[key] = source
+        plugins[alias] = path.name
     template = re.sub(
         r"\$<TARGET_FILE_NAME:([^>]+)>", lambda match: plugins[match[1]],
         args.template.read_text(encoding="utf-8"),
@@ -37,7 +58,7 @@ def main() -> int:
         json.loads(bundle)
 
     args.destination.mkdir(parents=True, exist_ok=True)
-    for path in args.asset + args.plugin:
+    for path in inputs:
         write_if_changed(args.destination / path.name, path.read_bytes())
     for name, bundle in bundles.items():
         write_if_changed(args.destination / name, bundle.encode("utf-8"))

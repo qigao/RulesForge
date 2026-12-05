@@ -212,7 +212,7 @@ suite("RulesForgeWebEditor") {
         check_equal(server.stop(), SALTS_OK);
     }
 
-    it("tries an edited schema-based rule with QuickJS CALL using the configured Program exports") {
+    it("tries an edited schema-based rule with a configured ToadScript CALL") {
         rulesforge::web_editor::RulesForgeHttpServer server;
         server.start(wasm_config());
         HttpClientGuard client;
@@ -237,7 +237,7 @@ suite("RulesForgeWebEditor") {
         check_equal(server.stop(), SALTS_OK);
     }
 
-    it("executes both branches of a compiled RHS and invokes the QuickJS CALL through the host") {
+    it("executes both branches of a compiled RHS and invokes ToadScript through the host") {
         rulesforge::web_editor::RulesForgeHttpServer server;
         server.start(wasm_config());
         HttpClientGuard client;

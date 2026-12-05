@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.1.2",
   "include": [
     "slates/platforms.json",
     "slates/tools.json"
@@ -29,7 +29,8 @@
     "core",
     "rulesforge",
     "web_editor",
-    "examples"
+    "examples",
+    "slates/tests"
   ],
   "libraries": [
     "${envPath:TOAD_ROOT}/share/Toad/module.json",
@@ -43,7 +44,6 @@
     "${envPath:CMETA_ROOT}/share/slate/cmeta_ace/pkg.json",
     "${envPath:CMETA_ROOT}/share/slate/cmeta_provider/pkg.json",
     "${envPath:SALTS_UTILS_ROOT}/share/slate/jinja/pkg.json",
-    "${envPath:SALTS_UTILS_ROOT}/share/slate/salts_quickjs_binding/pkg.json",
     "${envPath:SALTS_CORE_ROOT}/share/slate/cnet/pkg.json",
     "${envPath:SALTS_CORE_ROOT}/share/slate/salts_crypto/pkg.json",
     "${envPath:CHTTP_ROOT}/share/slate/chttp_app/pkg.json",

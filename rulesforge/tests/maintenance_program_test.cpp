@@ -54,6 +54,22 @@ struct CandidateBundle {
 }
 
 suite("Windowed predictive maintenance with Toad") {
+  it("rejects an installed non-Toad plugin as the Program's script provider") {
+    CandidateBundle bundle;
+    auto native = bundle.native_entries();
+    auto file = native.find('"', native.find(':'));
+    auto end = native.find('"', file + 1);
+    constexpr auto provider = "\"" RF_MAINTENANCE_PROVIDER_NAME "\"";
+    auto at = bundle.source.find(provider);
+    check(file != std::string::npos && end != std::string::npos && at != std::string::npos);
+    bundle.source.replace(at, std::char_traits<char>::length(provider), native.substr(file, end - file + 1));
+
+    ruleforge_program_t program = nullptr;
+    auto path = bundle.save();
+    check_equal(ruleforge_program_create(path.c_str(), &program), RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_null(program);
+    check_contains(ruleforge_get_last_error_message(), "Program provider must be ToadScript");
+  }
   it("rejects native computation modules in replayable Program sessions") {
     Program program(RF_MAINTENANCE_BUNDLE);
     ruleforge_continuous_config_t config;

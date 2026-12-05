@@ -388,4 +388,4 @@ int close_impl(void *, rf_script_close *r) {
 
 } // namespace
 
-RF_SCRIPT_PLUGIN(rulesforge_toad, "rulesforge.toad", RulesForgeToad);
+RF_SCRIPT_PLUGIN(rulesforge_toad, RF_TOAD_PLUGIN_ID, RulesForgeToad);

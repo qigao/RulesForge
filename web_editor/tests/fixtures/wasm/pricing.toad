@@ -1,0 +1,7 @@
+function calculate(amount) {
+    if (amount == 13) {
+        throw "Amount 13 cannot be priced";
+    }
+    return map {total: (amount + 5) * 2};
+};
+export("calculate");

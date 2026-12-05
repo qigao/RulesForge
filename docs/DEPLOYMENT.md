@@ -36,12 +36,12 @@ Use `SHA256SUMS` to verify every downloaded archive.
 
 ## Upgrade from 0.1.1
 
-RulesForge 0.2.0 changes the C ABI and the build metadata. Rebuild native
-clients against the 0.2.0 header and link the matching native library and
+RulesForge 0.1.2 changes the C ABI and the build metadata. Rebuild native
+clients against the 0.1.2 header and link the matching native library and
 provider. Keep a separate 0.1.1 deployment with its original dependencies
 when rolling back.
 
-| 0.1.1 entry point | 0.2.0 entry point |
+| 0.1.1 entry point | 0.1.2 entry point |
 | --- | --- |
 | `ruleforge_kb_load_drl_file` | `ruleforge_kb_load_drl_files` with a one-element file array |
 | Per-format object constructors, serializers, and writers | `ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and `ruleforge_data_bind_object_write` with the selected format |
@@ -52,6 +52,9 @@ when rolling back.
 
 Import `share/slate/RulesForge/pkg.json` for native consumers. Use the current
 RFL syntax and ToadScript 0.1.6 declaration syntax when migrating rule packs.
+To migrate a bundle from the retired QuickJS provider, convert its modules to
+ToadScript, keep the RFL binding names and signatures, and select the installed
+`rulesforge_toad` provider in `bundle.json`.
 [Public header](../rulesforge/include/rules_forge.h) · [Data ingestion](DATA_INGESTION.md) ·
 [RFL reference](dsl.md) · [ToadScript upgrade](SCRIPT_PROGRAM.md#toadscript)
 
@@ -60,7 +63,7 @@ RFL syntax and ToadScript 0.1.6 declaration syntax when migrating rule packs.
 Compile each rule pack into a knowledge base once, including its MIR scalar
 programs, before sharing it. Then stop mutating it. Create separate stateful or
 continuous sessions for independent workloads. A Program's bundle `provider`
-selects the QuickJS or ToadScript backend for `CALL`.
+names the installed ToadScript provider for `CALL`.
 
 Never share a mutable session concurrently. Pin a session and its DataBind
 streams to one owner thread when using an async framework. Program sessions
@@ -183,7 +186,7 @@ WebAssembly. The CHttp worker owns the compiler process, temporary output
 file, stateful session and TurboWasm instance. Reading the Wasm takes ownership
 of the bytes and releases the compiler output file before firing rules.
 Drafts that use `CALL` resolve exports from the configured Program through
-its selected QuickJS or ToadScript provider. Use this endpoint within the
+its ToadScript provider. Use this endpoint within the
 trusted rule-authoring environment. The worker discards the draft's working
 memory after the request.
 
@@ -272,6 +275,10 @@ delivery. See [production adapter boundaries](SCENARIOS.md#failure-and-productio
 - build the installable library and examples from a clean preset;
 - run focused rulesforge/parser, engine, C API, DataBind, and continuous tests;
 - run the existing formal C API tests, including their C translation units;
+- after `slate install`, run `slate exec check-installed-sdk -- <prefix> --platform <slate-platform>`.
+  The release workflow checks the installed public header, Slate package identity
+  and paths, native library, scripting providers, Toad runtime, and stream worker
+  before archiving the SDK;
 - run every shipped example command;
 - validate rule packs and representative payloads in CI;
 - verify resource limits with peak-sized inputs;

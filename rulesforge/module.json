@@ -94,30 +94,6 @@
       ],
       "install": {}
     },
-    "rulesforge_quickjs": {
-      "kind": "cmeta_plugin",
-      "sources": {
-        "files": ["quickjs/provider.cpp"]
-      },
-      "private": {
-        "deps": ["salts_quickjs_binding", "cmeta_provider", "cmeta_plugin_abi"],
-        "includeDirs": ["$root/core/include"]
-      },
-      "variants": [
-        {
-          "when": {"os": "android"},
-          "private": {"linkFlags": ["-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384"]}
-        }
-      ],
-      "install": {
-        "assets": [
-          {
-            "from": "${envPath:SALTS_UTILS_ROOT}/share/licenses/quickjs-ng/copyright",
-            "to": "share/RulesForge/quickjs-ng"
-          }
-        ]
-      }
-    },
     "rulesforge_stream_worker": {
       "kind": "executable",
       "sources": {
