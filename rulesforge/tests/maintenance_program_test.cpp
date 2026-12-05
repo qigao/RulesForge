@@ -66,7 +66,7 @@ suite("Windowed predictive maintenance with Toad") {
 
     ruleforge_program_t program = nullptr;
     auto path = bundle.save();
-    check_equal(ruleforge_program_create(path.c_str(), &program), RULES_FORGE_ERROR_INVALID_ARGUMENT);
+    check_equal(ruleforge_program_create(path.c_str(), &program), RULES_FORGE_ERROR_COMPILATION_FAILED);
     check_null(program);
     check_contains(ruleforge_get_last_error_message(), "Program provider must be ToadScript");
   }
