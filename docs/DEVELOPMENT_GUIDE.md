@@ -613,7 +613,7 @@ Release 完整构建及 79/79 CTest、新增 47 个 TinyTest case；详见
 交付时将匹配的 DLL/导入库/头文件及依赖、provider、业务 bundle、schema、脚本和
 必要的原生 DSO 作为一致的应用版本管理。容量、输入时间语义、数值精度和持久投递
 契约由应用明确记录。SDK 的发布来源与打包约束见
-[原生 SDK 说明](../packaging/nuget/README.md)。
+[发布资产](DEPLOYMENT.md#release-assets)。
 
 ## 常见问题
 

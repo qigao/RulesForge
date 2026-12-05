@@ -21,6 +21,21 @@
       "args": ["$root/slates/scripts/stage-bundle.py"],
       "description": "Stage deployment assets and plugin binaries into a bundle"
     },
+    "check-repository": {
+      "tool": "python",
+      "args": ["$root/slates/scripts/check-repository.py"],
+      "description": "Check tracked files and pinned release versions"
+    },
+    "check-installed-sdk": {
+      "tool": "python",
+      "args": ["$root/slates/scripts/check-installed-sdk.py"],
+      "description": "Check the installed RulesForge SDK and its Slate package"
+    },
+    "package-browser-rhs": {
+      "tool": "python",
+      "args": ["$root/slates/scripts/package-browser-rhs.py"],
+      "description": "Archive the generated pricing Wasm and its browser adapters"
+    },
     "re2c": {
       "program": "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
     },

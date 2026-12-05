@@ -6,4 +6,4 @@ permissions:
   packages: read
 jobs:
   qualify:
-    uses: ./.github/workflows/native-nuget-release.yml
+    uses: ./.github/workflows/native-sdk-release.yml

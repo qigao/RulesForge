@@ -22,14 +22,26 @@ Build and test with the repository Slate presets. Package the header and binary
 from the same build; verify `ruleforge_get_version()` during startup when the
 host has a strict version requirement.
 
+### Release assets
+
+GitHub release assets include native SDK archives for Windows LLVM-MinGW x64,
+Linux Clang x64, macOS Clang arm64 and Android arm64. Each archive contains
+the Slate package metadata and the SDK manifest for its profile.
+
+The `rulesforge-<version>-browser-rhs.zip` asset contains the pricing
+`pricing.wasm`, the two JavaScript modules, and instructions for running the
+example. Its manifest records the producing source commit and the Wasm digest.
+Use `SHA256SUMS` to verify every downloaded archive.
+[Browser RHS preview](SCRIPT_PROGRAM.md#browser-rhs-preview)
+
 ## Upgrade from 0.1.1
 
-RulesForge 0.2.0 changes the C ABI and the build metadata. Rebuild native
-clients against the 0.2.0 header and link the matching native library and
+RulesForge 0.1.2 changes the C ABI and the build metadata. Rebuild native
+clients against the 0.1.2 header and link the matching native library and
 provider. Keep a separate 0.1.1 deployment with its original dependencies
 when rolling back.
 
-| 0.1.1 entry point | 0.2.0 entry point |
+| 0.1.1 entry point | 0.1.2 entry point |
 | --- | --- |
 | `ruleforge_kb_load_drl_file` | `ruleforge_kb_load_drl_files` with a one-element file array |
 | Per-format object constructors, serializers, and writers | `ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and `ruleforge_data_bind_object_write` with the selected format |
@@ -40,6 +52,9 @@ when rolling back.
 
 Import `share/slate/RulesForge/pkg.json` for native consumers. Use the current
 RFL syntax and ToadScript 0.1.6 declaration syntax when migrating rule packs.
+To migrate a bundle from the retired QuickJS provider, convert its modules to
+ToadScript, keep the RFL binding names and signatures, and select the installed
+`rulesforge_toad` provider in `bundle.json`.
 [Public header](../rulesforge/include/rules_forge.h) · [Data ingestion](DATA_INGESTION.md) ·
 [RFL reference](dsl.md) · [ToadScript upgrade](SCRIPT_PROGRAM.md#toadscript)
 
@@ -48,7 +63,7 @@ RFL syntax and ToadScript 0.1.6 declaration syntax when migrating rule packs.
 Compile each rule pack into a knowledge base once, including its MIR scalar
 programs, before sharing it. Then stop mutating it. Create separate stateful or
 continuous sessions for independent workloads. A Program's bundle `provider`
-selects the QuickJS or ToadScript backend for `CALL`.
+names the installed ToadScript provider for `CALL`.
 
 Never share a mutable session concurrently. Pin a session and its DataBind
 streams to one owner thread when using an async framework. Program sessions
@@ -72,14 +87,17 @@ This example uses Toad 0.1.6. Put a Wasm-capable `clang` and `wasm-ld` on
 `PATH`. The compiler builds the RHS module for `wasm32-unknown-unknown`.
 [LLVM WebAssembly linker guide](https://lld.llvm.org/WebAssembly.html)
 
-From the repository root, run these PowerShell commands. The example test
-stages the provider, bundle, RFL, schemas and ToadScript files. Use absolute
-paths in the commands because `slate run` starts in the build directory.
+From the repository root, run these PowerShell commands. Building
+`script_program_test` stages the Toad runtime beside the Windows test
+executables. The example test stages the provider, bundle, RFL, schemas and
+ToadScript files. Use absolute paths because `slate run` starts in the build
+directory.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $build = Join-Path $PWD 'out/wasm-toad'
+slate build --preset tests --build-dir $build --target script_program_test
 slate test --preset tests --build-dir $build --filter script_program_demo.example
 
 $pack = Join-Path $build 'rulesforge-tests/program-fixture'
@@ -168,7 +186,7 @@ WebAssembly. The CHttp worker owns the compiler process, temporary output
 file, stateful session and TurboWasm instance. Reading the Wasm takes ownership
 of the bytes and releases the compiler output file before firing rules.
 Drafts that use `CALL` resolve exports from the configured Program through
-its selected QuickJS or ToadScript provider. Use this endpoint within the
+its ToadScript provider. Use this endpoint within the
 trusted rule-authoring environment. The worker discards the draft's working
 memory after the request.
 
@@ -257,6 +275,10 @@ delivery. See [production adapter boundaries](SCENARIOS.md#failure-and-productio
 - build the installable library and examples from a clean preset;
 - run focused rulesforge/parser, engine, C API, DataBind, and continuous tests;
 - run the existing formal C API tests, including their C translation units;
+- after `slate install`, run `slate exec check-installed-sdk -- <prefix> --platform <slate-platform>`.
+  The release workflow checks the installed public header, Slate package identity
+  and paths, native library, scripting providers, Toad runtime, and stream worker
+  before archiving the SDK;
 - run every shipped example command;
 - validate rule packs and representative payloads in CI;
 - verify resource limits with peak-sized inputs;

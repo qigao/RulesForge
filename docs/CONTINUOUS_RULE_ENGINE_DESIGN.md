@@ -53,27 +53,10 @@ config.event_retention_ms = 3600000;
 config.dedup_retention_ms = 7200000;
 ```
 
-Every growing structure is bounded. The default values are defined by
-`ContinuousSessionConfig` and copied by `ruleforge_continuous_config_init`.
-Applications should set limits from expected traffic and output volume rather
-than treating defaults as capacity planning.
-
-Important fields:
-
-| Field | Purpose | Default |
-|---|---|---:|
-| `max_active_events` | retained event cap | `10000` |
-| `max_dedup_entries` | remembered event-ID cap | `20000` |
-| `max_pending_result_batches` | unacknowledged batch cap | `128` |
-| `max_pending_results` | unacknowledged output-fact cap | `10000` |
-| `max_input_batch_size` | maximum events in one batch | `1000` |
-| `max_rules_per_step` | firing budget before drain is required | `10000` |
-| `max_replay_steps` | bounded recovery history | `100000` |
-| `allowed_lateness_ms` | accepted time behind the watermark | `0` |
-| `event_retention_ms` | lifetime of active event facts | `3600000` |
-| `dedup_retention_ms` | lifetime of event IDs | `3600000` |
-| `max_event_time_lead_ms` | accepted time ahead of the watermark | `86400000` |
-| `output_fact_types` | fact types copied into immutable results | empty |
+Set limits from expected traffic, lateness and output volume. The C
+initializer copies the defaults from the engine configuration. A broker can
+redeliver events for longer than their rule windows, so size deduplication
+retention separately from event retention. [C configuration](../rulesforge/include/rules_forge.h)
 
 ## Event Commit
 

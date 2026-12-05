@@ -1,7 +1,7 @@
 {
-  "provider": "$<TARGET_FILE_NAME:rulesforge_quickjs>",
+  "provider": "$<TARGET_FILE_NAME:rulesforge_toad>",
   "rules": "pricing.rfl", "signatures": "order.schema",
-  "modules": [{"name":"pricing","path":"pricing.js"}],
+  "modules": [{"name":"pricing","path":"pricing.toad"}],
   "bindings": [
     {"name":"pricing.calculate","module":"pricing","function":"calculate","parameters":["double"],"result":"Price"}
   ],

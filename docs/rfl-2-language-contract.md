@@ -189,141 +189,19 @@ The example requires Customer/Order in order.schema and an explicitly bound pric
 
 This deliberately removes legacy syntactic conveniences instead of maintaining a compatibility dialect. Existing examples, decision table generator, editor templates, docs and formal tests must be migrated in the same implementation change that removes a capability. For timers, annotations, enum backing, globals and inheritance, inventory real callers first; a necessary use case may require a documented contract revision, not a silent fallback.
 
-## 7. Compiler architecture
+## Compiler boundaries
 
-```text
-RFL source / imports / schema workspace
-        |
-    re2c token stream (exact source spans)
-        |
-    one RFL AST (Lemon grammar, shared expression productions)
-        |
-    name/type/scope resolution -> typed semantic IR
-        |
-        +-- PatternIR -> RETE matching/slot lowering
-        +-- ExprIR -> MIR compile (no source reparse)
-        +-- ActionIR -> transactional RHS plan, admitted Toad bindings
-        +-- QueryIR -> query plan
-        |
-    immutable Program generation
-```
+Lexer, grammar and parser suites define which syntax is accepted today. Use
+one resolution pass to bind names and types before lowering to RETE, scalar
+MIR, RHS and queries. Preserve source spans across file, memory, CSV and HTTP
+entry points. Using a separate string parser for a lowered expression would
+lose the established type and diagnostic boundaries.
 
-Parse once, analyze once, compile once. Distinguish AST from typed IR and runtime state; each branch can have its own slots without a second RHS compiler. File loader, in-memory workspace, HTTP validation and CSV decision table frontend invoke the same compiler; CSV may translate to canonical RFL with original cell source mapping, not a parallel semantic implementation. Editor highlighting/completion is presentation only. Validation either receives the same admitted script signatures as runtime loading or explicitly reports an unresolved Program binding; it must not claim deployability based only on syntax. Diagnostics include source path, source span and error code. Keep public C ABI ownership explicit; remove obsolete public endpoints only with migrated users and documented release impact.
+Remove older forms only after migrating actual callers and fixtures together.
+Procedural actions, timers and other targets in the proposal must keep their
+current supported behavior until their replacement is qualified through the
+public entry points. The formal tests own individual accept, reject and
+runtime cases.
 
-The merged RFL and DataBind declarations own enum member metadata during
-compilation. The resolver copies the canonical type, exact integer, and display
-name into each typed literal before MIR generation. Keeping source spellings
-through execution would require a runtime lookup and could conflate members of
-different enum types. Owning `EnumValue` literals reuse the existing fact slots,
-collection keys, and generation lifetime. Migrate bare symbols and integer
-comparisons to `Type.Member` and populate native enum fields with typed values. Pair any
-compiler rollback with the corresponding rule sources and editor examples.
-
-DataBind owns the validation of imported member values against their exact
-backing widths. RulesForge retains those widths with the declarations and
-checks native ordinals before storing them. Session validators borrow the
-immutable KB declarations when checking incoming named enum fields. Keeping
-widths on declarations avoids copying layout metadata into each fact and
-keeps admission consistent across single and batched inserts.
-[DataBind enum storage contract](https://github.com/qigao/salts-utils/blob/v0.1.16/databind/schema/ENUM_CONTRACT.md)
-
-RFL field declarations own their ordered tree of type arguments. The parser
-moves children into the declaration and checks explicit argument counts at
-each level. Semantic analysis resolves named enums within that tree. Indexed
-paths, collection predicates, OR bindings, and editor metadata use the same
-resolved arguments, including both the key and the value of a nested map.
-The Lemon stack bounds nesting and reports overflow as a parser error.
-
-Warn and Strict admission borrow the declared collection arguments and the
-fact's values during insertion. The validator walks each collection branch
-that leads to a named enum and applies the scalar identity and backing check
-at the leaf. Recursion consumes one declared type argument at a time. Each
-field reports its first mismatching entry, and Strict validates the entire
-batch before propagating any fact. DataBind supplies borrowed collection
-children to the adapter, which copies each enum into the owning fact value.
-
-RHS assignment analysis uses the source field shape from the shared logical
-binding scope or the resolved field path. It compares collection families and
-named enum arguments along the declared type tree before publishing a rule.
-The compiler and fact validator share the type model's named enum traversal.
-Explicit dynamic arguments can defer the corresponding types to execution.
-
-The RHS executor prepares all update assignments against the pre-action fact
-state. The session checks proposed values against their declared types before
-the executor writes changed fields and propagates once. The same validator
-prepares rule-created facts before working-memory insertion and logical
-justification. A double assigned to a signed integer must be integral and
-in range. The validator borrows the
-existing declarations and proposed values for each check. A failure reaches
-the RHS transaction owner with the destination field and any nested collection
-position. The existing snapshots and insertion records restore earlier changes.
-
-The action tree and MIR plan retain conditional blocks and typed script calls.
-Collection fan-out uses rule matches from `unnest`. Host-supplied facts carry
-configuration and scheduling events. Rules spell out inherited conditions in
-the source, so the knowledge base holds one analyzed rule representation.
-Pair any rollback of this migration with the matching rule sources, generated
-decision tables, and editor templates.
-
-Time windows keep one membership entry per retained source fact. The session
-owns each fact while RETE holds its address and captured timestamp. A watermark
-step retracts expired facts before publishing newly eligible entries. Existing
-event retention and backpressure limits bound the pending entries. Stateful
-callers provide the clock before admitting time-window facts. Advance, retract,
-and reset retire memberships on the owning session thread.
-
-RETE uses one accumulator implementation for scalar contributions in both
-single and batched propagation. Integer results retain their exact representation
-and an empty average or extremum retracts its prior aggregate match.
-
-File and virtual workspace adapters supply source text and normalized source
-identity to the same import traversal. The active import chain detects cycles
-before deduplication of previously loaded files. DataBind resolves schemas
-through the matching storage adapter. All entry points then use one semantic
-stage and one KnowledgeBase publisher, including optional Studio verification.
-CSV input generates canonical RFL before the shared traversal.
-
-Parameterized queries own a private RETE input for each invocation. The
-session retains right-side indexes across calls and retires the temporary
-left tokens after copying scalar results. Parameterless queries without
-query calls or aggregates share a live RETE root. Both host calls and
-rule joins validate the same signature and project the same columns.
-Reusing the live root preserves join sharing. A separate evaluator would
-duplicate constraint and typing semantics. If retirement fails, the
-session retains its scratch storage until reset. Roll back the query
-syntax and its native callers together.
-
-Logical predicates keep their tree shape when the compiler cannot partition
-the condition into an alpha chain and indexed joins. MIR evaluates a
-disjunction once per tuple and preserves short-circuiting. The beta cache
-includes the tree shape and physical operands so distinct predicates cannot
-share a node accidentally. Unary negation reverses comparison outcomes
-after operand resolution, which keeps a missing ordinary field from producing
-a match. Pair a rollback of the syntax with the matching sources and generated
-decision tables.
-
-## 8. Incremental delivery and acceptance gates
-
-| Gate | Deliverable and meaningful acceptance |
-| --- | --- |
-| DSL.1 | This target grammar, scope, migration decisions and gate plan; no claim of runtime support. |
-| DSL.2 | One token stream and direct action parsing; remove raw CODE_CHUNK/modify translation. Verify strings/comments containing end/modify, literal "$name", token boundaries, escaped strings, minus spacing, exact diagnostic positions. Migrate affected fixtures. |
-| DSL.3 | Typed expression AST consumed by RETE/MIR/action/query/aggregate lowering. Verify literal-first arithmetic, precedence, unary INT64_MIN, short circuit, checked overflow, type errors, absence of partial-parse acceptance. Remove redundant lexers/parsers and source round trips. |
-| DSL.4 | Typed symbol/field/enum resolution and logical binding IDs. Verify reversed OR slot order, missing or differently typed branch binding, nonescaping quantified bindings, nested generics and duplicate/unknown symbols with real match/RHS outcomes. |
-| DSL.5 | Remove procedural RHS, globals, inheritance and obsolete timer/duration syntax after migrating real examples and editor snippets. Verify Toad signature/result, transactional rollback, logical retraction and a representative migrated scenario through public C ABI. |
-| DSL.6 | Typed query input/output, aggregation, temporal/window semantics. Verify query join rows/identity, empty aggregates, boundaries, out-of-order/late events, expiration, multiple justifications and replay; retain quotas. |
-| DSL.7 | One compiler frontend; verify same workspace, source spans and error outcomes from file/memory/HTTP and CSV-generated canonical RFL. Verify script admission is not bypassed. |
-| DSL.8 | Complete migration of examples/docs/formal tests. Delete obsolete paths, aliases and synthetic tests of removed behavior. Existing native CI and relevant scenario suites validate exact head; record any unsupported platform or skipped check. |
-
-Keep each code PR buildable and migrate callers atomically with removals. Do not run native CI merely for this documentation-only gate. Code gates require the existing relevant native CI at the exact PR head; avoid new redundant workflows, installer/consumer projects and tests that only prove a wrapper calls itself. Benchmark existing workloads if compilation/matching behavior changes; record measured results, not speculative speedups.
-
-## 9. Review evidence and limits
-
-Static review on the baseline identified these concrete source sites:
-
-* [Lemon grammar](https://github.com/qigao/RulesForge/blob/1d4c38bae4a3dbb220d6d710e22c3037034e4f36/core/parser/parser/rfl_grammar_lemon.y#L536-L628): raw RHS string reconstruction and modify translation; [value lowering](https://github.com/qigao/RulesForge/blob/1d4c38bae4a3dbb220d6d710e22c3037034e4f36/core/parser/parser/rfl_grammar_lemon.y#L200-L246) infers references from string contents.
-* [RFL lexer](https://github.com/qigao/RulesForge/blob/1d4c38bae4a3dbb220d6d710e22c3037034e4f36/core/parser/parser/rfl_lexer.re#L209-L276): raw end/modify scan; signed numeric tokens in normal and RHS lexers.
-* [RHS parser](https://github.com/qigao/RulesForge/blob/1d4c38bae4a3dbb220d6d710e22c3037034e4f36/core/parser/src/rhs_parser.cpp#L480-L740) vs [scalar parser](https://github.com/qigao/RulesForge/blob/1d4c38bae4a3dbb220d6d710e22c3037034e4f36/core/parser/src/scalar_program.cpp#L56-L231): conflicting operator and literal handling.
-* [Semantic analyzer](https://github.com/qigao/RulesForge/blob/1d4c38bae4a3dbb220d6d710e22c3037034e4f36/core/parser/src/semantic_analyzer.cpp#L339-L359): RHS compilation occurs for each condition group, while compiled_actions is a shared rule member.
-
-These are code-inspection findings, not executed reproductions. DSL.1 changes no parser, runtime, public ABI, tests or CI. Later gates must demonstrate the observed failures and final behavior in the formal test graph.
+[Lexer](../core/parser/parser/rfl_lexer.re) · [Lemon grammar](../core/parser/parser/rfl_grammar_lemon.y) ·
+[Parser tests](../core/parser/tests) · [Original proposal and migration evidence](https://github.com/qigao/RulesForge/blob/84ffabe/docs/rfl-2-language-contract.md)

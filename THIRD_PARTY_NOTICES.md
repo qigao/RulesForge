@@ -8,7 +8,6 @@ The components below retain their upstream license terms.
 | SQLite Lemon parser generator | Released vcpkg-cache host SDK | Public-domain dedication | The generator is restored externally, not vendored. |
 | MIR | Released vcpkg-cache mir-jit / MIR::MIR | MIT | External static JIT dependency; preserve the package copyright and license. No local modifications. |
 | Toad 0.1.6 | Released `toad_script` SDK | Apache-2.0 (first-party code) | External runtime dependency for the Toad provider. Preserve its SDK LICENSE, NOTICE and THIRD_PARTY_NOTICES, including the terms of its dependencies. |
-| QuickJS-NG 0.16.2 | Released SaltsUtils `salts_quickjs_binding` SDK | MIT | Statically linked into the QuickJS provider. Preserve the [upstream license and notices](https://github.com/quickjs-ng/quickjs/blob/v0.16.2/LICENSE). |
 
 Dependencies provided through Salts, SaltsUtils, DataBind, vcpkg, or another
 package manager are not relicensed by RulesForge and remain governed by their

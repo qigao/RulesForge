@@ -1,0 +1,31 @@
+{
+  "targets": {
+    "slate_repository_policy_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "tool": "python",
+        "args": ["$moduledir/repository_policy_test.py"],
+        "timeout": 30
+      }
+    },
+    "slate_installed_sdk_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "tool": "python",
+        "args": ["$moduledir/installed_sdk_test.py"],
+        "timeout": 30
+      }
+    },
+    "slate_stage_bundle_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "tool": "python",
+        "args": ["$moduledir/stage_bundle_test.py"],
+        "timeout": 30
+      }
+    }
+  }
+}
