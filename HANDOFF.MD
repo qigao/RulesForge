@@ -1091,10 +1091,10 @@
   `ColumnType` 声明遇到未定义的 `uint8_t`。该头文件现在直接引用 `<cstdint>`。
 - **HIGH／事实** GitHub macOS 构建使用系统 `/usr/bin/ar`，它拒绝 Slate
   `_archive` 传入的响应文件。macOS Slate 工具链显式选择发布流程已安装的 `llvm-ar`。
-- **MED／事实** 同一次 Windows CI 的草稿试跑在测试客户端的五秒期限触发超时，
-  后续试跑成功。测试请求还需等待会话准备和 HTTP 响应，客户端 POST 期限改为
-  15 秒，覆盖五秒 Wasm 编译预算以及请求处理。
-  [CI 47313191939](https://github.com/qigao/RulesForge/actions/runs/47313191939)
+- **MED／事实** GitHub Windows 首次草稿试跑约五秒返回 `SALTS_ETIMEDOUT`，
+  延长客户端请求选项后仍能复现。测试客户端的传输读取与 POST 总期限统一为
+  20 秒。服务端为冷启动 Clang 保留 10 秒，将 HTTP I/O 期限设为 15 秒以容纳
+  会话准备、编译和响应。[CI 47315267142](https://github.com/qigao/RulesForge/actions/runs/47315267142)
 - **HIGH／事实** Linux 上直接从 Slate 输出目录加载 Toad 提供者的测试通过，放到
   Program bundle 后则返回 `Plugin: load_failed`。正式恢复入口为原生 Linux
   宿主从已验证的 Toad SDK 导出动态库搜索路径，使 bundle 与构建目录中的提供者使用同一

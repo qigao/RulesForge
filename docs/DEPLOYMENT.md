@@ -173,7 +173,7 @@ trusted rule-authoring environment. The worker discards the draft's working
 memory after the request.
 
 The trial shares deployed execution's fact, firing and output limits and
-gives Clang five seconds. Draft compiler diagnostics use HTTP 422, malformed
+gives Clang ten seconds. Draft compiler diagnostics use HTTP 422, malformed
 requests and invalid input use 400, and compiler process failures use 503.
 
 ### Edit an RFL draft that calls ToadScript

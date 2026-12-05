@@ -25,7 +25,7 @@ constexpr std::size_t kMaxPayloadBytes = 2u * 1024u * 1024u;
 constexpr std::size_t kMaxSendBytes = kMaxPayloadBytes + kMaxHeaderBytes + 16u * 1024u;
 constexpr std::size_t kCommandBufferBytes = 4u * 1024u * 1024u;
 constexpr std::size_t kBufferCapacityBytes = 32u * 1024u * 1024u;
-constexpr uint32_t kIoTimeoutMs = 10000u;
+constexpr uint32_t kIoTimeoutMs = 15000u;
 
 struct StaticRouteSpec {
     char const* route_path;

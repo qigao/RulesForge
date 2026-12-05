@@ -32,7 +32,7 @@ constexpr std::size_t kMaxFactDepth = 64;
 constexpr int kMaxFiredRules = 1000;
 constexpr std::size_t kMaxGeneratedSourceBytes = 8 * 1024 * 1024;
 constexpr std::size_t kMaxCompilerDiagnostics = 64 * 1024;
-constexpr uint64_t kCompilerDeadlineMs = 5000;
+constexpr uint64_t kCompilerDeadlineMs = 10000;
 
 using Json = std::unique_ptr<json_value_t, decltype(&json_free)>;
 Json json(json_value_t* value) {

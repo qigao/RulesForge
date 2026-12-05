@@ -17,6 +17,7 @@
 namespace {
 
 using JsonOwner = std::unique_ptr<json_value_t, decltype(&json_free)>;
+constexpr uint32_t kPostTimeoutMs = 20000u;
 
 struct HttpClientGuard {
     chttp_client client{};
@@ -28,6 +29,7 @@ struct HttpClientGuard {
 
         chttp_client_config cfg{};
         cfg.network = defaults.http.network;
+        cfg.network.read_timeout_ms = kPostTimeoutMs;
         cfg.request_capacity = 4u;
         cfg.max_start_line_bytes = 256u;
         cfg.max_header_count = 32u;
@@ -100,8 +102,7 @@ ClientReply http_post_json(HttpClientGuard& guard,
     opts.header_count = 1u;
     opts.body = json_body.data();
     opts.body_size = json_body.size();
-    // Leave time for request processing around the five-second Wasm compiler budget.
-    opts.timeout_ms = 15000u;
+    opts.timeout_ms = kPostTimeoutMs;
     opts.protocol = CHTTP_HTTP_1_1;
 
     chttp_response resp{};
