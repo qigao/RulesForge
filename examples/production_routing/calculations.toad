@@ -1,4 +1,4 @@
-func estimate(hours, speed, laborRate, machineRate) {
+function estimate(hours, speed, laborRate, machineRate) {
     if (hours <= 0 || speed <= 0 || laborRate < 0 || machineRate < 0) {
         throw "invalid routing cost model";
     };

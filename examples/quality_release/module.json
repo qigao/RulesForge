@@ -1,0 +1,20 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "quality_release_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "main.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support"
+        ]
+      }
+    }
+  }
+}

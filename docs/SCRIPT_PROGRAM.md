@@ -1,6 +1,6 @@
 # Script Programs
 
-A Program binds an immutable RFL/schema snapshot to named Toad exports. RETE
+A Program binds an immutable RFL/schema snapshot to named script exports. RETE
 selects the activation, a `call` command computes a value, and ordinary RHS
 commands update session facts. The host continues to own external I/O.
 
@@ -8,34 +8,71 @@ For a DLL client tutorial and application extension workflow, see the
 [development guide](DEVELOPMENT_GUIDE.md). This reference specifies Program
 bindings, admission, ownership and generations.
 
+## Browser RHS preview
+
+Generate `pricing.wasm` from the ToadScript pricing bundle using the
+[Slate build commands](DEPLOYMENT.md#run-the-toadscript-pricing-bundle).
+Once the module is built, run the JavaScript tests from the repository root
+with its path.
+
+```text
+node rulesforge/tests/rhs_wasm_test.mjs out/wasm-toad/rulesforge-tests/program-fixture/pricing.wasm
+```
+
+Serve `pricing.wasm` and the two JavaScript modules over HTTP using the relative
+paths below, and run the example as a browser module. Pass the downloaded bytes
+to `instantiateRhs` to get a synchronous `runRhs(ruleIndex, onRequest)` function.
+Indices follow the exact compiled bundle and start at zero. The handler receives
+a request kind and the index within that rule. Return a boolean for a condition
+and `undefined` after handling a command or scope change. A thrown error stops
+the rule and is rethrown to the caller. [WebAssembly JS API](https://www.w3.org/TR/wasm-js-api-2/)
+
+```js
+import { instantiateRhs } from './rulesforge/web/rhs.mjs';
+import { priceOrder } from './examples/script_program/pricing_wasm.mjs';
+
+const response = await fetch('./pricing.wasm');
+if (!response.ok) throw new Error(`Failed to load pricing.wasm (${response.status})`);
+const runRhs = await instantiateRhs(await response.arrayBuffer());
+const updated = priceOrder(runRhs, { amount: 15, total: 0, done: false }, {
+    calculatePrice: amount => ({ total: amount + 5 }),
+    calculateTax: total => total * 2,
+});
+```
+
+The preview takes a matched `Order` and returns an updated copy with `total` set
+to `40`. The JavaScript example owns values and the pending update. RETE matching,
+scalar expression evaluation and RulesForge working-memory transactions are
+available through the native runtime. [RHS compilation design](architecture/mir-jit-execution.md#浏览器-rhs-预编译)
+
 ## Deployment
 
 Use the same exact SDK restoration entry as the rest of RulesForge, selecting
-Toad 0.1.3 or a compatible newer released SDK through `TOAD_VERSION` and its
-qualified `TOAD_ROOT`. Base, CMeta, Utils and cache versions must match the Toad
-manifest. Configuration fails for an older Toad API. Never patch restored SDKs.
+Toad 0.1.6 through `TOAD_VERSION` and its qualified `TOAD_ROOT`. Base, CMeta,
+Utils, CNet, CHttp and cache versions must match the Toad manifest. Slate imports the published SDK metadata. Windows uses `toad_script.dll`.
 
-Install `rulesforge_toad` with the normal RulesForge install target. A deployment
+Install the selected `rulesforge_toad` or `rulesforge_quickjs` target with Slate. A deployment
 directory contains its provider DLL/so/dylib, the JSON bundle, RFL, signature
 schema and scripts. Referenced paths must resolve inside that directory,
 including symlinks; duplicate binding/module names and unknown JSON fields fail.
 RFL schema imports are relative to the rule file and resolve within the same
 deployment directory.
-The native provider path is fixed for a Program's lifetime; SDK/provider upgrades
-use a new Program or a process deployment. Script reload updates source bundles.
+The provider path selects the runtime and stays fixed for a Program's lifetime.
+Create a new Program to change runtime. Script reload updates source bundles.
+Deploy the host library and its providers from the same RulesForge build.
 
 Toad is an external runtime dependency alongside Base and Utils, with its own
 LICENSE/NOTICE/THIRD_PARTY_NOTICES. The restore entry configures native runtime
-paths. The application deployment must make the matching DLLs/shared libraries
-available when loading RulesForge. RulesForge keeps that selected Script runtime
-loaded while its own library is loaded; generation scopes pin the adapter.
+paths. A Toad deployment makes the matching runtime libraries available to its
+provider. ACE keeps the provider and its dependencies alive until the final
+generation scope drains.
 
 For a Windows LLVM-MinGW deployment, the bundle has this shape (the provider
 filename differs by platform):
 
 ```json
 {
-  "provider": "librulesforge_toad.dll",
+  "provider": "rulesforge_toad.dll",
   "rules": "pricing.rfl",
   "signatures": "pricing.schema",
   "modules": [{"name":"pricing","path":"pricing.toad"}],
@@ -51,11 +88,44 @@ filename differs by platform):
 }
 ```
 
-Toad CALL exports execute exclusively through the released Toad MIR-JIT backend
+### ToadScript
+
+Use synchronous `function` declarations for `CALL` exports. When upgrading an
+existing bundle, migrate its Toad source to the 0.1.6 syntax, including
+`function`, `null`, `!=`, `else if` and `map{...}`.
+[Toad 0.1.6 upgrade notes](https://github.com/qigao/ToadScript/releases/tag/v0.1.6)
+
+Toad CALL exports execute through the released Toad MIR-JIT backend
 (`TOAD_SCRIPT_EXEC_JIT`) over the module/instance ABI. Each call gets a fresh
 instance and does not retain script globals between calls. There is no bundle
 `mode` switch or interpreter fallback. Core RFL scalar expressions and RHS
 control flow compile to their own MIR-JIT programs and retain RFL semantics.
+
+### QuickJS
+
+Set `provider` to `rulesforge_quickjs.dll` on Windows, `librulesforge_quickjs.so`
+on Linux or Android, or `librulesforge_quickjs.dylib` on macOS. Keep the existing
+RFL rule, signature schema and binding names. Point each module `path` at a
+JavaScript file with a named ES module export whose function arity matches the
+binding. For the double-to-`Price` signature above, `pricing.js` can contain:
+
+```js
+export function calculate(amount) {
+    return { total: amount + 5 };
+}
+```
+
+QuickJS uses the published SaltsUtils binding. `int64` values cross as `BigInt`
+and floating-point values as `Number`. Arrays and plain records are copied
+within the Program's value limits. Every call gets a fresh runtime with the
+configured memory and stack limits. Its interrupt budget is the smaller of
+`steps` and `loops`, measured in QuickJS interrupt polls. The `recursion` limit
+counts Toad frames in the Toad backend. QuickJS uses `stack_bytes` for depth.
+This provider accepts synchronous stateful sessions with self-contained ES
+modules. Imports, native modules, asynchronous jobs, promise results and continuous replay are
+rejected. [QuickJS embedding contract](https://quickjs-ng.github.io/quickjs/developer-guide/intro/)
+
+### Program limits
 
 Every limit is required and positive. The deployment has at most 64 modules,
 256 bindings, 16 parameters per binding, 4 MiB per text file and 16 MiB total
@@ -84,7 +154,7 @@ Represent general records using message schemas rather than an untyped map type.
 The Toad script uses explicitly admitted named functions:
 
 ```text
-func calculate(amount) { return map {total: amount + 5}; };
+function calculate(amount) { return map {total: amount + 5}; };
 export("calculate");
 ```
 
@@ -134,7 +204,7 @@ must support concurrent calls. Native code must not retain borrowed arguments,
 throw across the C ABI or perform undeclared external side effects. It is trusted
 host code: RulesForge cannot enforce purity or roll back its native side effects.
 
-The scalar boundary and conversion rules are those of Toad 0.1.3. Only passive
+The scalar boundary and conversion rules use the selected Toad SDK. Only passive
 scalar Function manifests are admitted; interfaces/aggregates and managed module
 lifecycles are rejected. Failed native calls propagate as script/RHS failures,
 with existing fact rollback. There is no automatic retry, replacement loader or
@@ -234,7 +304,7 @@ only the C API host adapter and mock persistence/delivery protocol.
 Every business suite includes an explicit JIT case using the released runtime.
 That qualification covers the asserted computations. These examples create
 stateful Program sessions, including the cold-chain length window. The
-`script_program_test` CTest exercises Toad calls from a Continuous Program
+The Slate test `script_program_test` exercises Toad calls from a Continuous Program
 session with event-time windows.
 The [maintenance example](../examples/maintenance/README.md) separately shows an
 admitted CMeta native module and generation-pinned computation.

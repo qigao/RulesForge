@@ -1,0 +1,29 @@
+{
+  "forEach": [
+    {
+      "files": [
+        "*_test.cpp"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "tinytest",
+            "engine"
+          ],
+          "includeDirs": [
+            "..",
+            "../include"
+          ],
+          "defines": {
+            "RFL_TEST_DATA_DIR": "\"$moduledir/../test\""
+          }
+        },
+        "test": {
+          "namePrefix": "engine.",
+          "timeout": 180
+        }
+      }
+    }
+  ]
+}

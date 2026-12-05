@@ -63,7 +63,7 @@ policy cap. `decision.toad` calls `maintenance_expected_loss()` before selecting
 an action. Neither script uses ambient `ts.*` builtins.
 
 The native producer uses `TOAD_PLUGIN_FUNCTION`, `CMETA_PLUGIN_DECLARE` and the
-header-only `Toad::PluginABI` target from **released Toad 0.1.3**. It links neither
+header-only `Toad::PluginABI` target from the released Toad SDK. It links neither
 the Engine nor Script runtime. The bundle grants exactly this native DSO through
 `native_modules`; export IDs become direct script function names. This is the
 full **RulesForge CALL → Toad → CMeta Function → C++ → typed RHS result** chain.
@@ -115,15 +115,14 @@ delete a fact that another rule might still need.
 From the repository root, after restoring/loading the released SDK environment:
 
 ```powershell
-cmake --preset native-release-user
-cmake --build --preset native-release-user --parallel 3
-ctest --preset native-release-user -R '^maintenance_(program_test|demo\.example)$' -V
+slate build --preset tests
+slate test --preset tests --filter 'maintenance'
 ```
 
 Or run the example directly in the same runtime environment:
 
 ```powershell
-./build/native-release-user/bin/maintenance_demo.exe build/native-release-user/examples/maintenance/bundle/bundle.json
+./out/tests/windows-x64/llvm-mingw-x64/bin/maintenance_demo.exe out/tests/windows-x64/llvm-mingw-x64/examples/maintenance/bundle/bundle.json
 ```
 
 The normal build prepares the original schema/scripts, generated bundle and

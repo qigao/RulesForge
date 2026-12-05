@@ -2,6 +2,7 @@
 #include "script/script_invoker.hpp"
 #include "runtime/i_network_callback.hpp"
 #include "execution/rhs_backend_plan.hpp"
+#include "execution/rhs_runner.hpp"
 #include "runtime/stateful_session.hpp"
 #include "execution/scalar_function.hpp"
 #include "expression_descriptor.hpp"
@@ -107,7 +108,8 @@ RhsExecutor::~RhsExecutor() = default;
 void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                           ::Token& token,
                           RhsBindingLayout const& bindings,
-                          std::string const& rule_name) {
+                          std::string const& rule_name,
+                          std::size_t rule_index) {
     current_token_ = &token;
     bindings_ = &bindings;
     current_rule_name_ = rule_name;
@@ -123,35 +125,20 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
     bool committed = false;
 
     try {
-        if (command_program.entry == nullptr) {
-            g_cpp_action_plan_error_count.fetch_add(1, std::memory_order_relaxed);
-            throw std::runtime_error("RHS MIR program is not compiled");
-        }
-
         std::vector<std::map<BindingId, ConstraintValue>> scope_stack;
-        RhsMirFrame frame{};
-
-        for (;;) {
-            auto const status = static_cast<RhsMirStatus>(command_program.entry(&frame));
-            if (status == RhsMirStatus::Done) {
-                break;
-            }
-            if (status != RhsMirStatus::HostRequest) {
-                throw std::logic_error("Invalid MIR RHS execution status");
-            }
-
-            switch (static_cast<RhsHostRequest>(frame.request)) {
+        auto request = [&](RhsHostRequest kind, int64_t index) -> int32_t {
+            switch (kind) {
                 case RhsHostRequest::ExecCommand: {
-                    auto const idx = static_cast<std::size_t>(frame.index);
-                    if (idx >= command_program.commands.size()) {
+                    auto const idx = static_cast<std::size_t>(index);
+                    if (index < 0 || static_cast<uint64_t>(index) >= command_program.commands.size()) {
                         throw std::logic_error("MIR RHS command index out of range");
                     }
                     execute_command(*command_program.commands[idx]);
-                    break;
+                    return 0;
                 }
                 case RhsHostRequest::EvalCondition: {
-                    auto const idx = static_cast<std::size_t>(frame.index);
-                    if (idx >= command_program.conditions.size()) {
+                    auto const idx = static_cast<std::size_t>(index);
+                    if (index < 0 || static_cast<uint64_t>(index) >= command_program.conditions.size()) {
                         throw std::logic_error("MIR RHS condition index out of range");
                     }
                     auto const& cond = *command_program.conditions[idx];
@@ -168,12 +155,13 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()),
                         std::memory_order_relaxed);
                     g_expression_exec_count.fetch_add(1, std::memory_order_relaxed);
-                    frame.flag = *simple_value ? 1 : 0;
-                    break;
+                    return *simple_value ? 1 : 0;
                 }
                 case RhsHostRequest::EnterScope: {
+                    if (scope_stack.size() == kRhsMaxNestingDepth)
+                        throw std::length_error("RHS scope limit exceeded");
                     scope_stack.push_back(script_results_);
-                    break;
+                    return 0;
                 }
                 case RhsHostRequest::LeaveScope: {
                     if (scope_stack.empty()) {
@@ -181,12 +169,31 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                     }
                     script_results_.swap(scope_stack.back());
                     scope_stack.pop_back();
-                    break;
+                    return 0;
                 }
                 default:
                     throw std::logic_error("Invalid MIR RHS host request");
             }
+        };
+
+        if (runner_) {
+            runner_->execute(rule_index, request);
+        } else {
+            if (!command_program.entry) {
+                g_cpp_action_plan_error_count.fetch_add(1, std::memory_order_relaxed);
+                throw std::runtime_error("RHS MIR program is not compiled");
+            }
+            RhsMirFrame frame{};
+            for (;;) {
+                auto const status = static_cast<RhsMirStatus>(command_program.entry(&frame));
+                if (status == RhsMirStatus::Done) break;
+                if (status != RhsMirStatus::HostRequest)
+                    throw std::logic_error("Invalid MIR RHS execution status");
+                auto const result = request(static_cast<RhsHostRequest>(frame.request), frame.index);
+                if (frame.request == static_cast<int64_t>(RhsHostRequest::EvalCondition)) frame.flag = result;
+            }
         }
+        if (!scope_stack.empty()) throw std::logic_error("Unclosed RHS scope");
 
         callback_.end_rhs_transaction(true);
         committed = true;

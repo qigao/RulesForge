@@ -31,6 +31,7 @@ class QueryEngine;
 
 namespace rulesforge {
 class RhsExecutor;
+class RhsRunner;
 class ScriptInvoker;
 } // namespace rulesforge
 
@@ -68,6 +69,8 @@ public:
 
   ~StatefulSession();
   void set_script_invoker(rulesforge::ScriptInvoker *scripts);
+  // The selected runner must outlive the session and execute on its owner thread.
+  void set_rhs_runner(rulesforge::RhsRunner& runner);
   bool is_executing() const { return execution_active_; }
 
   QueryResult execute_query(std::string const &query_name, std::vector<QueryValue> const& args = {});

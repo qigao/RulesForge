@@ -1,0 +1,71 @@
+{
+  "targets": {
+    "production_routing_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "routing_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_SCENARIO_BUNDLE": "\"$builddir/examples/production_routing/test-bundle/bundle.json\""
+        },
+        "includeDirs": [
+          ".."
+        ]
+      },
+      "test": {
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/examples/production_routing/test-bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:production_routing_test}"
+        ]
+      }
+    },
+    "production_routing_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/production_routing/bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:production_routing_demo}",
+          "$builddir/examples/production_routing/bundle/bundle.json"
+        ],
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle"
+      }
+    }
+  }
+}

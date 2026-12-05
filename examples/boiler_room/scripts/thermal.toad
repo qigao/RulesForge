@@ -1,4 +1,4 @@
-func calculate(sample, model, efficiency, efficiencyTick, efficiencyEpoch, efficiencyValid) {
+function calculate(sample, model, efficiency, efficiencyTick, efficiencyEpoch, efficiencyValid) {
     heat = 0.0;
     if (sample.waterValid) {
         heat = boiler_heat_kw(sample.flow, sample.supply, sample.returnTemp, model.rho, model.cp);

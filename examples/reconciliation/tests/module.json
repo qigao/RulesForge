@@ -1,0 +1,71 @@
+{
+  "targets": {
+    "reconciliation_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "reconciliation_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_SCENARIO_BUNDLE": "\"$builddir/examples/reconciliation/test-bundle/bundle.json\""
+        },
+        "includeDirs": [
+          ".."
+        ]
+      },
+      "test": {
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/examples/reconciliation/test-bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:reconciliation_test}"
+        ]
+      }
+    },
+    "reconciliation_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/reconciliation/bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:reconciliation_demo}",
+          "$builddir/examples/reconciliation/bundle/bundle.json"
+        ],
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle"
+      }
+    }
+  }
+}

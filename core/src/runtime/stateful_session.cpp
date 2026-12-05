@@ -671,7 +671,8 @@ void StatefulSession::fire_activation(Activation& activation) {
         if (!rhs_program) {
             throw std::runtime_error("RHS command program unavailable for rule '" + activation.rule->name + "'");
         }
-        rhs_executor_->execute(*rhs_program, activation.token, *activation.bindings, activation.rule->name);
+        rhs_executor_->execute(*rhs_program, activation.token, *activation.bindings,
+                               activation.rule->name, activation.rule->rhs_plan_index);
         if (tracing_enabled) {
             auto rhs_t1 = std::chrono::steady_clock::now();
             rhs_us += static_cast<uint64_t>(
@@ -991,6 +992,10 @@ std::map<int, std::shared_ptr<ReteNode>> StatefulSession::get_nodes() const {
 
 void StatefulSession::set_script_invoker(rulesforge::ScriptInvoker *scripts) {
     rhs_executor_->set_script_invoker(scripts);
+}
+
+void StatefulSession::set_rhs_runner(rulesforge::RhsRunner& runner) {
+    rhs_executor_->set_runner(runner);
 }
 
 void StatefulSession::begin_rhs_transaction() {

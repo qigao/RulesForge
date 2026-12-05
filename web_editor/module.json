@@ -1,0 +1,74 @@
+{
+    "include": [
+        "tests/module.json"
+    ],
+    "targets": {
+        "turbowasm_core": {
+            "provider": {
+                "root": "${envPath:TURBOWASM_ROOT}"
+            },
+            "public": {
+                "requiredIncludeDirs": [
+                    "include"
+                ],
+                "libs": [
+                    "lib/libturbowasm.a"
+                ],
+                "deps": [
+                    "cmeta_cmeta",
+                    "simd",
+                    "salts"
+                ]
+            }
+        },
+        "rulesforge_web_editor_service": {
+            "kind": "static",
+            "sources": {
+                "files": [
+                    "src/web_editor_service.cpp",
+                    "src/http_server.cpp",
+                    "src/wasm_rhs.cpp",
+                    "src/wasm_execution.cpp"
+                ]
+            },
+            "public": {
+                "deps": [
+                    "rfl_parser",
+                    "chttp_app"
+                ],
+                "includeDirs": [
+                    "include"
+                ],
+                "defines": {
+                    "RULESFORGE_WEB_EDITOR_DEFAULT_WEB_ROOT": "\"$moduledir/web\""
+                }
+            },
+            "private": {
+                "deps": [
+                    "engine",
+                    "data_bind",
+                    "json_parser",
+                    "salts",
+                    "turbowasm_core"
+                ],
+                "includeDirs": [
+                    "$root/core/src",
+                    "$root/rulesforge/include"
+                ]
+            }
+        },
+        "rulesforge_web_editor": {
+            "kind": "executable",
+            "sources": {
+                "files": [
+                    "src/main.cpp"
+                ]
+            },
+            "private": {
+                "deps": [
+                    "rulesforge_web_editor_service"
+                ]
+            }
+        }
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "forEach": [
+    {
+      "files": [
+        "*_benchmark.cpp"
+      ],
+      "target": {
+        "kind": "executable",
+        "when": {
+          "config": "benchmark"
+        },
+        "private": {
+          "deps": [
+            "tinytest",
+            "simd",
+            "engine"
+          ]
+        },
+        "test": {
+          "namePrefix": "engine.",
+          "labels": [
+            "benchmark",
+            "long"
+          ],
+          "timeout": 600
+        }
+      }
+    }
+  ]
+}

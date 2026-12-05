@@ -1,0 +1,96 @@
+{
+  "version": "0.2.0",
+  "include": [
+    "slates/platforms.json",
+    "slates/tools.json"
+  ],
+  "env": [
+    "VCPKG_INSTALLED_DIR",
+    "LLVM_MINGW_ROOT",
+    "ANDROID_NDK_TOOLCHAIN_DIR",
+    "SALTS_BASE_ROOT",
+    "CMETA_ROOT",
+    "SALTS_UTILS_ROOT",
+    "SALTS_CORE_ROOT",
+    "SALTS_BASE_HOST_ROOT",
+    "CMETA_HOST_ROOT",
+    "SALTS_UTILS_HOST_ROOT",
+    "TOAD_ROOT",
+    "TURBOWASM_ROOT",
+    "CHTTP_ROOT",
+    "LEMON_ROOT",
+    "RE2C_ROOT",
+    "TURBOSCRIPT_MSVC_SALTS_BASE_ROOT",
+    "TURBOSCRIPT_MSVC_CMETA_ROOT",
+    "TURBOSCRIPT_MSVC_SALTS_UTILS_ROOT"
+  ],
+  "defaultPreset": "release",
+  "modules": [
+    "core",
+    "rulesforge",
+    "web_editor",
+    "examples"
+  ],
+  "libraries": [
+    "${envPath:TOAD_ROOT}/share/Toad/module.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/asn1/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/cmd_parser/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/cyaml/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/query_vm/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/simd/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/tinytest/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/uri_parser/pkg.json",
+    "${envPath:CMETA_ROOT}/share/slate/cmeta_ace/pkg.json",
+    "${envPath:CMETA_ROOT}/share/slate/cmeta_provider/pkg.json",
+    "${envPath:SALTS_UTILS_ROOT}/share/slate/jinja/pkg.json",
+    "${envPath:SALTS_UTILS_ROOT}/share/slate/salts_quickjs_binding/pkg.json",
+    "${envPath:SALTS_CORE_ROOT}/share/slate/cnet/pkg.json",
+    "${envPath:SALTS_CORE_ROOT}/share/slate/salts_crypto/pkg.json",
+    "${envPath:CHTTP_ROOT}/share/slate/chttp_app/pkg.json",
+    "${envPath:CHTTP_ROOT}/share/slate/chttp_client/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/unicode/pkg.json"
+  ],
+  "presets": {
+    "base": {
+      "cStd": "c17",
+      "cxxStd": "c++20",
+      "compilePoolDepth": 2,
+      "linkPoolDepth": 2,
+      "tests": false
+    },
+    "release": {
+      "inherits": "base",
+      "config": "release",
+      "options": {
+        "optimization": "speed"
+      },
+      "defines": {
+        "NDEBUG": null
+      }
+    },
+    "tests": {
+      "inherits": "release",
+      "tests": true
+    },
+    "benchmarks": {
+      "inherits": "tests",
+      "config": "benchmark"
+    },
+    "asan-ubsan": {
+      "inherits": "tests",
+      "config": "asan-ubsan",
+      "options": {
+        "sanitizers": "address,undefined",
+        "debugInfo": "full"
+      }
+    },
+    "tsan": {
+      "inherits": "tests",
+      "config": "tsan",
+      "options": {
+        "sanitizers": "thread",
+        "debugInfo": "full"
+      }
+    }
+  }
+}

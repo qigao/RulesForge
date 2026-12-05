@@ -38,6 +38,10 @@ def field(value):
     return struct.pack(">H", len(value)) + value
 
 
+def validate_route(entry_point, fact_type):
+    return frame(b"V" + field(entry_point) + field(fact_type))
+
+
 def push(time, event_id):
     return frame(
         b"P" + struct.pack(">q", time) + field(event_id) + field(b"orders") +
@@ -88,6 +92,22 @@ class WorkerTest(unittest.TestCase):
             batch(5, body=b"high") + frame(b"K") +
             batch(6, expired=1, body=b"normal") + frame(b"K") +
             batch(7) + frame(b"K"),
+        )
+
+    def test_route_validation_preserves_the_first_batch(self):
+        result = self.run_worker(
+            validate_route(b"orders", b"Order") +
+            validate_route(b"unknown", b"Order") +
+            validate_route(b"orders", b"Price") +
+            validate_route(b"orders", b"UnknownType") +
+            watermark(100) + push(100, b"event") + ack(1) + ack(2)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        invalid_route = frame(b"E" + struct.pack(">I", 2))
+        self.assertEqual(
+            result.stdout,
+            frame(b"R") + frame(b"K") + invalid_route * 3 +
+            batch(1) + batch(2, body=b"normal") + frame(b"K") * 2,
         )
 
     def test_oversize_and_unsettled_shutdown_fail(self):

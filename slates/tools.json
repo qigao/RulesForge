@@ -1,0 +1,69 @@
+{
+  "tools": {
+    "rhs-wasm-clang": {
+      "program": "clang",
+      "args": ["--target=wasm32-unknown-unknown", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-nostdlib", "-Wl,--no-entry"],
+      "description": "Compile generated RulesForge RHS C to a standalone WebAssembly module"
+    },
+    "python": {
+      "program": "python3",
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "program": "python"
+        }
+      ]
+    },
+    "stage-bundle": {
+      "tool": "python",
+      "args": ["$root/slates/scripts/stage-bundle.py"],
+      "description": "Stage deployment assets and plugin binaries into a bundle"
+    },
+    "re2c": {
+      "program": "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
+    },
+    "salts-idlc": {
+      "program": "${envPath:SALTS_UTILS_HOST_ROOT}/bin/salts-idlc${host:exe}",
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "envPrepend": {
+            "PATH": [
+              "${envPath:SALTS_BASE_HOST_ROOT}/bin",
+              "${envPath:CMETA_HOST_ROOT}/bin",
+              "${envPath:SALTS_UTILS_HOST_ROOT}/bin"
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "linux"
+          },
+          "envPrepend": {
+            "LD_LIBRARY_PATH": [
+              "${envPath:SALTS_BASE_HOST_ROOT}/lib",
+              "${envPath:CMETA_HOST_ROOT}/lib",
+              "${envPath:SALTS_UTILS_HOST_ROOT}/lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "macos"
+          },
+          "envPrepend": {
+            "DYLD_LIBRARY_PATH": [
+              "${envPath:SALTS_BASE_HOST_ROOT}/lib",
+              "${envPath:CMETA_HOST_ROOT}/lib",
+              "${envPath:SALTS_UTILS_HOST_ROOT}/lib"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

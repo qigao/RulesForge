@@ -28,7 +28,8 @@ private:
 };
 class ScriptProgram {
 public:
-  explicit ScriptProgram(std::string const &bundle);
+  enum class NativeModules { Allowed, Disallowed };
+  explicit ScriptProgram(std::string const &bundle, NativeModules modules = NativeModules::Allowed);
   ~ScriptProgram();
   ScriptProgram(ScriptProgram const &) = delete;
   ScriptProgram &operator=(ScriptProgram const &) = delete;

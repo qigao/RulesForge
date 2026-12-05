@@ -14,15 +14,14 @@ Restore and load the existing released SDK environment from the [root README](..
 Run each command only after the preceding command succeeds:
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -R '^service_entitlements_(test|demo\.example)$' -V --no-tests=error
+slate build --preset tests
+slate test --preset tests --filter 'service_entitlements'
 ```
 
 The executable also accepts a deployed bundle path:
 
 ```powershell
-./build/llvm-mingw-x64-release-user/bin/service_entitlements_demo.exe ./build/llvm-mingw-x64-release-user/examples/service_entitlements/bundle/bundle.json
+./out/tests/windows-x64/llvm-mingw-x64/bin/service_entitlements_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/service_entitlements/bundle/bundle.json
 ```
 
 All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.

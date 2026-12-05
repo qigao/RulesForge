@@ -1,0 +1,14 @@
+import schema "order.schema"
+
+rule "Price"
+when
+    $order: Order(done == false)
+then
+    update $order { total = 99.0 }
+    if $order.amount > 0 {
+        call "pricing.calculate"($order.amount) into $price
+        update $order { total = $price.total, done = true }
+    } else {
+        update $order { total = 0.0, done = true }
+    }
+end

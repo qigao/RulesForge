@@ -1,0 +1,147 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "rfl_parser": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "../src/model/constraint_types.cpp",
+          "../src/model/fact.cpp",
+          "../src/model/parsed_rule.cpp",
+          "../src/model/token.cpp",
+          "../src/model/value_types.cpp",
+          "src/ast_transformer.cpp",
+          "src/databind_schema_importer.cpp",
+          "src/decision_table_converter.cpp",
+          "src/decision_table_parser.cpp",
+          "src/eval_parser.cpp",
+          "src/rfl_frontend.cpp",
+          "src/rfl_parser_impl.cpp",
+          "src/rhs_binding_validator.cpp",
+          "src/rhs_parser.cpp",
+          "src/rhs_token_stream.cpp",
+          "src/scalar_number.cpp",
+          "src/scalar_program.cpp",
+          "src/semantic_analyzer.cpp",
+          "$builddir/rfl/rfl_lexer.cpp",
+          "$builddir/rfl/native_words.cpp",
+          "$builddir/rfl/scalar_lexer.cpp",
+          "$builddir/rfl/rfl_grammar_lemon.cpp"
+        ]
+      },
+      "public": {
+        "deps": [
+          "salts"
+        ],
+        "includeDirs": [
+          "include",
+          "../include"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cmeta_cstl",
+          "csv_parser",
+          "data_bind",
+          "mir_jit"
+        ],
+        "includeDirs": [
+          ".",
+          "$builddir/rfl"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "public": {
+            "defines": {
+              "NOMINMAX": null,
+              "WIN32_LEAN_AND_MEAN": null
+            }
+          }
+        }
+      ],
+      "preTasks": [
+        {
+          "name": "rfl_lexer",
+          "tool": "re2c",
+          "inputs": [
+            "$moduledir/parser/rfl_lexer.re",
+            "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
+          ],
+          "outputs": [
+            "$builddir/rfl/rfl_lexer.cpp"
+          ],
+          "args": [
+            "-W",
+            "--no-debug-info",
+            "-o",
+            "$builddir/rfl/rfl_lexer.cpp",
+            "$moduledir/parser/rfl_lexer.re"
+          ]
+        },
+        {
+          "name": "native_words",
+          "tool": "re2c",
+          "inputs": [
+            "$moduledir/parser/native_words.re",
+            "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
+          ],
+          "outputs": [
+            "$builddir/rfl/native_words.cpp"
+          ],
+          "args": [
+            "-W",
+            "--no-debug-info",
+            "-o",
+            "$builddir/rfl/native_words.cpp",
+            "$moduledir/parser/native_words.re"
+          ]
+        },
+        {
+          "name": "scalar_lexer",
+          "tool": "re2c",
+          "inputs": [
+            "$moduledir/parser/scalar_lexer.re",
+            "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
+          ],
+          "outputs": [
+            "$builddir/rfl/scalar_lexer.cpp"
+          ],
+          "args": [
+            "-W",
+            "--no-debug-info",
+            "-o",
+            "$builddir/rfl/scalar_lexer.cpp",
+            "$moduledir/parser/scalar_lexer.re"
+          ]
+        },
+        {
+          "name": "rfl_grammar",
+          "tool": "python",
+          "inputs": [
+            "$moduledir/parser/rfl_grammar_lemon.y",
+            "${envPath:LEMON_ROOT}/share/lemon/lempar.c",
+            "${envPath:LEMON_ROOT}/bin/lemon${host:exe}",
+            "$root/slates/scripts/generate-grammar.py"
+          ],
+          "outputs": [
+            "$builddir/rfl/rfl_grammar_lemon.cpp",
+            "$builddir/rfl/rfl_grammar_lemon.h"
+          ],
+          "args": [
+            "$root/slates/scripts/generate-grammar.py",
+            "${envPath:LEMON_ROOT}/bin/lemon${host:exe}",
+            "${envPath:LEMON_ROOT}/share/lemon/lempar.c",
+            "$moduledir/parser/rfl_grammar_lemon.y",
+            "$builddir/rfl"
+          ]
+        }
+      ]
+    }
+  }
+}

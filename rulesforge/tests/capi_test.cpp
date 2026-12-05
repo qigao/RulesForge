@@ -1,6 +1,7 @@
 #include "tinytest.hpp"
 #include "rules_forge.h"
 #include "data_bind.h"
+#include "data_bind_temporal_adapter.h"
 #include "model/fact.hpp"
 
 #include <cmath>
@@ -43,7 +44,7 @@ suite("CAPI") {
     group("Initialization and Cleanup") {
         it("initializes and cleans up") {
             check_greater_equal(DATA_BIND_VERSION, 30000);
-            check_equal(DATA_BIND_ABI_VERSION, 10);
+            check_equal(DATA_BIND_ABI_VERSION, 15);
             check_equal(data_bind_library_version(), DATA_BIND_VERSION);
             check_equal(data_bind_abi_version(), DATA_BIND_ABI_VERSION);
             check_not_null(data_bind_version_string());
@@ -85,10 +86,15 @@ suite("CAPI") {
                 auto const* source_tags = data_bind_value_get(source, "tags");
                 auto const* source_attrs = data_bind_value_get(source, "attrs");
                 size_t source_bytes_len = 0;
-                auto const* source_bytes = data_bind_value_as_bytes(
-                    data_bind_value_get(source, "raw"), &source_bytes_len);
-                char const* source_bigint = data_bind_value_as_bigint_string(
-                    data_bind_value_get(source, "count"));
+                uint8_t const* source_bytes = nullptr;
+                char const* source_bigint = nullptr;
+                size_t source_bigint_len = 0;
+                check_equal(data_bind_value_get_bytes(
+                                data_bind_value_get(source, "raw"), &source_bytes, &source_bytes_len),
+                            DATA_BIND_OK);
+                check_equal(data_bind_value_get_bigint(
+                                data_bind_value_get(source, "count"), &source_bigint, &source_bigint_len),
+                            DATA_BIND_OK);
 
                 check_equal(data_bind_value_clone(source, &copy), DATA_BIND_OK);
                 check_not_null(copy);
@@ -108,15 +114,21 @@ suite("CAPI") {
                         static_cast<void const*>(data_bind_value_get(copy, "attrs")),
                         static_cast<void const*>(source_attrs));
                     size_t copy_bytes_len = 0;
-                    auto const* copy_bytes = data_bind_value_as_bytes(
-                        data_bind_value_get(copy, "raw"), &copy_bytes_len);
+                    uint8_t const* copy_bytes = nullptr;
+                    check_equal(data_bind_value_get_bytes(
+                                    data_bind_value_get(copy, "raw"), &copy_bytes, &copy_bytes_len),
+                                DATA_BIND_OK);
                     check_equal(copy_bytes_len, source_bytes_len);
                     check_not_equal(static_cast<void const*>(copy_bytes),
                                     static_cast<void const*>(source_bytes));
-                    check_not_equal(
-                        static_cast<void const*>(data_bind_value_as_bigint_string(
-                            data_bind_value_get(copy, "count"))),
-                        static_cast<void const*>(source_bigint));
+                    char const* copy_bigint = nullptr;
+                    size_t copy_bigint_len = 0;
+                    check_equal(data_bind_value_get_bigint(
+                                    data_bind_value_get(copy, "count"), &copy_bigint, &copy_bigint_len),
+                                DATA_BIND_OK);
+                    check_equal(copy_bigint_len, source_bigint_len);
+                    check_not_equal(static_cast<void const*>(copy_bigint),
+                                    static_cast<void const*>(source_bigint));
                 }
             }
 
@@ -124,38 +136,58 @@ suite("CAPI") {
             source = nullptr;
             if (copy) {
                 auto const* header = data_bind_value_get(copy, "header");
-                check_equal(data_bind_value_as_int(data_bind_value_get(header, "seq")), 7);
+                int32_t sequence = 0;
+                check_equal(data_bind_value_get_int32(data_bind_value_get(header, "seq"), &sequence),
+                            DATA_BIND_OK);
+                check_equal(sequence, 7);
 
                 auto const* values = data_bind_value_get(copy, "values");
                 check(data_bind_value_kind(values) == DATA_BIND_VALUE_LIST);
                 check_equal(data_bind_value_count(values), 2);
-                check_equal(data_bind_value_as_int(data_bind_value_at(values, 1)), 4);
+                int32_t number = 0;
+                check_equal(data_bind_value_get_int32(data_bind_value_at(values, 1), &number),
+                            DATA_BIND_OK);
+                check_equal(number, 4);
 
                 auto const* tags = data_bind_value_get(copy, "tags");
                 check(data_bind_value_kind(tags) == DATA_BIND_VALUE_SET);
                 check_equal(data_bind_value_count(tags), 2);
-                check_equal(data_bind_value_as_string(data_bind_value_at(tags, 1)), "beta");
+                char const* tag = nullptr;
+                size_t tag_len = 0;
+                check_equal(data_bind_value_get_string(data_bind_value_at(tags, 1), &tag, &tag_len),
+                            DATA_BIND_OK);
+                if (tag) {
+                    check_equal(std::string(tag, tag_len), std::string("beta"));
+                }
 
                 auto const* attrs = data_bind_value_get(copy, "attrs");
                 check(data_bind_value_kind(attrs) == DATA_BIND_VALUE_MAP);
                 check_equal(data_bind_value_count(attrs), 2);
                 DataBindMapEntry first_attr = data_bind_value_map_entry_at(attrs, 0);
                 check_equal(first_attr.key, "x");
-                check_equal(data_bind_value_as_int(first_attr.value), 30);
+                int32_t attribute = 0;
+                check_equal(data_bind_value_get_int32(first_attr.value, &attribute), DATA_BIND_OK);
+                check_equal(attribute, 30);
 
                 size_t bytes_len = 0;
-                auto const* bytes = data_bind_value_as_bytes(
-                    data_bind_value_get(copy, "raw"), &bytes_len);
+                uint8_t const* bytes = nullptr;
+                check_equal(data_bind_value_get_bytes(data_bind_value_get(copy, "raw"), &bytes, &bytes_len),
+                            DATA_BIND_OK);
                 check_equal(bytes_len, 2);
-                check_equal(std::memcmp(bytes, "Az", 2), 0);
+                if (bytes_len == 2 && bytes) {
+                    check_equal(std::memcmp(bytes, "Az", 2), 0);
+                }
 
                 char text[64] = {0};
-                check_equal(data_bind_value_as_uuid_string(
+                check_equal(data_bind_value_format_uuid(
                                  data_bind_value_get(copy, "id"), text, sizeof(text)),
                              "01890f3e-5c5a-7cc2-9f2b-8b7f47f0c001");
-                check_within(data_bind_value_as_datetime_timestamp(
-                                    data_bind_value_get(copy, "at")),
-                                1141478874.0, 0.001);
+                DataBindDateTime datetime{};
+                check_equal(data_bind_value_get_datetime(data_bind_value_get(copy, "at"), &datetime),
+                            DATA_BIND_OK);
+                int64_t seconds = 0;
+                check_equal(data_bind_temporal_to_unix_seconds(&datetime, &seconds), DATA_BIND_OK);
+                check_equal(seconds, 1141478874);
 
                 DataBindDate date{};
                 check_equal(data_bind_value_get_date(
@@ -165,17 +197,24 @@ suite("CAPI") {
                 check_equal(data_bind_value_get_time(
                                  data_bind_value_get(copy, "t"), &time), DATA_BIND_OK);
                 check_equal(time.millisecond, 123);
-                check_equal(static_cast<int>(data_bind_value_as_duration_milliseconds(
-                                 data_bind_value_get(copy, "span"))), 5405250);
+                int64_t duration = 0;
+                check_equal(data_bind_value_get_duration_milliseconds(
+                                data_bind_value_get(copy, "span"), &duration), DATA_BIND_OK);
+                check_equal(duration, 5405250);
 
                 DataBindDecimal decimal{};
                 check_equal(data_bind_value_get_decimal(
                                  data_bind_value_get(copy, "price"), &decimal), DATA_BIND_OK);
                 check_equal(static_cast<int>(decimal.mantissa), 12345);
                 check_equal(decimal.scale, 2);
-                check_equal(data_bind_value_as_bigint_string(
-                                 data_bind_value_get(copy, "count")),
-                             "123456789012345678901234567890");
+                char const* bigint = nullptr;
+                size_t bigint_len = 0;
+                check_equal(data_bind_value_get_bigint(data_bind_value_get(copy, "count"),
+                                                       &bigint, &bigint_len), DATA_BIND_OK);
+                if (bigint) {
+                    check_equal(std::string(bigint, bigint_len),
+                                std::string("123456789012345678901234567890"));
+                }
                 DataBindMoney money{};
                 check_equal(data_bind_value_get_money(
                                  data_bind_value_get(copy, "total"), &money), DATA_BIND_OK);

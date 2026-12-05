@@ -1,0 +1,71 @@
+{
+  "targets": {
+    "cold_chain_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "cold_chain_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_SCENARIO_BUNDLE": "\"$builddir/examples/cold_chain/test-bundle/bundle.json\""
+        },
+        "includeDirs": [
+          ".."
+        ]
+      },
+      "test": {
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/examples/cold_chain/test-bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:cold_chain_test}"
+        ]
+      }
+    },
+    "cold_chain_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/cold_chain/bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:cold_chain_demo}",
+          "$builddir/examples/cold_chain/bundle/bundle.json"
+        ],
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle"
+      }
+    }
+  }
+}

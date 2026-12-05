@@ -1,4 +1,4 @@
-func score(plan, model) {
+function score(plan, model) {
     if (model.capacityKwh <= 0 || model.reserveKwh < 0 || model.reserveKwh > model.capacityKwh ||
         model.initialKwh < model.reserveKwh || model.initialKwh > model.capacityKwh ||
         model.finalKwh < model.reserveKwh || model.finalKwh > model.capacityKwh ||

@@ -3,6 +3,7 @@
 #include "databind_schema_importer.hpp"
 #include "diagnostics/logging_control.hpp"
 #include "rfl_compile_workspace.hpp"
+#include "runtime/rfl_source.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -53,14 +54,19 @@ std::vector<RflSource> resolve_disk_import(std::vector<std::string> const& roots
   return {};
 }
 
+bool validate_workspace(RflWorkspace& workspace, std::vector<std::string> const& roots,
+                        std::vector<StructuredError>& errors, std::string const& source) {
+  return errors.empty() &&
+         rulesforge::import_databind_schemas(workspace.state, roots, errors, source) &&
+         rulesforge::detail::analyze_rfl_workspace(workspace.state, source, errors);
+}
+
 std::shared_ptr<KnowledgeBase> finish_workspace(RflWorkspace& workspace,
                                                std::vector<std::string> const& roots,
                                                ParsingResult& result, std::string const& source,
                                                bool log_errors) {
   result.success = false;
-  if (result.errors.empty() &&
-      rulesforge::import_databind_schemas(workspace.state, roots, result.errors, source) &&
-      rulesforge::detail::analyze_rfl_workspace(workspace.state, source, result.errors)) {
+  if (validate_workspace(workspace, roots, result.errors, source)) {
     auto program = rulesforge::detail::publish_rfl_workspace(std::move(workspace.state), source,
                                                               result.errors);
     result.success = static_cast<bool>(program);
@@ -82,23 +88,37 @@ std::shared_ptr<KnowledgeBase> rulesforge::detail::publish_rfl_workspace(
   }
 }
 
-std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& input, ParsingResult& result,
-                                                   std::string const& source_name, bool log_errors,
-                                                   std::shared_ptr<rulesforge::ScriptCatalog const> scripts) {
-  result = {};
-  auto const source = source_name.empty() ? std::string("<input>") : source_name;
+std::optional<parser_state> rulesforge::detail::prepare_rfl_source(
+    std::string const& input, std::string const& source, std::vector<StructuredError>& errors,
+    std::shared_ptr<ScriptCatalog const> scripts) {
   std::filesystem::path path(source);
   std::vector<std::string> roots{path.parent_path().string()};
-  RflWorkspace workspace(result.errors, [&](std::string_view relative, bool wildcard) {
+  RflWorkspace workspace(errors, [&](std::string_view relative, bool wildcard) {
     return resolve_disk_import(roots, relative, wildcard);
   });
   workspace.state.script_catalog = std::move(scripts);
   try {
     workspace.load(input, source, std::filesystem::weakly_canonical(path).generic_string(), true);
   } catch (std::runtime_error const& error) {
-    result.errors.push_back({.file_name = source, .message = error.what()});
+    errors.push_back({.file_name = source, .message = error.what()});
   }
-  return finish_workspace(workspace, roots, result, source, log_errors);
+  if (!validate_workspace(workspace, roots, errors, source)) return std::nullopt;
+  return std::move(workspace.state);
+}
+
+std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& input, ParsingResult& result,
+                                                   std::string const& source_name, bool log_errors,
+                                                   std::shared_ptr<rulesforge::ScriptCatalog const> scripts) {
+  result = {.success = false, .errors = {}};
+  auto const source = source_name.empty() ? std::string("<input>") : source_name;
+  auto state = rulesforge::detail::prepare_rfl_source(input, source, result.errors, std::move(scripts));
+  if (state) {
+    auto program = rulesforge::detail::publish_rfl_workspace(std::move(*state), source, result.errors);
+    result.success = static_cast<bool>(program);
+    if (result.success) return program;
+  }
+  if (log_errors) log_parsing_errors(result);
+  return nullptr;
 }
 
 std::shared_ptr<KnowledgeBase> build_knowledge_base(ParsingResult& result, std::string const& file_path) {

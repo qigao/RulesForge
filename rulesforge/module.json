@@ -1,0 +1,136 @@
+{
+  "include": [
+    "tests/module.json"
+  ],
+  "targets": {
+    "RulesForge": {
+      "kind": "shared",
+      "outputPrefix": "lib",
+      "sources": {
+        "files": [
+          "src/rules_forge.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "engine"
+        ],
+        "defines": {
+          "RULES_FORGE_BUILD": null
+        }
+      },
+      "public": {
+        "deps": [
+          "salts",
+          "data_bind"
+        ],
+        "includeDirs": [
+          "include"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,-z,max-page-size=16384",
+              "-Wl,-z,common-page-size=16384"
+            ]
+          }
+        }
+      ],
+      "install": {
+        "packageDeps": true,
+        "headers": [
+          {
+            "from": "include",
+            "to": "include"
+          }
+        ],
+        "assets": [
+          {
+            "from": "$root/LICENSE",
+            "to": "share/RulesForge"
+          },
+          {
+            "from": "$root/THIRD_PARTY_NOTICES.md",
+            "to": "share/RulesForge"
+          }
+        ]
+      }
+    },
+    "rulesforge_toad": {
+      "kind": "cmeta_plugin",
+      "sources": {
+        "files": [
+          "toad/provider.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "toad_script",
+          "data_bind",
+          "cmeta_provider",
+          "cmeta_plugin_abi"
+        ],
+        "includeDirs": [
+          "$root/core/include"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,-z,max-page-size=16384",
+              "-Wl,-z,common-page-size=16384"
+            ]
+          }
+        }
+      ],
+      "install": {}
+    },
+    "rulesforge_quickjs": {
+      "kind": "cmeta_plugin",
+      "sources": {
+        "files": ["quickjs/provider.cpp"]
+      },
+      "private": {
+        "deps": ["salts_quickjs_binding", "cmeta_provider", "cmeta_plugin_abi"],
+        "includeDirs": ["$root/core/include"]
+      },
+      "variants": [
+        {
+          "when": {"os": "android"},
+          "private": {"linkFlags": ["-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384"]}
+        }
+      ],
+      "install": {
+        "assets": [
+          {
+            "from": "${envPath:SALTS_UTILS_ROOT}/share/licenses/quickjs-ng/copyright",
+            "to": "share/RulesForge/quickjs-ng"
+          }
+        ]
+      }
+    },
+    "rulesforge_stream_worker": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "worker/main.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge"
+        ]
+      },
+      "install": {}
+    }
+  }
+}

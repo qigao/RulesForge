@@ -1,0 +1,43 @@
+{
+  "targets": {
+    "maintenance_math": {
+      "kind": "cmeta_plugin",
+      "sources": {
+        "files": [
+          "native_math.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "toad_plugin_abi"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,-z,max-page-size=16384",
+              "-Wl,-z,common-page-size=16384"
+            ]
+          }
+        }
+      ]
+    },
+    "maintenance_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "maintenance_demo.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge"
+        ]
+      }
+    }
+  }
+}

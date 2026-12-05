@@ -190,13 +190,18 @@ worker instance and its own release generation.
 | Direction | Opcode | Fields after opcode |
 | --- | --- | --- |
 | Worker | `R` | Ready after Program and session creation. |
+| Host | `V` | Entry-point name and schema-imported fact type name. Returns `K` for an accepted route or `E` for a rejected route. |
 | Host | `P` | Signed 64-bit event time in milliseconds, event ID name, entry-point name, fact type name, and the input JSON in the remaining bytes. |
 | Host | `W` | Signed 64-bit watermark in milliseconds. |
 | Host | `D` | Drain pending rule work. |
 | Host | `A` | Unsigned 64-bit batch ID to acknowledge in order. |
 | Worker | `B` | Unsigned 64-bit batch ID, 1-byte step status, unsigned 64-bit expired-event count, 2-byte output count, and that many output records. |
-| Worker | `K` | Successful acknowledgement. |
+| Worker | `K` | Successful acknowledgement or route validation. |
 | Worker | `E` | 4-byte RulesForge status code. A startup error exits after sending the frame. |
+
+After `R`, the host can validate its configured routes with `V` before admitting
+input. The check uses the same entry-point lookup as event admission and leaves
+events, the watermark and outstanding batches untouched.
 
 The worker selects `Delivery` output facts. Each record contains a sink name and
 a 2-byte body length followed by up to 16 KiB of body bytes. RFL supplies

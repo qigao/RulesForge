@@ -1,0 +1,71 @@
+{
+  "targets": {
+    "energy_dispatch_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "energy_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_SCENARIO_BUNDLE": "\"$builddir/examples/energy_dispatch/test-bundle/bundle.json\""
+        },
+        "includeDirs": [
+          ".."
+        ]
+      },
+      "test": {
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/examples/energy_dispatch/test-bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:energy_dispatch_test}"
+        ]
+      }
+    },
+    "energy_dispatch_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/energy_dispatch/bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:energy_dispatch_demo}",
+          "$builddir/examples/energy_dispatch/bundle/bundle.json"
+        ],
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle"
+      }
+    }
+  }
+}

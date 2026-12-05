@@ -1,4 +1,4 @@
-func decide(meanRisk, peakRisk, count, model, permit) {
+function decide(meanRisk, peakRisk, count, model, permit) {
     if (count < 3) { throw "window is not ready"; };
     if (model.criticality <= 0 || model.inspectionCost < 0 || model.stopCost < 0 || model.failureCost < 0) {
         throw "invalid maintenance cost model";
@@ -18,7 +18,7 @@ export("decide");
 
 // A second deployment can select a more conservative strategy without changing
 // the binding name, argument schema, or the windows retained by existing sessions.
-func decide_conservative(meanRisk, peakRisk, count, model, permit) {
+function decide_conservative(meanRisk, peakRisk, count, model, permit) {
     return decide(meanRisk * 5.0, peakRisk, count, model, permit);
 };
 export("decide_conservative");

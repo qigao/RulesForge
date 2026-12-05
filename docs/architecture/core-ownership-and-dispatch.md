@@ -250,9 +250,8 @@ MIR 的重复调用和整个程序生命周期在[同一 benchmark 快照](#benc
 presets，也不新增测试子集开关；每条命令成功后才执行下一条：
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON -DBUILD_BENCHMARK=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -L '^benchmark$' -j 1 -V --no-tests=error `
+slate build --preset tests
+slate test --preset benchmarks --label benchmark
   --output-log "$PWD/build/benchmark-results.log" `
   --output-junit "$PWD/build/benchmark-results.xml"
 ```
@@ -303,11 +302,12 @@ JUnit 为 build/core-layout-full-results.xml。未验证其他平台或 sanitize
 ## 验证入口
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON -DBUILD_BENCHMARK=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user --output-on-failure --timeout 180
-ctest --preset llvm-mingw-x64-release-user -R '^text_compare_benchmark' -V
-ctest --preset llvm-mingw-x64-release-user -R '^(scalar_program_test|scalar_jit_test|scalar_program_benchmark)' -V
+slate build --preset tests
+slate test --preset tests
+slate test --preset tests --filter 'text_compare_benchmark'
+slate test --preset tests --filter scalar_program_test
+slate test --preset tests --filter scalar_jit_test
+slate test --preset benchmarks --filter scalar_program_benchmark
 ```
 
 使用已恢复的发布 SDK 环境；没有修改 presets，也没有新配置开关。验证范围是

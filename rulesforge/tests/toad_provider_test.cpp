@@ -104,21 +104,21 @@ suite("Released Toad provider") {
   it("admits the real DSO and returns a typed result") {
     Fixture f;
     rf_script_diagnostic d{};
-    int status = f.open("func calculate(x){return x+7;};export(\"calculate\");", d);
+    int status = f.open("function calculate(x){return x+7;};export(\"calculate\");", d);
     info("%s", d.message);
     check_equal(status, 0);
     double answer = 0;
-    toad_script_value_view_t arg{};
-    arg.kind = TOAD_SCRIPT_VALUE_NUMBER;
+    rf_script_value_view arg{};
+    arg.kind = RF_SCRIPT_VALUE_NUMBER;
     arg.as.number = 35;
     rf_script_call call{sizeof(rf_script_call),
                         f.session,
                         0,
                         &arg,
                         1,
-                        [](void *p, const toad_script_value_view_t *v) -> int {
-                          if (v->kind != TOAD_SCRIPT_VALUE_NUMBER)
-                            return TOAD_SCRIPT_STATUS_VALIDATION_ERROR;
+                        [](void *p, const rf_script_value_view *v) -> int {
+                          if (v->kind != RF_SCRIPT_VALUE_NUMBER)
+                            return RF_SCRIPT_VALIDATION_ERROR;
                           *static_cast<double *>(p) = v->as.number;
                           return 0;
                         },
@@ -131,21 +131,21 @@ suite("Released Toad provider") {
   }
   it("rejects I/O and imports in the pure computation profile") {
     for (auto source :
-         {"func calculate(x){return import(\"rulesforge-policy-probe\");};export(\"calculate\");",
-          "func calculate(x){return "
+         {"function calculate(x){return import(\"rulesforge-policy-probe\");};export(\"calculate\");",
+          "function calculate(x){return "
           "file_exists(\"rulesforge-policy-probe-does-not-exist\");};export(\"calculate\");"}) {
       Fixture f;
       rf_script_diagnostic d{};
       int status = f.open(source, d);
       if (!status) {
-        toad_script_value_view_t arg{};
-        arg.kind = TOAD_SCRIPT_VALUE_INT64;
+        rf_script_value_view arg{};
+        arg.kind = RF_SCRIPT_VALUE_INT64;
         rf_script_call request{sizeof(rf_script_call),
                                f.session,
                                0,
                                &arg,
                                1,
-                               [](void *, const toad_script_value_view_t *) -> int { return 0; },
+                               [](void *, const rf_script_value_view *) -> int { return 0; },
                                nullptr,
                                {}};
         status = rf_script_service_invoke(&f.service, &request);
@@ -156,7 +156,7 @@ suite("Released Toad provider") {
   it("rejects a mismatched native request size") {
     Fixture f;
     rf_script_open request{};
-    check_equal(rf_script_service_open(&f.service, &request), TOAD_SCRIPT_STATUS_INVALID_ARGUMENT);
+    check_equal(rf_script_service_open(&f.service, &request), RF_SCRIPT_INVALID_ARGUMENT);
     check_null(request.session);
   }
 }

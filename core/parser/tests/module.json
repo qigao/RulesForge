@@ -1,0 +1,28 @@
+{
+  "forEach": [
+    {
+      "files": [
+        "*.cpp"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "tinytest",
+            "rfl_parser"
+          ],
+          "includeDirs": [
+            "$root/core/src"
+          ],
+          "defines": {
+            "RFL_TEST_DATA_DIR": "\"$root/core/test/test\""
+          }
+        },
+        "test": {
+          "namePrefix": "parser.",
+          "timeout": 180
+        }
+      }
+    }
+  ]
+}

@@ -84,6 +84,7 @@ public:
   ContinuousStepResult drain();
   void acknowledge(std::uint64_t batch_id);
 
+  void validate_route(std::string const& entry_point, std::string const& fact_type) const;
   ContinuousMetrics metrics() const;
   QueryResult execute_query(std::string const& query_name,
                             std::vector<QueryValue> const& args = {});

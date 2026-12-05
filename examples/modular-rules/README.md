@@ -28,8 +28,8 @@ additional large-order discount. `main.rfl` exposes the `PricingResults` query.
 From the repository root in the restored SDK environment:
 
 ```powershell
-./build/native-release-user/bin/drills_engine.exe examples/modular-rules/main.rfl
-ctest --preset native-release-user -R '^documented_examples_test\.engine$' -V
+./out/tests/windows-x64/llvm-mingw-x64/bin/drills_engine.exe examples/modular-rules/main.rfl
+slate test --preset tests --filter 'documented_examples_test.engine'
 ```
 
 The first command checks compilation. The formal regression additionally

@@ -18,6 +18,7 @@ namespace rulesforge {
 
 struct RhsCompiledCommandProgram;
 class ScriptInvoker;
+class RhsRunner;
 
 /**
      * @brief RHS transaction executor driven by MIR-JIT compiled RHS control flow.
@@ -30,6 +31,7 @@ public:
     explicit RhsExecutor(INetworkCallback& callback);
     ~RhsExecutor();
     void set_script_invoker(ScriptInvoker *scripts) { scripts_ = scripts; }
+    void set_runner(RhsRunner& runner) { runner_ = &runner; }
 
     /**
      * @brief Execute a MIR-JIT compiled RHS command program.
@@ -41,7 +43,8 @@ public:
     void execute(RhsCompiledCommandProgram const& command_program,
                  ::Token& token,
                  RhsBindingLayout const& bindings,
-                 std::string const& rule_name);
+                 std::string const& rule_name,
+                 std::size_t rule_index = 0);
 
 private:
     void execute_command(CompiledAction const& action);
@@ -67,6 +70,7 @@ private:
     RhsBindingLayout const* bindings_ = nullptr;
     std::string current_rule_name_;
     ScriptInvoker *scripts_ = nullptr;
+    RhsRunner* runner_ = nullptr;
     std::map<BindingId, ConstraintValue> script_results_;
 };
 

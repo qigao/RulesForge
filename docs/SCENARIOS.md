@@ -32,32 +32,31 @@ IDs, watermarks and retained event-time state, see the
 ## Build and Run
 
 Run from the repository root after restoring and loading the exact SDK environment
-described in the [root README](../README.md#build). CMake does not load `.env`.
+described in the [root README](../README.md#build). Slate reads the declared settings from `.env`.
 Execute the next command only when the preceding command succeeds:
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -L '^scenario$' -j 1 -V --no-tests=error
+slate build --preset tests
+slate test --preset tests --label scenario
 ```
 
-The label selects 15 CTest entries: seven demos, seven business test executables
+The label selects 15 Slate tests: seven demos, seven business test executables
 and one shared mock API test executable. The complete build graph is retained.
 To select one domain:
 
 ```powershell
-ctest --preset llvm-mingw-x64-release-user -R '^energy_dispatch_(test|demo\.example)$' -V --no-tests=error
+slate test --preset tests --filter 'energy_dispatch'
 ```
 
 To run the energy executable directly with its generated bundle:
 
 ```powershell
-./build/llvm-mingw-x64-release-user/bin/energy_dispatch_demo.exe ./build/llvm-mingw-x64-release-user/examples/energy_dispatch/bundle/bundle.json
+./out/tests/windows-x64/llvm-mingw-x64/bin/energy_dispatch_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/energy_dispatch/bundle/bundle.json
 ```
 
-Each domain has the same generated deployment layout under
-`build/llvm-mingw-x64-release-user/examples/<domain>/bundle/`: schema, RFL, script,
-provider and `bundle.json`. Provider/runtime dependencies follow the existing
+Each demo test stages a deployment bundle under
+`out/tests/windows-x64/llvm-mingw-x64/examples/<domain>/bundle/`: schema, RFL, script,
+provider and `bundle.json`. Provider dependencies follow the
 [Program deployment contract](SCRIPT_PROGRAM.md). Toad CALL exports run exclusively
 on the released Toad MIR-JIT backend (`TOAD_SCRIPT_EXEC_JIT`), and core RFL scalar
 expressions and RHS control flow run on RulesForge MIR-JIT. There is no interpreter
@@ -184,9 +183,8 @@ Raw local evidence is `build/scenarios-full-ctest.log` and
 documentation assets. To reproduce the full graph including benchmarks:
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON -DBUILD_BENCHMARK=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -j 1 --output-on-failure --no-tests=error --output-junit "$PWD/build/scenarios-full-results.xml"
+slate build --preset tests
+slate test --preset tests
 ```
 
 Other platforms, sanitizers, real network transports and durable databases were

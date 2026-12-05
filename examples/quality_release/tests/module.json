@@ -1,0 +1,71 @@
+{
+  "targets": {
+    "quality_release_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "quality_test.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "rulesforge_example_support",
+          "tinytest"
+        ],
+        "defines": {
+          "RF_SCENARIO_BUNDLE": "\"$builddir/examples/quality_release/test-bundle/bundle.json\""
+        },
+        "includeDirs": [
+          ".."
+        ]
+      },
+      "test": {
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle",
+        "args": [
+          "$builddir/examples/quality_release/test-bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:quality_release_test}"
+        ]
+      }
+    },
+    "quality_release_demo.example": {
+      "kind": "header_only",
+      "testOnly": true,
+      "test": {
+        "args": [
+          "$builddir/examples/quality_release/bundle",
+          "$moduledir/../bundle.json.in",
+          "--asset",
+          "$moduledir/../scenario.schema",
+          "--asset",
+          "$moduledir/../rules.rfl",
+          "--asset",
+          "$moduledir/../calculations.toad",
+          "--plugin",
+          "${artifact:rulesforge_toad}",
+          "--run",
+          "${artifact:quality_release_demo}",
+          "$builddir/examples/quality_release/bundle/bundle.json"
+        ],
+        "timeout": 120,
+        "labels": [
+          "scenario"
+        ],
+        "tool": "stage-bundle"
+      }
+    }
+  }
+}

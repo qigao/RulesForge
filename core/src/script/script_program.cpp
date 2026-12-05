@@ -6,7 +6,6 @@
 #include "rfl_parser.hpp"
 #include <array>
 #include <cmeta/service_host.h>
-#include <cstring>
 #include <exception>
 #include <mutex>
 #include <sstream>
@@ -39,11 +38,11 @@ void script(int status, rf_script_diagnostic const &d) {
   if (!status)
     return;
   std::ostringstream message;
-  message << "Toad status=" << status << " phase=" << d.phase << " at " << d.line << ":" << d.column
+  message << "Script status=" << status << " phase=" << d.phase << " at " << d.line << ":" << d.column
           << ": " << d.message;
-  if (status == TOAD_SCRIPT_STATUS_OUT_OF_MEMORY)
+  if (status == RF_SCRIPT_OUT_OF_MEMORY)
     throw std::bad_alloc();
-  if (status == TOAD_SCRIPT_STATUS_LIMIT_EXCEEDED)
+  if (status == RF_SCRIPT_LIMIT_EXCEEDED)
     throw std::length_error(message.str());
   throw ScriptStatusError(status, message.str());
 }
@@ -163,10 +162,10 @@ cmeta_status create_root(void *context, const cmeta_data_desc *, const void *,
   try {
     salts_configurator_dependency const *dependency = nullptr;
     if (salts_configurator_dependency_find(deps, count, rf_script_service_interface(), &dependency))
-      throw std::runtime_error("Missing Toad service dependency");
+      throw std::runtime_error("Missing script service dependency");
     if (rf_script_service_borrow_from_object(dependency->provider_instance,
                                              dependency->provider_interfaces, &g.service))
-      throw std::runtime_error("Toad service projection failed");
+      throw std::runtime_error("Script service projection failed");
     std::vector<rf_script_module_source> modules;
     std::vector<rf_script_export> exports;
     auto request = open_request(*g.catalog, modules, exports, &g.native.registry, g.native.refs);
@@ -214,6 +213,7 @@ struct ScriptProgram::State {
   salts_service_host_runtime runtime{};
   std::array<std::unique_ptr<Generation>, 2> generations;
   std::string provider_path;
+  NativeModules native_modules = NativeModules::Allowed;
   uint64_t next_generation = 1;
   bool registry_ready = false, loaded = false, started = false, closed = false, destroyed = false;
 
@@ -242,7 +242,7 @@ struct ScriptProgram::State {
       bool quiet = false;
       plugin(cmeta_plugin_registry_poll_quiescent(&registry, provider, &quiet));
       if (!quiet)
-        throw std::length_error("Toad provider is not quiescent");
+        throw std::length_error("Script provider is not quiescent");
       plugin(cmeta_plugin_registry_unload(&registry, provider));
       loaded = false;
     }
@@ -294,13 +294,10 @@ struct ScriptProgramSession::State {
   }
 };
 
-ScriptProgram::ScriptProgram(std::string const &bundle) : state_(std::make_unique<State>()) {
-  // Keep the selected Script runtime loaded for the host library lifetime;
-  // provider generations only reload the adapter and immutable source bundles.
-  if (std::strcmp(toad_script_version(), TOAD_SCRIPT_VERSION_STRING) != 0)
-    throw std::runtime_error("Loaded Toad runtime does not match the selected SDK");
+ScriptProgram::ScriptProgram(std::string const &bundle, NativeModules modules) : state_(std::make_unique<State>()) {
   auto catalog = load_script_catalog(bundle);
   auto &s = *state_;
+  s.native_modules = modules;
   cmeta_plugin_registry_config config{1};
   plugin(cmeta_plugin_registry_init(&s.registry, &config));
   s.registry_ready = true;
@@ -340,6 +337,8 @@ void ScriptProgram::reload(std::string const &bundle) {
   g->catalog = load_script_catalog(bundle);
   if (g->catalog->provider_path != s.provider_path)
     throw std::invalid_argument("Changing the native provider requires a new Program");
+  if (s.native_modules == NativeModules::Disallowed && !g->catalog->native_modules.empty())
+    throw std::invalid_argument("This Program host does not admit native script modules");
   g->native.open(g->catalog->native_modules);
   g->root_interfaces = {sizeof(g->root_interfaces), g.get(), project};
   g->root_lifecycle.size = sizeof(g->root_lifecycle);
@@ -408,8 +407,11 @@ std::unique_ptr<ScriptProgramSession> ScriptProgram::create_session(bool require
   auto &generation = *session->generation;
   auto request = open_request(*generation.catalog, modules, exports, &generation.native.registry,
                               generation.native.refs);
+  request.require_replayable = require_replayable;
   int status = rf_script_service_open(&session->generation->service, &request);
   session->runtime = request.session;
+  if (require_replayable && status == RF_SCRIPT_UNSUPPORTED)
+    throw std::invalid_argument(request.diagnostic.message);
   script(status, request.diagnostic);
   return std::unique_ptr<ScriptProgramSession>(new ScriptProgramSession(std::move(session)));
 }
@@ -494,7 +496,7 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
     if (arguments.size() != spec.parameters.size())
       throw std::invalid_argument("Script argument count mismatch");
     ScriptValues input(catalog.limits);
-    std::vector<toad_script_value_view_t> views;
+    std::vector<rf_script_value_view> views;
     views.reserve(arguments.size());
     for (size_t i = 0; i < arguments.size(); ++i) {
       try {
@@ -518,7 +520,7 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
                            binding,
                            views.data(),
                            views.size(),
-                           [](void *context, toad_script_value_view_t const *value) -> int {
+                           [](void *context, rf_script_value_view const *value) -> int {
                              auto &sink = *static_cast<Sink *>(context);
                              try {
                                if (sink.accepted)
@@ -528,14 +530,14 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
                                return 0;
                              } catch (...) {
                                sink.error = std::current_exception();
-                               return TOAD_SCRIPT_STATUS_VALIDATION_ERROR;
+                               return RF_SCRIPT_VALIDATION_ERROR;
                              }
                            },
                            &sink,
                            {}};
     int status = rf_script_service_invoke(&s.generation->service, &request);
     if (sink.error) {
-      if (status && status != TOAD_SCRIPT_STATUS_VALIDATION_ERROR) {
+      if (status && status != RF_SCRIPT_VALIDATION_ERROR) {
         std::string sink_message = "Script result rejected by host";
         try {
           std::rethrow_exception(sink.error);
@@ -560,7 +562,7 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
   } catch (ScriptStatusError const &e) {
     throw ScriptStatusError(e.status, label + e.what());
   } catch (std::exception const &e) {
-    throw ScriptStatusError(TOAD_SCRIPT_STATUS_VALIDATION_ERROR, label + e.what());
+    throw ScriptStatusError(RF_SCRIPT_VALIDATION_ERROR, label + e.what());
   }
 }
 } // namespace rulesforge

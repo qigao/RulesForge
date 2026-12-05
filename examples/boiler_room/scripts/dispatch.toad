@@ -1,5 +1,5 @@
 // Counterfactual, read-only proposals: the rule engine owns admission and ranking.
-func assess_plan(thermal, model, nominalKw, flow, risk, fluid, window, lookahead) {
+function assess_plan(thermal, model, nominalKw, flow, risk, fluid, window, lookahead) {
     if (!window.ready) { throw "dispatch requires a complete risk window"; };
     if (thermal.demand < 0.0 || thermal.reserve < 0.0 || thermal.availableHeat < 0.0 ||
         thermal.otherHeat < 0.0 || thermal.energyPrice < 0.0 || thermal.horizonHours <= 0.0 ||
@@ -28,7 +28,7 @@ func assess_plan(thermal, model, nominalKw, flow, risk, fluid, window, lookahead
 export("assess_plan");
 
 // Aggregation/expiry belongs to RETE. Only derived arithmetic is performed here.
-func summarize_window(tick, validFrames, highFrames, recentFrames, priorFrames,
+function summarize_window(tick, validFrames, highFrames, recentFrames, priorFrames,
     totalRisk, peakRisk, recentRisk, priorRisk, lastBreak, oldestTick, lastValidTick, currentValid, model) {
     coverage = 100.0 * validFrames * model.frameMs / model.spanMs;
     meanRisk = 0.0; recentMean = 0.0; priorMean = 0.0;

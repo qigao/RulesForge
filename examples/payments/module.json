@@ -1,0 +1,138 @@
+{
+  "targets": {
+    "capi_demo": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "capi_demo.cpp"
+        ]
+      },
+      "private": {
+        "deps": [
+          "RulesForge",
+          "cmd_parser",
+          "json_parser",
+          "salts"
+        ]
+      },
+      "preTasks": [
+        {
+          "name": "payments_asset_0",
+          "builtin": "copy_if_different",
+          "inputs": [
+            "$moduledir/payments.rfl"
+          ],
+          "outputs": [
+            "$builddir/bin/payments.rfl"
+          ]
+        },
+        {
+          "name": "payments_asset_1",
+          "builtin": "copy_if_different",
+          "inputs": [
+            "$moduledir/payments.schema"
+          ],
+          "outputs": [
+            "$builddir/bin/payments.schema"
+          ]
+        },
+        {
+          "name": "payments_asset_2",
+          "builtin": "copy_if_different",
+          "inputs": [
+            "$moduledir/payments_test_data.csv"
+          ],
+          "outputs": [
+            "$builddir/bin/payments_test_data.csv"
+          ]
+        },
+        {
+          "name": "payments_asset_3",
+          "builtin": "copy_if_different",
+          "inputs": [
+            "$moduledir/payments_test_data.json"
+          ],
+          "outputs": [
+            "$builddir/bin/payments_test_data.json"
+          ]
+        }
+      ]
+    },
+    "capi_demo_json_smoke": {
+      "kind": "header_only",
+      "testOnly": true,
+      "runtimeDeps": [],
+      "test": {
+        "program": "${artifact:capi_demo}",
+        "args": [
+          "-r",
+          "payments.rfl",
+          "-j",
+          "payments_test_data.json",
+          "-m",
+          "testOrders:Order",
+          "-q",
+          "OrdersWithDiscount",
+          "-b",
+          "order",
+          "-f",
+          "quantity,unitPrice,finalPrice"
+        ],
+        "timeout": 180,
+        "workingDirectory": "$builddir/bin"
+      }
+    },
+    "capi_demo_csv_smoke": {
+      "kind": "header_only",
+      "testOnly": true,
+      "runtimeDeps": [],
+      "test": {
+        "program": "${artifact:capi_demo}",
+        "args": [
+          "-r",
+          "payments.rfl",
+          "-c",
+          "payments_test_data.csv",
+          "-T",
+          "Order",
+          "-q",
+          "OrdersWithDiscount",
+          "-b",
+          "order",
+          "-f",
+          "quantity,unitPrice,finalPrice"
+        ],
+        "timeout": 180,
+        "workingDirectory": "$builddir/bin"
+      }
+    },
+    "capi_demo_observability_smoke": {
+      "kind": "header_only",
+      "testOnly": true,
+      "runtimeDeps": [],
+      "test": {
+        "program": "${artifact:capi_demo}",
+        "args": [
+          "-r",
+          "payments.rfl",
+          "-c",
+          "payments_test_data.csv",
+          "-T",
+          "Order",
+          "--validation",
+          "warn",
+          "--trace",
+          "--memory",
+          "-q",
+          "OrdersWithDiscount",
+          "-b",
+          "order",
+          "-f",
+          "quantity,finalPrice"
+        ],
+        "timeout": 180,
+        "workingDirectory": "$builddir/bin"
+      }
+    }
+  }
+}

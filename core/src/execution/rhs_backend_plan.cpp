@@ -1,4 +1,5 @@
 #include "execution/rhs_backend_plan.hpp"
+#include "execution/rhs_wasm_codegen.hpp"
 
 #include "model/parsed_rule.hpp"
 #include "model/rhs_actions.hpp"
@@ -12,10 +13,19 @@
 #include <cstdint>
 #include <new>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace rulesforge {
+
+uint64_t write_rhs_mir_module_c(std::ostream&, MIR_context_t,
+                                std::vector<std::pair<std::size_t, MIR_item_t>> const&);
+
+struct RhsBackendPlan::WasmOutput {
+    std::ostream& source;
+    uint64_t fingerprint = 0;
+};
 
 struct RhsBackendPlan::MirState {
     MIR_context_t context = MIR_init();
@@ -40,7 +50,6 @@ struct RhsBackendPlan::MirState {
 
 namespace {
 
-constexpr std::size_t kMaxNestingDepth = 64;
 constexpr std::size_t kMaxContinuations = 65536;
 
 bool is_linear_command_action(CompiledAction const& action) {
@@ -91,7 +100,7 @@ bool validate_actions(std::vector<CompiledAction> const& actions,
                       std::size_t depth,
                       ValidationStats& stats,
                       std::string& reason_out) {
-    if (depth > kMaxNestingDepth) {
+    if (depth > kRhsMaxNestingDepth) {
         reason_out = "rhs_nesting_limit_exceeded";
         return false;
     }
@@ -249,6 +258,17 @@ RhsBackendPlan::RhsBackendPlan() = default;
 RhsBackendPlan::~RhsBackendPlan() = default;
 
 std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile(std::vector<ParsedRule> const& rules) {
+    return compile_impl(rules, nullptr);
+}
+
+uint64_t write_rhs_wasm_c(std::ostream& output, std::vector<ParsedRule> const& rules) {
+    RhsBackendPlan::WasmOutput wasm{output};
+    RhsBackendPlan::compile_impl(rules, &wasm);
+    return wasm.fingerprint;
+}
+
+std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile_impl(std::vector<ParsedRule> const& rules,
+                                                          WasmOutput* wasm) {
     auto plan = std::unique_ptr<RhsBackendPlan>(new RhsBackendPlan());
 
     plan->coverages_.reserve(rules.size());
@@ -273,6 +293,9 @@ std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile(std::vector<ParsedRule> 
         ValidationStats stats;
         std::string reason;
         if (!validate_actions(rule.compiled_actions, 0, stats, reason)) {
+            if (wasm) {
+                throw std::runtime_error("Cannot lower RHS for rule '" + rule.name + "': " + reason);
+            }
             coverage.compile_failed = true;
             if (!reason.empty()) {
                 add_unique_reason(coverage.lowering_errors, reason.c_str());
@@ -292,6 +315,7 @@ std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile(std::vector<ParsedRule> 
     }
 
     if (valid_rule_indices.empty()) {
+        if (wasm) throw std::runtime_error("The rule pack has no RHS actions");
         return plan;
     }
 
@@ -308,6 +332,10 @@ std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile(std::vector<ParsedRule> 
     }
 
     MIR_finish_module(ctx);
+    if (wasm) {
+        wasm->fingerprint = write_rhs_mir_module_c(wasm->source, ctx, compiled_funcs);
+        return plan;
+    }
     MIR_load_module(ctx, module);
     MIR_gen_init(ctx);
     plan->mir_state_->generator = true;

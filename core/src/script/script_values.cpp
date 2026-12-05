@@ -7,15 +7,15 @@
 namespace rulesforge {
 namespace {
 [[noreturn]] void mismatch() { throw std::runtime_error("Script value does not match its schema"); }
-toad_script_value_view_t integer(int64_t n) {
-  toad_script_value_view_t v{};
-  v.kind = TOAD_SCRIPT_VALUE_INT64;
+rf_script_value_view integer(int64_t n) {
+  rf_script_value_view v{};
+  v.kind = RF_SCRIPT_VALUE_INT64;
   v.as.integer = n;
   return v;
 }
-toad_script_value_view_t text(std::string const &s) {
-  toad_script_value_view_t v{};
-  v.kind = TOAD_SCRIPT_VALUE_STRING;
+rf_script_value_view text(std::string const &s) {
+  rf_script_value_view v{};
+  v.kind = RF_SCRIPT_VALUE_STRING;
   v.as.string = {s.data(), s.size()};
   return v;
 }
@@ -64,17 +64,17 @@ void ScriptValues::charge(size_t bytes, size_t depth) {
   ++nodes_;
   bytes_ += bytes;
 }
-toad_script_value_view_t ScriptValues::view(ConstraintValue const &v, ScriptShape const &s) {
+rf_script_value_view ScriptValues::view(ConstraintValue const &v, ScriptShape const &s) {
   return view_at(v, s, 1);
 }
-ConstraintValue ScriptValues::copy(toad_script_value_view_t const &v, ScriptShape const &s) {
+ConstraintValue ScriptValues::copy(rf_script_value_view const &v, ScriptShape const &s) {
   return copy_at(v, s, 1);
 }
 
-toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptShape const &s,
+rf_script_value_view ScriptValues::view_at(ConstraintValue const &v, ScriptShape const &s,
                                                size_t depth) {
-  charge(sizeof(toad_script_value_view_t), depth);
-  toad_script_value_view_t out{};
+  charge(sizeof(rf_script_value_view), depth);
+  rf_script_value_view out{};
   if (std::holds_alternative<NilValue>(v)) {
     if (!s.nullable && s.kind != ScriptKind::Null)
       mismatch();
@@ -83,7 +83,7 @@ toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptS
   switch (s.kind) {
   case ScriptKind::Boolean:
     if (auto p = std::get_if<bool>(&v)) {
-      out.kind = TOAD_SCRIPT_VALUE_BOOL;
+      out.kind = RF_SCRIPT_VALUE_BOOL;
       out.as.boolean = *p;
       return out;
     }
@@ -103,7 +103,7 @@ toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptS
     if (auto p = std::get_if<double>(&v)) {
       if (!std::isfinite(*p))
         mismatch();
-      out.kind = TOAD_SCRIPT_VALUE_NUMBER;
+      out.kind = RF_SCRIPT_VALUE_NUMBER;
       out.as.number = *p;
       return out;
     }
@@ -126,23 +126,23 @@ toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptS
     break;
   case ScriptKind::Decimal:
     if (auto p = std::get_if<DecimalValue>(&v)) {
-      charge(2 * sizeof(toad_script_record_entry_view_t), depth + 1);
+      charge(2 * sizeof(rf_script_record_entry_view), depth + 1);
       records_.push_back(
           {{{"mantissa", 8}, integer(p->mantissa)}, {{"scale", 5}, integer(p->scale)}});
-      out.kind = TOAD_SCRIPT_VALUE_RECORD;
+      out.kind = RF_SCRIPT_VALUE_RECORD;
       out.as.record = {records_.back().data(), 2};
       return out;
     }
     break;
   case ScriptKind::Money:
     if (auto p = std::get_if<MoneyValue>(&v)) {
-      charge(2 * sizeof(toad_script_record_entry_view_t), depth + 1);
+      charge(2 * sizeof(rf_script_record_entry_view), depth + 1);
       records_.emplace_back(2);
       auto &entries = records_.back();
       entries[0] = {{"amount", 6}, view_at(p->amount, shape(ScriptKind::Decimal), depth + 1)};
       charge(p->currency.size(), depth + 1);
       entries[1] = {{"currency", 8}, text(p->currency)};
-      out.kind = TOAD_SCRIPT_VALUE_RECORD;
+      out.kind = RF_SCRIPT_VALUE_RECORD;
       out.as.record = {entries.data(), 2};
       return out;
     }
@@ -159,7 +159,7 @@ toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptS
       for (size_t i = 0; i < items.size(); ++i)
         items[i] = view_at(values[i], *s.element, depth + 1);
       visiting_.erase(p->get());
-      out.kind = TOAD_SCRIPT_VALUE_ARRAY;
+      out.kind = RF_SCRIPT_VALUE_ARRAY;
       out.as.array = {items.data(), items.size()};
       return out;
     }
@@ -182,7 +182,7 @@ toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptS
         entries[i] = {{name.data(), name.size()}, view_at(it->second, type, depth + 1)};
       }
       visiting_.erase(p->get());
-      out.kind = TOAD_SCRIPT_VALUE_RECORD;
+      out.kind = RF_SCRIPT_VALUE_RECORD;
       out.as.record = {entries.data(), entries.size()};
       return out;
     }
@@ -193,34 +193,34 @@ toad_script_value_view_t ScriptValues::view_at(ConstraintValue const &v, ScriptS
   mismatch();
 }
 
-ConstraintValue ScriptValues::copy_at(toad_script_value_view_t const &v, ScriptShape const &s,
+ConstraintValue ScriptValues::copy_at(rf_script_value_view const &v, ScriptShape const &s,
                                       size_t depth) {
   charge(sizeof(ConstraintValue), depth);
-  if (v.kind == TOAD_SCRIPT_VALUE_NULL) {
+  if (v.kind == RF_SCRIPT_VALUE_NULL) {
     if (!s.nullable && s.kind != ScriptKind::Null)
       mismatch();
     return NilValue{};
   }
   switch (s.kind) {
   case ScriptKind::Boolean:
-    if (v.kind == TOAD_SCRIPT_VALUE_BOOL && v.as.boolean <= 1)
+    if (v.kind == RF_SCRIPT_VALUE_BOOL && v.as.boolean <= 1)
       return bool(v.as.boolean);
     break;
   case ScriptKind::Integer:
-    if (v.kind == TOAD_SCRIPT_VALUE_INT64)
+    if (v.kind == RF_SCRIPT_VALUE_INT64)
       return v.as.integer;
     break;
   case ScriptKind::Unsigned:
-    if (v.kind == TOAD_SCRIPT_VALUE_INT64 && v.as.integer >= 0)
+    if (v.kind == RF_SCRIPT_VALUE_INT64 && v.as.integer >= 0)
       return static_cast<uint64_t>(v.as.integer);
     break;
   case ScriptKind::Number:
-    if (v.kind == TOAD_SCRIPT_VALUE_NUMBER && std::isfinite(v.as.number))
+    if (v.kind == RF_SCRIPT_VALUE_NUMBER && std::isfinite(v.as.number))
       return v.as.number;
     break;
   case ScriptKind::String:
   case ScriptKind::Uuid:
-    if (v.kind == TOAD_SCRIPT_VALUE_STRING) {
+    if (v.kind == RF_SCRIPT_VALUE_STRING) {
       if (!v.as.string.data && v.as.string.size)
         mismatch();
       charge(v.as.string.size, depth);
@@ -234,7 +234,7 @@ ConstraintValue ScriptValues::copy_at(toad_script_value_view_t const &v, ScriptS
     }
     break;
   case ScriptKind::Array:
-    if (v.kind == TOAD_SCRIPT_VALUE_ARRAY && s.element) {
+    if (v.kind == RF_SCRIPT_VALUE_ARRAY && s.element) {
       if ((v.as.array.count && !v.as.array.items) ||
           v.as.array.count > limits_.value_nodes - nodes_)
         throw std::length_error("Script array node limit exceeded");
@@ -262,7 +262,7 @@ ConstraintValue ScriptValues::copy_at(toad_script_value_view_t const &v, ScriptS
                       std::get<std::string>(field(*record, "currency"))};
   }
   case ScriptKind::Record:
-    if (v.kind == TOAD_SCRIPT_VALUE_RECORD) {
+    if (v.kind == RF_SCRIPT_VALUE_RECORD) {
       if (v.as.record.count != s.fields.size() || (v.as.record.count && !v.as.record.entries))
         mismatch();
       auto result = std::make_shared<ValueMap>();

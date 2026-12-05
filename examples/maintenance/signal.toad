@@ -1,4 +1,4 @@
-func analyze(waveform, model) {
+function analyze(waveform, model) {
     if (model.baseline <= 0) { throw "baseline must be positive"; };
     count = 0.0; total = 0.0; roughness = 0.0; previous = 0.0;
     for (value in waveform.values) {

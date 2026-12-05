@@ -8,8 +8,8 @@ namespace rulesforge {
 class ScriptValues {
 public:
   explicit ScriptValues(rf_script_limits const &limits) : limits_(limits) {}
-  toad_script_value_view_t view(ConstraintValue const &, ScriptShape const &);
-  ConstraintValue copy(toad_script_value_view_t const &, ScriptShape const &);
+  rf_script_value_view view(ConstraintValue const &, ScriptShape const &);
+  ConstraintValue copy(rf_script_value_view const &, ScriptShape const &);
   size_t bytes_used() const { return bytes_; }
 
 private:
@@ -30,15 +30,15 @@ private:
   [[noreturn]] void fail(char const *message) const;
   [[noreturn]] void mismatch() const;
   void charge(size_t bytes, size_t depth);
-  toad_script_value_view_t view_at(ConstraintValue const &, ScriptShape const &, size_t);
-  ConstraintValue copy_at(toad_script_value_view_t const &, ScriptShape const &, size_t);
+  rf_script_value_view view_at(ConstraintValue const &, ScriptShape const &, size_t);
+  ConstraintValue copy_at(rf_script_value_view const &, ScriptShape const &, size_t);
   rf_script_limits limits_;
   size_t bytes_ = 0, nodes_ = 0;
   FieldPath const *field_path_ =
       nullptr; // Borrowed stack scopes, never retained beyond conversion.
   std::deque<std::string> strings_;
-  std::deque<std::vector<toad_script_value_view_t>> arrays_;
-  std::deque<std::vector<toad_script_record_entry_view_t>> records_;
+  std::deque<std::vector<rf_script_value_view>> arrays_;
+  std::deque<std::vector<rf_script_record_entry_view>> records_;
   std::set<void const *> visiting_;
 };
 } // namespace rulesforge

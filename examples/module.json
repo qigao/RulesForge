@@ -1,0 +1,16 @@
+{
+  "modules": [
+    "payments",
+    "script_program",
+    "maintenance",
+    "boiler_room",
+    "support",
+    "quality_release",
+    "energy_dispatch",
+    "cold_chain",
+    "production_routing",
+    "release_gate",
+    "reconciliation",
+    "service_entitlements"
+  ]
+}

@@ -4,11 +4,11 @@
 schema、RFL 规则、Toad 计算模块、宿主适配器，以及可选的 CMeta 原生计算插件。
 
 客户端以 `rulesforge.dll` 所代表的 RulesForge 共享库及公开 C ABI 为接入边界；
-通过 SDK 导出的 `RulesForge::RulesForge` 目标链接。当前 LLVM-MinGW 产物的实际
+通过 SDK 导出的 `RulesForge` Slate 目标链接。当前 LLVM-MinGW 产物的实际
 文件名为 `libRulesForge.dll`，导入库为 `libRulesForge.dll.a`。文件名按 SDK 的
 编译器/profile 选择，应用不手工拼接或重命名导入库。
 
-本文依据当前 checkout 的公开头文件、可运行示例和已选用的 Toad 0.1.3 发布 SDK。
+本文依据当前 checkout 的公开头文件、可运行示例和已选用的 Toad 0.1.6 发布 SDK。
 消费 SDK 时，应核对其源提交、公开头文件、provider 和上游版本是否与需要的能力
 一致；项目版本字符串不能代替这项匹配。
 
@@ -54,14 +54,21 @@ flowchart LR
 ### 编译期
 
 使用同一轮匹配编译器、架构和精确发布版本的 SDK。依赖恢复入口和环境字段见
-[上游依赖说明](../README.md#upstream-dependency-versions)。CMake 不自动加载
-`.env`；加载后的父环境和 SDK package config 是配置事实源。
+[上游依赖说明](../README.md#upstream-dependency-versions)。Slate 从 `.env` 和父环境
+读取已声明的 SDK 根路径，父环境优先。
 
-客户端已有 `my_app` target 时，链接方式为：
+在客户端的 `slate.json` 中加入 SDK 元数据路径，并将 `RulesForge` 加入应用
+`module.json` 的 `private.deps`。
 
-```cmake
-find_package(RulesForge CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE RulesForge::RulesForge)
+```json
+{
+  "env": ["RULESFORGE_ROOT", "TOAD_ROOT", "SALTS_BASE_ROOT", "CMETA_ROOT", "SALTS_UTILS_ROOT"],
+  "libraries": [
+    "${envPath:RULESFORGE_ROOT}/share/slate/RulesForge/pkg.json",
+    "${envPath:TOAD_ROOT}/share/Toad/module.json",
+    "${envPath:CMETA_ROOT}/share/slate/cmeta_ace/pkg.json"
+  ]
+}
 ```
 
 客户端源文件包含 `<rules_forge.h>`。该头还使用 Base/DataBind 的公开类型，因此
@@ -88,7 +95,7 @@ app/
   与 SDK 匹配的动态依赖
   rules/
     bundle.json
-    librulesforge_toad.dll
+    rulesforge_toad.dll
     order.schema
     pricing.rfl
     pricing.toad
@@ -134,14 +141,14 @@ DataBind 已有的 typed descriptor 或构建期 schema 代码生成路线，参
 `pricing.toad`：
 
 ```text
-func calculate(amount) { return map {total: amount + 5}; };
+function calculate(amount) { return map {total: amount + 5}; };
 export("calculate");
 ```
 
 `tax.toad`：
 
 ```text
-func calculate(amount) { return amount * 2; };
+function calculate(amount) { return amount * 2; };
 export("calculate");
 ```
 
@@ -178,7 +185,7 @@ end
 
 ```json
 {
-  "provider": "librulesforge_toad.dll",
+  "provider": "rulesforge_toad.dll",
   "rules": "pricing.rfl",
   "signatures": "order.schema",
   "modules": [
@@ -308,7 +315,7 @@ int main(int argc, char **argv) {
 }
 ```
 
-将该源文件放入客户端自己的应用 target，通过 `RulesForge::RulesForge` 链接。
+将该源文件放入客户端自己的应用 target，通过 `RulesForge` 链接。
 客户端编译完成后，从应用目录调用：
 
 ```powershell
@@ -496,14 +503,8 @@ CMETA_PLUGIN_DECLARE(maintenance_math, "maintenance.math", (1u, 0u, 0u), MAINTEN
 5. 将模块放入部署目录，在 bundle 的 `native_modules` 中显式列出。
 
 Function 声明生成适配元数据，不需要手写第二套 vtable、签名注册表或动态加载器。
-模块构建时链接现有 `Toad::PluginABI` 目标，维护示例中的链接语句是：
-
-```cmake
-target_link_libraries(maintenance_math PRIVATE Toad::PluginABI)
-```
-
-这个 target 用于原生插件生产者。普通 DLL 客户端继续链接
-`RulesForge::RulesForge`，不把插件生产者的 target 当成规则引擎入口。
+原生插件的 `private.deps` 包含 `toad_plugin_abi`。维护示例见
+[Slate 模块](../examples/maintenance/module.json)。DLL 客户端链接 `RulesForge`。
 
 ### 部署和调用
 
@@ -592,17 +593,15 @@ RHS 失败回滚当前规则，先前已提交的规则仍保留。回滚失败�
 [mock 协议回归](../examples/support/tests/mock_api_test.cpp)。
 
 在 RulesForge 仓库内扩展示例时，源码与测试归自己的 `examples/<domain>/`，
-测试使用 TinyTest，CMake 注册参考对应目录及
-[Scenario helper](../examples/support/Scenario.cmake)。这些是仓库贡献方式；SDK 客户端
+测试使用 TinyTest。Slate 注册见各模块的 `tests/module.json`。这些是仓库贡献方式；SDK 客户端
 使用自己的应用工程、测试和发布流程，继续通过 DLL 的公开接口测试业务行为。
 
 已有 RulesForge 正式入口可用于检查参考实现；从仓库根目录加载 SDK 环境后逐条执行：
 
 ```powershell
-cmake --preset llvm-mingw-x64-release-user -DBUILD_TESTS=ON -DBUILD_BENCHMARK=ON
-cmake --build --preset llvm-mingw-x64-release-user --parallel 3
-ctest --preset llvm-mingw-x64-release-user -L '^scenario$' -j 1 -V --no-tests=error
-ctest --preset llvm-mingw-x64-release-user -j 1 --output-on-failure --no-tests=error
+slate build --preset tests
+slate test --preset tests --label scenario
+slate test --preset tests
 ```
 
 每条命令成功后再执行下一条。上述命令验证仓库参考实现，不要求下游把
