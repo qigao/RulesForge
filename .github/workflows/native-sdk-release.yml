@@ -65,12 +65,6 @@ jobs:
             exit 1
           fi
 
-          nuget_version="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("packaging/nuget/RulesForge.Native.csproj").find(".//PackageVersion").text)')"
-          if [[ "$nuget_version" != "$version" ]]; then
-            echo "release version mismatch: Slate=$version NuGet=$nuget_version" >&2
-            exit 1
-          fi
-
           tag="v$version"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             if [[ "$GITHUB_REF_NAME" != "$tag" ]]; then
@@ -245,6 +239,31 @@ jobs:
           name: rulesforge-sdk-${{ matrix.profile }}
           path: dist/*.tar.gz
           if-no-files-found: error
+      - uses: actions/setup-node@v4
+        if: matrix.profile == 'linux-clang-x64'
+        with:
+          node-version: '22'
+      - name: Build, test and package browser RHS Wasm
+        if: matrix.profile == 'linux-clang-x64'
+        run: |
+          $pack = (Resolve-Path -LiteralPath "$env:BUILD_DIR/rulesforge-tests/program-fixture").Path
+          $bundle = Join-Path $pack 'bundle.json'
+          $generated = Join-Path $pack 'pricing.c'
+          $wasm = Join-Path $pack 'pricing.wasm'
+          slate run --preset tests --platform $env:SLATE_PLATFORM --compiler $env:SLATE_COMPILER --build-dir $env:BUILD_DIR --target rhs_wasm_compile -- $bundle $generated
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          slate exec rhs-wasm-clang -- $generated -o $wasm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node rulesforge/tests/rhs_wasm_test.mjs $wasm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          slate exec package-browser-rhs -- --wasm $wasm --version $env:SDK_VERSION --output-dir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: matrix.profile == 'linux-clang-x64'
+        with:
+          name: rulesforge-sdk-browser-rhs
+          path: dist/rulesforge-${{ env.SDK_VERSION }}-browser-rhs.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -258,36 +277,24 @@ jobs:
     needs: [metadata, build]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: rulesforge-sdk-*
           merge-multiple: true
           path: dist
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Pack the qualified SDKs
+      - name: Hash the qualified SDKs and browser RHS
         env:
           SDK_VERSION: ${{ needs.metadata.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p package/sdk
+          cd dist
+          assets=()
           for profile in windows-llvm-mingw-x64 linux-clang-x64 macos-clang-arm64 android-arm64; do
-            tar -xzf "dist/rulesforge-$SDK_VERSION-$profile.tar.gz" -C package/sdk
+            assets+=("rulesforge-$SDK_VERSION-$profile.tar.gz")
           done
-          for rid in windows-x64 linux-x64 macos-arm64 android-arm64-v8a; do
-            test -f "package/sdk/$rid/include/rules_forge.h"
-            test -f "package/sdk/$rid/share/slate/RulesForge/pkg.json"
-            test -f "package/sdk/$rid/rulesforge-sdk-manifest.json"
-          done
-          dotnet pack packaging/nuget/RulesForge.Native.csproj --configuration Release --output dist \
-            "-p:PackageVersion=$SDK_VERSION" "-p:PackageRoot=$GITHUB_WORKSPACE/package"
-          (cd dist && sha256sum *.tar.gz *.nupkg > SHA256SUMS)
+          assets+=("rulesforge-$SDK_VERSION-browser-rhs.zip")
+          sha256sum "${assets[@]}" > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: rulesforge-release
@@ -300,7 +307,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -309,21 +315,9 @@ jobs:
         with:
           name: rulesforge-release
           path: dist
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
       - name: Verify release asset checksums
         run: cd dist && sha256sum --check SHA256SUMS
-      - name: Publish RulesForge.Native
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          SDK_VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          set -euo pipefail
-          dotnet nuget add source https://nuget.pkg.github.com/qigao/index.json --name github \
-            --username qigao --password "$GITHUB_TOKEN" --store-password-in-clear-text
-          dotnet nuget push "dist/RulesForge.Native.$SDK_VERSION.nupkg" --source github --api-key "$GITHUB_TOKEN"
-      - name: Publish GitHub Release with qualified SDKs
+      - name: Publish GitHub Release with verified assets
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_VERSION: ${{ needs.metadata.outputs.version }}

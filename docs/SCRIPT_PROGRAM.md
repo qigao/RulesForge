@@ -10,35 +10,29 @@ bindings, admission, ownership and generations.
 
 ## Browser RHS preview
 
-Generate `pricing.wasm` from the ToadScript pricing bundle using the
-[Slate build commands](DEPLOYMENT.md#run-the-toadscript-pricing-bundle).
-Once the module is built, run the JavaScript tests from the repository root
-with its path.
+Extract the browser RHS release archive for the compiled pricing rule and
+its JavaScript adapters. The [pricing example](../examples/script_program/BROWSER_RHS.md)
+shows how to serve them and call the rule from a page.
+[Release assets](DEPLOYMENT.md#release-assets)
 
-```text
-node rulesforge/tests/rhs_wasm_test.mjs out/wasm-toad/rulesforge-tests/program-fixture/pricing.wasm
+To build that archive from source, generate `pricing.wasm` using the Slate
+commands in the [pricing bundle guide](DEPLOYMENT.md#run-the-toadscript-pricing-bundle).
+Test the module and package it from the repository root. Use the version in
+`slate.json`.
+
+```powershell
+$wasm = 'out/wasm-toad/rulesforge-tests/program-fixture/pricing.wasm'
+$version = (Get-Content -Raw slate.json | ConvertFrom-Json).version
+node rulesforge/tests/rhs_wasm_test.mjs $wasm
+slate exec package-browser-rhs -- --wasm $wasm --version $version --output-dir out/wasm-toad
 ```
 
-Serve `pricing.wasm` and the two JavaScript modules over HTTP using the relative
-paths below, and run the example as a browser module. Pass the downloaded bytes
-to `instantiateRhs` to get a synchronous `runRhs(ruleIndex, onRequest)` function.
+Pass the downloaded bytes to `instantiateRhs` to get a synchronous
+`runRhs(ruleIndex, onRequest)` function.
 Indices follow the exact compiled bundle and start at zero. The handler receives
 a request kind and the index within that rule. Return a boolean for a condition
 and `undefined` after handling a command or scope change. A thrown error stops
 the rule and is rethrown to the caller. [WebAssembly JS API](https://www.w3.org/TR/wasm-js-api-2/)
-
-```js
-import { instantiateRhs } from './rulesforge/web/rhs.mjs';
-import { priceOrder } from './examples/script_program/pricing_wasm.mjs';
-
-const response = await fetch('./pricing.wasm');
-if (!response.ok) throw new Error(`Failed to load pricing.wasm (${response.status})`);
-const runRhs = await instantiateRhs(await response.arrayBuffer());
-const updated = priceOrder(runRhs, { amount: 15, total: 0, done: false }, {
-    calculatePrice: amount => ({ total: amount + 5 }),
-    calculateTax: total => total * 2,
-});
-```
 
 The preview takes a matched `Order` and returns an updated copy with `total` set
 to `40`. The JavaScript example owns values and the pending update. RETE matching,

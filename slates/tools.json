@@ -21,6 +21,11 @@
       "args": ["$root/slates/scripts/stage-bundle.py"],
       "description": "Stage deployment assets and plugin binaries into a bundle"
     },
+    "package-browser-rhs": {
+      "tool": "python",
+      "args": ["$root/slates/scripts/package-browser-rhs.py"],
+      "description": "Archive the generated pricing Wasm and its browser adapters"
+    },
     "re2c": {
       "program": "${envPath:RE2C_ROOT}/bin/re2c${host:exe}"
     },

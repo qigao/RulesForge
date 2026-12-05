@@ -22,6 +22,18 @@ Build and test with the repository Slate presets. Package the header and binary
 from the same build; verify `ruleforge_get_version()` during startup when the
 host has a strict version requirement.
 
+### Release assets
+
+GitHub release assets include native SDK archives for Windows LLVM-MinGW x64,
+Linux Clang x64, macOS Clang arm64 and Android arm64. Each archive contains
+the Slate package metadata and the SDK manifest for its profile.
+
+The `rulesforge-<version>-browser-rhs.zip` asset contains the pricing
+`pricing.wasm`, the two JavaScript modules, and instructions for running the
+example. Its manifest records the producing source commit and the Wasm digest.
+Use `SHA256SUMS` to verify every downloaded archive.
+[Browser RHS preview](SCRIPT_PROGRAM.md#browser-rhs-preview)
+
 ## Upgrade from 0.1.1
 
 RulesForge 0.2.0 changes the C ABI and the build metadata. Rebuild native
@@ -72,14 +84,17 @@ This example uses Toad 0.1.6. Put a Wasm-capable `clang` and `wasm-ld` on
 `PATH`. The compiler builds the RHS module for `wasm32-unknown-unknown`.
 [LLVM WebAssembly linker guide](https://lld.llvm.org/WebAssembly.html)
 
-From the repository root, run these PowerShell commands. The example test
-stages the provider, bundle, RFL, schemas and ToadScript files. Use absolute
-paths in the commands because `slate run` starts in the build directory.
+From the repository root, run these PowerShell commands. Building
+`script_program_test` stages the Toad runtime beside the Windows test
+executables. The example test stages the provider, bundle, RFL, schemas and
+ToadScript files. Use absolute paths because `slate run` starts in the build
+directory.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $build = Join-Path $PWD 'out/wasm-toad'
+slate build --preset tests --build-dir $build --target script_program_test
 slate test --preset tests --build-dir $build --filter script_program_demo.example
 
 $pack = Join-Path $build 'rulesforge-tests/program-fixture'

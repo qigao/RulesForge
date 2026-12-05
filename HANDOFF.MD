@@ -1099,3 +1099,13 @@
   Program bundle 后则返回 `Plugin: load_failed`。正式恢复入口为原生 Linux
   宿主从已验证的 Toad SDK 导出动态库搜索路径，使 bundle 与构建目录中的提供者使用同一
   运行库位置。[CI 47314033719](https://github.com/qigao/RulesForge/actions/runs/47314033719)
+
+## 浏览器 RHS 发布附件
+
+- **MED／事实** Windows 从干净目录只运行 `script_program_demo.example` 时，
+  bundle 内的 Toad 提供者会因宿主 `bin/` 缺少 `toad_script.dll` 返回
+  `Plugin: load_failed`。先在同一目录构建 `script_program_test` 目标即可由
+  Slate 将运行库部署到宿主目录。发布 CI 运行完整构建，已包含该目标。
+- 基于 `v0.2.0` 构建定价模块，Windows 示例、Node 的 4 项 RHS 测试和 Chrome
+  加载 ZIP 解压文件均通过。单独给旧发布补附件时，ZIP 文件名和内部 manifest
+  记录生成模块的实际版本和提交，聚合校验清单按该 GitHub Release 实际附件生成。
