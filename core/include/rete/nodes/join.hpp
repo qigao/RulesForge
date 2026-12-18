@@ -15,9 +15,6 @@ public:
   void left_activate(StatefulSession &, Token const &) override;
   void right_activate(StatefulSession &, Fact *, PropagationType) override;
   void right_activate_batch(StatefulSession &, std::vector<Fact *> &, PropagationType) override;
-  void right_activate_deferred(StatefulSession &, Fact *, PropagationType) override;
-  void right_activate_batch_deferred(StatefulSession &, std::vector<Fact *> &,
-                                     PropagationType) override;
   void print_node(std::ostream &os) const override;
   ParsedConstraint const &get_constraint() const noexcept { return constraint; }
   friend class BetaNetworkBuilder;
@@ -37,9 +34,6 @@ public:
   void left_activate(StatefulSession &, Token const &) override;
   void right_activate(StatefulSession &, Fact *, PropagationType) override;
   void right_activate_batch(StatefulSession &, std::vector<Fact *> &, PropagationType) override;
-  void right_activate_deferred(StatefulSession &, Fact *, PropagationType) override;
-  void right_activate_batch_deferred(StatefulSession &, std::vector<Fact *> &,
-                                     PropagationType) override;
   void right_activate_with_slots(StatefulSession &session, Fact *fact,
                                  rulesforge::FactSlot const *slots, PropagationType p_type);
   void right_activate_batch_with_slots(StatefulSession &session, std::vector<Fact *> &facts,
@@ -64,22 +58,31 @@ public:
   void right_activate(StatefulSession &session, Fact *fact, PropagationType p_type) override;
   void right_activate_batch(StatefulSession &session, std::vector<Fact *> &facts,
                             PropagationType p_type) override;
-  void right_activate_deferred(StatefulSession &session, Fact *fact,
-                               PropagationType p_type) override;
-  void right_activate_batch_deferred(StatefulSession &session, std::vector<Fact *> &facts,
-                                     PropagationType p_type) override;
-  bool flush_pending(StatefulSession &session) override;
   void print_node(std::ostream &os) const override;
   friend class rulesforge::ReteMirPlan;
 
 private:
-  std::optional<ConstraintValue> get_key(StatefulSession const &session, Token const &token) const;
-  std::optional<ConstraintValue> get_key(StatefulSession const &session, Fact const *fact) const;
+  struct JoinKeyLookup {
+    enum class Kind : uint8_t { Missing, Int64, General };
+    Kind kind = Kind::Missing;
+    int64_t i64 = 0;
+    ConstraintValue const *ptr = nullptr;
+    std::optional<ConstraintValue> owned;
+
+    ConstraintValue const *value_ptr() const noexcept {
+      return ptr ? ptr : (owned ? &*owned : nullptr);
+    }
+  };
+
+  JoinKeyLookup lookup_key(StatefulSession const &session, Token const &token) const;
+  JoinKeyLookup lookup_key(StatefulSession const &session, Fact const *fact) const;
   // Immutable config
   rulesforge::LhsFieldAccess left_hash_key_;
   rulesforge::LhsFieldAccess right_hash_key_;
   int32_t left_hash_slot_ = -1;
   int32_t right_hash_slot_ = -1;
+  rulesforge::FieldDescriptor const *left_native_field_ = nullptr;
+  rulesforge::FieldDescriptor const *right_native_field_ = nullptr;
 };
 
 class CrossProductJoinNode : public BaseJoinNode {
@@ -93,11 +96,6 @@ public:
   void right_activate(StatefulSession &session, Fact *fact, PropagationType p_type) override;
   void right_activate_batch(StatefulSession &session, std::vector<Fact *> &facts,
                             PropagationType p_type) override;
-  void right_activate_deferred(StatefulSession &session, Fact *fact,
-                               PropagationType p_type) override;
-  void right_activate_batch_deferred(StatefulSession &session, std::vector<Fact *> &facts,
-                                     PropagationType p_type) override;
-  bool flush_pending(StatefulSession &session) override;
   void print_node(std::ostream &os) const override;
 };
 

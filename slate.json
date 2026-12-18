@@ -1,5 +1,5 @@
 {
-  "version": "0.1.2",
+  "version": "0.2.0",
   "include": [
     "slates/platforms.json",
     "slates/tools.json"
@@ -28,7 +28,6 @@
   "modules": [
     "core",
     "rulesforge",
-    "web_editor",
     "examples",
     "slates/tests"
   ],
@@ -46,8 +45,6 @@
     "${envPath:SALTS_UTILS_ROOT}/share/slate/jinja/pkg.json",
     "${envPath:SALTS_CORE_ROOT}/share/slate/cnet/pkg.json",
     "${envPath:SALTS_CORE_ROOT}/share/slate/salts_crypto/pkg.json",
-    "${envPath:CHTTP_ROOT}/share/slate/chttp_app/pkg.json",
-    "${envPath:CHTTP_ROOT}/share/slate/chttp_client/pkg.json",
     "${envPath:SALTS_BASE_ROOT}/share/slate/unicode/pkg.json"
   ],
   "presets": {

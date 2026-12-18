@@ -22,6 +22,7 @@
       "public": {
         "deps": [
           "salts",
+          "cmeta_cmeta",
           "data_bind"
         ],
         "includeDirs": [
@@ -103,7 +104,8 @@
       },
       "private": {
         "deps": [
-          "RulesForge"
+          "RulesForge",
+          "cmeta_cmeta"
         ]
       },
       "install": {}

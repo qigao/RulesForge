@@ -38,12 +38,17 @@ struct EventEnvelope {
   std::string entry_point;
   std::int64_t event_time_ms = 0;
   std::shared_ptr<Fact> fact;
+  // Native CMeta event payload (used when type_id != 0 for zero-serialization ingestion)
+  uint32_t cmeta_type_id = 0;
+  std::vector<uint8_t> cmeta_payload;
 };
 
 struct ContinuousOutput {
   std::int64_t fact_id = 0;
   std::string fact_type;
   rulesforge::InternedKeyMap<ConstraintValue> fields;
+  TypeDescriptor const *type_desc = nullptr;
+  std::vector<uint8_t> native_payload;
 };
 
 enum class ContinuousStepStatus {
@@ -79,6 +84,9 @@ public:
                     ContinuousSessionConfig config, ScriptInvoker *scripts = nullptr);
 
   ContinuousStepResult push(EventEnvelope event);
+  ContinuousStepResult push_cmeta(uint32_t type_id, void const *native_data, size_t size,
+                                  std::string event_id, std::string entry_point,
+                                  std::int64_t event_time_ms);
   ContinuousStepResult push_batch(std::span<EventEnvelope const> events);
   ContinuousStepResult advance_watermark(std::int64_t watermark_ms);
   ContinuousStepResult drain();
@@ -103,6 +111,7 @@ private:
     std::string entry_point;
     std::int64_t event_time_ms = 0;
     std::shared_ptr<Fact> fact;
+    Fact *store_fact = nullptr; // non-null when allocated in session NativeFactStore
   };
   struct PendingBatch {
     std::uint64_t id = 0;

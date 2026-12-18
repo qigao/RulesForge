@@ -14,6 +14,7 @@
 #include "model/value_types.hpp"
 #include "model/rule_bindings.hpp"
 #include "model/parsed_eval.hpp"
+#include <cmeta/data.h>
 
 struct SourcePosition {
   std::string source;
@@ -301,9 +302,67 @@ struct TypeParameter {
 
 struct ParsedField {
   std::string name;
-  FieldType type;
+  FieldType type = FT_Unknown;
   std::vector<TypeParameter> type_params; // Generic type parameters: <T> or <K,V>
+  cmeta_data_kind cmeta_kind = CMETA_DATA_CUSTOM;
+  uint8_t bit_width = 0; // Exact bit width (8, 16, 32, 64) for SINT/UINT/FLOAT/BOOL
 };
+
+struct ScalarFieldSpec {
+  FieldType field_type = FT_Unknown;
+  cmeta_data_kind cmeta_kind = CMETA_DATA_CUSTOM;
+  uint8_t bit_width = 0;
+};
+
+inline ScalarFieldSpec infer_scalar_field_spec(std::string_view s) {
+  if (s == "bool" || s == "boolean" || s == "Boolean") {
+    return {FT_Boolean, CMETA_DATA_BOOL, 8};
+  }
+  if (s == "byte" || s == "int8" || s == "int8_t" || s == "Int8") {
+    return {FT_Int, CMETA_DATA_SINT, 8};
+  }
+  if (s == "uint8" || s == "uint8_t" || s == "UInt8") {
+    return {FT_UInt64, CMETA_DATA_UINT, 8};
+  }
+  if (s == "int16" || s == "int16_t" || s == "Int16") {
+    return {FT_Int, CMETA_DATA_SINT, 16};
+  }
+  if (s == "uint16" || s == "uint16_t" || s == "UInt16") {
+    return {FT_UInt64, CMETA_DATA_UINT, 16};
+  }
+  if (s == "int" || s == "Integer" || s == "int32" || s == "int32_t" || s == "Int32") {
+    return {FT_Int, CMETA_DATA_SINT, 32};
+  }
+  if (s == "uint32" || s == "uint32_t" || s == "UInt32") {
+    return {FT_UInt64, CMETA_DATA_UINT, 32};
+  }
+  if (s == "long" || s == "Long" || s == "int64" || s == "int64_t" || s == "Int64") {
+    return {FT_Long, CMETA_DATA_SINT, 64};
+  }
+  if (s == "uint64" || s == "uint64_t" || s == "UInt64") {
+    return {FT_UInt64, CMETA_DATA_UINT, 64};
+  }
+  if (s == "float" || s == "Float") {
+    return {FT_Float, CMETA_DATA_FLOAT, 32};
+  }
+  if (s == "double" || s == "Double") {
+    return {FT_Double, CMETA_DATA_FLOAT, 64};
+  }
+  if (s == "String" || s == "string") {
+    return {FT_String, CMETA_DATA_STRING, 0};
+  }
+  if (s == "bytes" || s == "Bytes") {
+    return {FT_Bytes, CMETA_DATA_BYTES, 0};
+  }
+  FieldType const ft = parse_field_type(s);
+  switch (ft) {
+    case FT_List: return {FT_List, CMETA_DATA_SEQUENCE, 0};
+    case FT_Set: return {FT_Set, CMETA_DATA_SET, 0};
+    case FT_Map: return {FT_Map, CMETA_DATA_MAP, 0};
+    case FT_Enum: return {FT_Enum, CMETA_DATA_ENUM, 0};
+    default: return {ft, CMETA_DATA_CUSTOM, 0};
+  }
+}
 
 struct ParsedDeclaration {
   std::string type_name;

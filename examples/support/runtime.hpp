@@ -112,15 +112,33 @@ struct Query {
     }
 };
 inline Text text(ruleforge_fact_t fact, char const* field) {
-    Text result;
-    require(ruleforge_fact_get_field_as_string(fact, field, result.bytes.data(),
-                                               result.bytes.size(), &result.length));
-    return result;
+    cmeta_data_desc const* desc = nullptr;
+    void const* data = nullptr;
+    size_t size = 0;
+    require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+    if (!desc || desc->kind != CMETA_DATA_STRING || !data)
+        throw std::runtime_error("Expected string field");
+    unsigned char const* bytes = nullptr;
+    size_t len = 0;
+    if (cmeta_data_buffer_read(desc, data, text_capacity - 1, &bytes, &len) != CMETA_OK)
+        throw std::runtime_error("Failed to read CMeta string field");
+    return Text(std::string_view(bytes ? reinterpret_cast<char const*>(bytes) : "", len));
 }
 inline double number(ruleforge_fact_t fact, char const* field) {
-    double value = 0;
-    require(ruleforge_fact_get_field_as_double(fact, field, &value));
-    return value;
+    cmeta_data_desc const* desc = nullptr;
+    void const* data = nullptr;
+    size_t size = 0;
+    require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+    if (!desc || !data) throw std::runtime_error("Missing numeric field");
+    if (desc->kind == CMETA_DATA_FLOAT) {
+        if (size == 4) { float v = 0; std::memcpy(&v, data, 4); return v; }
+        double v = 0; std::memcpy(&v, data, 8); return v;
+    }
+    if (desc->kind == CMETA_DATA_SINT) {
+        if (size == 4) { int32_t v = 0; std::memcpy(&v, data, 4); return static_cast<double>(v); }
+        int64_t v = 0; std::memcpy(&v, data, 8); return static_cast<double>(v);
+    }
+    throw std::runtime_error("Expected numeric field");
 }
 
 struct Session {
@@ -130,8 +148,8 @@ struct Session {
     Session& operator=(Session const&) = delete;
     ~Session() { release(ruleforge_session_destroy(handle)); }
     void insert(char const* type, char const* json) {
-        require(ruleforge_session_add_facts(handle, type, RULES_FORGE_FORMAT_JSON, json,
-                                            std::strlen(json), nullptr, 0, nullptr, nullptr));
+        require(ruleforge_session_insert_encoded(handle, type, RULES_FORGE_FORMAT_JSON, json,
+                                                 std::strlen(json), nullptr, 0, nullptr, nullptr));
     }
     void fire() {
         int fired = 0;

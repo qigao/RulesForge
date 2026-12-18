@@ -524,14 +524,13 @@ suite("Engine Session") {
             check(fixture.session->fire_all_rules() == 1);
         }
 
-        it("validates facts in add_facts strict mode before insertion") {
+        it("validates facts in add_facts before insertion") {
             TestFixture fixture;
             fixture.build_session(R"(
                 declare Person
                     age: int
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
 
             auto valid = std::make_shared<Fact>();
             valid->type = "Person";
@@ -551,7 +550,7 @@ suite("Engine Session") {
             check(fixture.session->get_fact_count() == 0);
         }
 
-        it("rejects invalid enum identity and backing before admitting facts in strict mode") {
+        it("rejects invalid enum identity and backing before admitting facts") {
             TestFixture fixture;
             fixture.build_session(R"(
                 package orders
@@ -559,7 +558,6 @@ suite("Engine Session") {
                 enum Decision Reject, Accept end
                 declare Order status: Status end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
             auto make_order = [](EnumValue status) {
                 auto fact = std::make_shared<Fact>();
                 fact->type = "orders.Order";
@@ -583,7 +581,7 @@ suite("Engine Session") {
             check_equal(fixture.session->get_fact_count(), 1u);
         }
 
-        it("checks declared enum slots in collection facts before strict insertion") {
+        it("checks declared enum slots in collection facts before insertion") {
             TestFixture fixture;
             fixture.build_session(R"(
                 package orders
@@ -596,7 +594,6 @@ suite("Engine Session") {
                     dynamic_history: List
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
 
             auto make_order = [](std::string_view field, ConstraintValue value) {
                 auto fact = std::make_shared<Fact>();
@@ -646,9 +643,9 @@ suite("Engine Session") {
 
             fixture.session->add_fact(valid);
             check_equal(fixture.session->get_fact_count(), 1u);
-            fixture.session->set_validation_mode(ValidationMode::Warn);
-            fixture.session->add_fact(wrong_list);
-            check_equal(fixture.session->get_fact_count(), 2u);
+            check_throws_with(fixture.session->add_fact(wrong_list),
+                              "List element [1] - Enum type mismatch");
+            check_equal(fixture.session->get_fact_count(), 1u);
         }
 
         it("rolls back earlier RHS effects when a dynamic enum update fails") {
@@ -670,7 +667,6 @@ suite("Engine Session") {
                     $o: Order(marker == 0 && status == Status.Pending)
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
             auto* order = fixture.session->create_fact("Order");
             order->fields["marker"] = int64_t{0};
             order->fields["status"] = EnumValue{"Status", int64_t{0}, "Pending"};
@@ -687,92 +683,86 @@ suite("Engine Session") {
             check_equal(fixture.session->execute_query("Pending").size(), 1u);
         }
 
-        it("checks dynamic enum collection inserts in permissive host validation modes") {
+        it("checks dynamic enum collection inserts under mandatory strict validation") {
             for (auto const* action : {"insert", "insertLogical"}) {
-                for (auto mode : {ValidationMode::None, ValidationMode::Warn}) {
-                    TestFixture fixture;
-                    fixture.build_session(std::string(R"(
-                        enum Status Pending, Paid end
-                        declare Input values: List end
-                        declare Result routes: Map<String, List<Status>> end
-                        rule "Dynamic insert" when $input: Input() then
-                    )") + action + R"( Result { routes = $input.values[0] }
-                        end
-                        query Paid() returns ($result: Result)
-                            $result: Result(routes["west"][0] == Status.Paid)
-                        end
-                    )");
-                    fixture.session->set_validation_mode(mode);
-                    auto add_input = [&](EnumValue status) {
-                        auto routes = std::make_shared<ValueMap>();
-                        routes->entries[std::string("west")] = make_typed_list({std::move(status)});
-                        auto* input = fixture.session->create_fact("Input");
-                        input->fields["values"] = make_typed_list({std::move(routes)});
-                        fixture.session->add_fact(input);
-                        return input;
-                    };
+                TestFixture fixture;
+                fixture.build_session(std::string(R"(
+                    enum Status Pending, Paid end
+                    declare Input values: List end
+                    declare Result routes: Map<String, List<Status>> end
+                    rule "Dynamic insert" when $input: Input() then
+                )") + action + R"( Result { routes = $input.values[0] }
+                    end
+                    query Paid() returns ($result: Result)
+                        $result: Result(routes["west"][0] == Status.Paid)
+                    end
+                )");
+                auto add_input = [&](EnumValue status) {
+                    auto routes = std::make_shared<ValueMap>();
+                    routes->entries[std::string("west")] = make_typed_list({std::move(status)});
+                    auto* input = fixture.session->create_fact("Input");
+                    input->fields["values"] = make_typed_list({std::move(routes)});
+                    fixture.session->add_fact(input);
+                    return input;
+                };
 
-                    auto* invalid = add_input({"Status", int64_t{2147483648LL}, {}});
-                    check_throws_with(fixture.session->fire_all_rules(),
-                                      "Map value [0] - List element [0] - Value for enum 'Status' is outside backing type 'int'");
-                    check_true(fixture.session->is_consistent());
-                    check_equal(fixture.session->get_fact_count(), 1u);
-                    fixture.session->retract_fact(invalid);
+                auto* invalid = add_input({"Status", int64_t{2147483648LL}, {}});
+                check_throws_with(fixture.session->fire_all_rules(),
+                                  "Map value [0] - List element [0] - Value for enum 'Status' is outside backing type 'int'");
+                check_true(fixture.session->is_consistent());
+                check_equal(fixture.session->get_fact_count(), 1u);
+                fixture.session->retract_fact(invalid);
 
-                    auto* valid = add_input({"Status", int64_t{1}, "Paid"});
-                    check_equal(fixture.session->fire_all_rules(), 1);
-                    check_equal(fixture.session->execute_query("Paid").size(), 1u);
-                    fixture.session->retract_fact(valid);
-                    check_equal(fixture.session->execute_query("Paid").size(),
-                                std::string_view(action) == "insertLogical" ? 0u : 1u);
-                }
+                auto* valid = add_input({"Status", int64_t{1}, "Paid"});
+                check_equal(fixture.session->fire_all_rules(), 1);
+                check_equal(fixture.session->execute_query("Paid").size(), 1u);
+                fixture.session->retract_fact(valid);
+                check_equal(fixture.session->execute_query("Paid").size(),
+                            std::string_view(action) == "insertLogical" ? 0u : 1u);
             }
         }
 
         it("requires exact integer assignment for all rule writes") {
             for (auto const* action : {"update $target", "insert Target", "insertLogical Target"}) {
-                for (auto mode : {ValidationMode::None, ValidationMode::Warn, ValidationMode::Strict}) {
-                    TestFixture fixture;
-                    fixture.build_session(std::string(R"(
-                        declare Input number: int end
-                        declare Target value: int end
-                        rule "Assignment" when
-                            $target: Target(value == 0)
-                            $input: Input()
-                        then
-                    )") + action + R"( { value = $input.number / 2 }
-                        end
-                        query Converted() returns ($result: Target) $result: Target(value == 4) end
-                    )");
-                    fixture.session->set_validation_mode(mode);
-                    auto* target = fixture.session->create_fact("Target");
-                    target->fields["value"] = int64_t{0};
-                    fixture.session->add_fact(target);
-                    auto* input = fixture.session->create_fact("Input");
-                    input->fields["number"] = int64_t{7};
-                    fixture.session->add_fact(input);
+                TestFixture fixture;
+                fixture.build_session(std::string(R"(
+                    declare Input number: int end
+                    declare Target value: int end
+                    rule "Assignment" when
+                        $target: Target(value == 0)
+                        $input: Input()
+                    then
+                )") + action + R"( { value = $input.number / 2 }
+                    end
+                    query Converted() returns ($result: Target) $result: Target(value == 4) end
+                )");
+                auto* target = fixture.session->create_fact("Target");
+                target->fields["value"] = int64_t{0};
+                fixture.session->add_fact(target);
+                auto* input = fixture.session->create_fact("Input");
+                input->fields["number"] = int64_t{7};
+                fixture.session->add_fact(input);
 
-                    check_throws_with(fixture.session->fire_all_rules(),
-                                      "field 'value': Type mismatch - expected 'int', got 'double'");
-                    check_true(fixture.session->is_consistent());
-                    check_equal(fixture.session->get_fact_count(), 2u);
-                    check_equal(std::get<int64_t>(target->fields["value"]), int64_t{0});
-                    fixture.session->retract_fact(input);
+                check_throws_with(fixture.session->fire_all_rules(),
+                                  "field 'value': Type mismatch - expected 'int', got 'double'");
+                check_true(fixture.session->is_consistent());
+                check_equal(fixture.session->get_fact_count(), 2u);
+                check_equal(std::get<int64_t>(target->fields["value"]), int64_t{0});
+                fixture.session->retract_fact(input);
 
-                    auto* exact = fixture.session->create_fact("Input");
-                    exact->fields["number"] = int64_t{8};
-                    fixture.session->add_fact(exact);
-                    check_equal(fixture.session->fire_all_rules(1), 1);
-                    auto converted = fixture.session->execute_query("Converted");
-                    check_equal(converted.size(), 1u);
-                    auto result = converted.single().get("$result");
-                    check_true(result.has_value());
-                    check_equal(std::get<int64_t>((*result)->fields["value"]), int64_t{4});
-                }
+                auto* exact = fixture.session->create_fact("Input");
+                exact->fields["number"] = int64_t{8};
+                fixture.session->add_fact(exact);
+                check_equal(fixture.session->fire_all_rules(1), 1);
+                auto converted = fixture.session->execute_query("Converted");
+                check_equal(converted.size(), 1u);
+                auto result = converted.single().get("$result");
+                check_true(result.has_value());
+                check_equal(std::get<int64_t>((*result)->fields["value"]), int64_t{4});
             }
         }
 
-        it("rolls back update when rhs insert fails in strict mode") {
+        it("rolls back update when rhs insert fails") {
             TestFixture fixture;
             fixture.build_session(R"(
                 declare Person
@@ -795,7 +785,6 @@ suite("Engine Session") {
                     insert Audit { code = $p.age / 7 }
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
 
             auto person = std::make_shared<Fact>();
             person->type = "Person";
@@ -849,7 +838,6 @@ suite("Engine Session") {
                     insert Audit { code = $p.age / 7 }
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::Strict);
 
             auto person = std::make_shared<Fact>();
             person->type = "Person";
@@ -894,14 +882,15 @@ suite("Engine Session") {
                     insert Audit { code = $p.age / 7 }
                 end
             )");
-            fixture.session->set_validation_mode(ValidationMode::None);
 
             auto person = std::make_shared<Fact>();
             person->type = "Person";
             person->fields["name"] = std::string("Alice");
-            person->fields["age"] = 30.5;
+            person->fields["age"] = static_cast<int64_t>(30);
             fixture.session->add_fact(person);
-            fixture.session->set_validation_mode(ValidationMode::Strict);
+
+            // Corrupt external shared Fact after insertion to force rollback validation failure.
+            person->fields["age"] = 30.5;
 
             bool fire_threw = false;
             try {
@@ -944,14 +933,6 @@ suite("Engine Session") {
             }
             check(focus_threw);
 
-            bool validation_mode_threw = false;
-            try {
-                fixture.session->set_validation_mode(ValidationMode::Warn);
-            } catch (std::runtime_error const&) {
-                validation_mode_threw = true;
-            }
-            check(validation_mode_threw);
-
             bool tracing_threw = false;
             try {
                 fixture.session->enable_tracing(true);
@@ -979,9 +960,6 @@ suite("Engine Session") {
 
             fixture.session->reset();
             check(fixture.session->is_consistent());
-
-            fixture.session->set_validation_mode(ValidationMode::Warn);
-            check(fixture.session->get_validation_mode() == ValidationMode::Warn);
 
             fixture.session->enable_tracing(true);
             fixture.session->addListener(listener);

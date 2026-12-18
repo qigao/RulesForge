@@ -27,6 +27,9 @@ public:
   void on_activation_retracted(size_t activation_hash);
   void clear();
   void on_fact_retracted(Fact const *fact);
+  bool has_justifications() const noexcept {
+    return !justifications_.empty() || !activation_to_facts_.empty();
+  }
 
 private:
   INetworkCallback &network_;

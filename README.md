@@ -1,8 +1,8 @@
 # RulesForge
 
-**Embedded RETE rule execution for the Salts ecosystem.**
+**Embedded PHREAK/RETE rule execution for the Salts ecosystem.**
 
-RulesForge is an embedded rule engine for C and C++ applications. It compiles RFL rule packs, consumes typed facts, evaluates RETE matches, manages session/agenda state, and exposes stateful and continuous execution through a public C ABI.
+RulesForge is an embedded rule engine for C and C++ applications. It compiles RFL rule packs, binds native CMeta structs and DataBind schemas into typed facts, evaluates lazy PHREAK segment networks, manages per-group agenda state, and exposes stateful and continuous execution through a public v0.2 C ABI.
 
 Downstream applications consume the `RulesForge` Slate target and the public C header. Start with the
 [RulesForge + Toad development guide](docs/DEVELOPMENT_GUIDE.md) to build a DLL
@@ -21,12 +21,12 @@ The SDK restore selects the release set declared in `.env.example`.
 | SDK | Release |
 | --- | --- |
 | SaltsBase | [0.1.17](https://github.com/qigao/salts-base/releases/tag/v0.1.17) |
-| CMeta | [0.1.15](https://github.com/qigao/cmeta/releases/tag/v0.1.15) |
-| SaltsUtils | [0.1.16](https://github.com/qigao/salts-utils/releases/tag/v0.1.16) |
-| SaltsCNet | [0.1.29](https://github.com/qigao/salts-cnet/releases/tag/v0.1.29) |
-| CHttp | [0.2.3](https://github.com/qigao/chttp/releases/tag/v0.2.3) |
+| CMeta | [0.1.18](https://github.com/qigao/cmeta/releases/tag/v0.1.18) |
+| SaltsUtils | [0.1.19](https://github.com/qigao/salts-utils/releases/tag/v0.1.19) |
+| SaltsCNet | [0.1.31](https://github.com/qigao/salts-cnet/releases/tag/v0.1.31) |
+| CHttp | [0.2.8](https://github.com/qigao/chttp/releases/tag/v0.2.8) *(pending CMeta 0.1.18 rebuild; `web_editor` temporarily excluded from `slate.json`)* |
 | Toad | [0.1.6](https://github.com/qigao/ToadScript/releases/tag/v0.1.6) |
-| TurboDB | [0.1.13](https://github.com/qigao/turbodb/releases/tag/v0.1.13) |
+| TurboDB | [0.1.15](https://github.com/qigao/turbodb/releases/tag/v0.1.15) |
 | TurboWasm | [0.5.1](https://github.com/qigao/turbowasm/releases/tag/v0.5.1) |
 | vcpkg-cache | [0.1.9](https://github.com/qigao/vcpkg-cache/releases/tag/v0.1.9) |
 
@@ -189,7 +189,7 @@ if (ruleforge_kb_create(&kb) != RULES_FORGE_OK) {
 
 const char *files[] = {"rules/main.rfl"};
 const char *search_dirs[] = {"rules"};
-if (ruleforge_kb_load_drl_files(
+if (ruleforge_kb_load_rfl_files(
         kb, files, 1, search_dirs, 1) != RULES_FORGE_OK) {
     ruleforge_kb_destroy(kb);
     return 1;
@@ -204,7 +204,8 @@ See [User guide](docs/USER_GUIDE.md) for the complete integration flow.
 
 Use [Slate 0.1.26](https://github.com/qigao/slates-build/releases/tag/v0.1.26),
 Ninja, Python 3.12+, PowerShell 7, GitHub CLI and a C17/C++20 compiler matching
-the selected SDK profile. `mir-jit` comes from the restored vcpkg-cache tree.
+the selected SDK profile. RulesForge v0.2 uses an embedded no-JIT bytecode VM
+and typed predicate tables (no runtime JIT dependency).
 The `tests` preset enables the formal test suites. The `benchmarks` preset
 adds the benchmark suite.
 
@@ -235,7 +236,7 @@ slate test --preset benchmarks --label benchmark
 ```
 
 The [measurement protocol](docs/architecture/core-ownership-and-dispatch.md#benchmark-snapshot)
-explains sample counts, setup costs and the difference between MIR warm calls
+explains sample counts, setup costs and the difference between scalar VM warm calls
 and a complete Program lifecycle.
 
 ## Design principles

@@ -17,16 +17,7 @@
 #include <optional>
 
 /**
- * @brief PROD-002: Validation mode for fact insertion
- */
-enum class ValidationMode {
-    None,   // No validation (default, fastest)
-    Warn,   // Log warnings but allow insertion
-    Strict  // Throw exception on validation failure
-};
-
-/**
- * @brief PROD-002: Structured validation error
+ * @brief Structured validation error
  */
 struct ValidationError {
     std::string fact_type;
@@ -138,19 +129,8 @@ public:
             prepare_assignment(fact.type, *field, value);
             return;
         }
-
-        // An undeclared field has only its existing value as a numeric type hint.
-        auto current = fact.fields.find(field_name);
-        if (current == fact.fields.end()) return;
-        if (std::holds_alternative<int64_t>(current->second)) {
-            coerce_numeric(FT_Int, value);
-        } else if (std::holds_alternative<double>(current->second)) {
-            coerce_numeric(FT_Double, value);
-        } else if (std::holds_alternative<uint64_t>(current->second)) {
-            coerce_numeric(FT_UInt64, value);
-        } else if (std::holds_alternative<DurationValue>(current->second)) {
-            coerce_numeric(FT_Duration, value);
-        }
+        throw SchemaValidationException(
+            {{fact.type, std::string(field_name), "Unknown field on declared fact type"}});
     }
 
     std::string canonicalize_type_name(std::string const& type_name) const {
@@ -210,6 +190,33 @@ private:
     std::optional<std::string> validate_field_value(
         ParsedField const& field, ConstraintValue const& value,
         CollectionTypes types = CollectionTypes::NamedEnums) const {
+        if (field.cmeta_kind == CMETA_DATA_UINT && field.bit_width > 0 && field.bit_width < 64) {
+            if (!std::holds_alternative<NilValue>(value)) {
+                uint64_t const max_val = (uint64_t{1} << field.bit_width) - 1u;
+                if (auto const* iv = std::get_if<int64_t>(&value)) {
+                    if (*iv < 0 || static_cast<uint64_t>(*iv) > max_val) {
+                        return "Integer value out of range for uint" + std::to_string(field.bit_width);
+                    }
+                    return std::nullopt;
+                }
+                if (auto const* uv = std::get_if<uint64_t>(&value)) {
+                    if (*uv > max_val) {
+                        return "Integer value out of range for uint" + std::to_string(field.bit_width);
+                    }
+                    return std::nullopt;
+                }
+                return type_mismatch(value, "uint" + std::to_string(field.bit_width));
+            }
+        }
+        if (field.cmeta_kind == CMETA_DATA_SINT && field.bit_width > 0 && field.bit_width < 64) {
+            if (auto const* iv = std::get_if<int64_t>(&value)) {
+                int64_t const min_val = -(int64_t{1} << (field.bit_width - 1));
+                int64_t const max_val = (int64_t{1} << (field.bit_width - 1)) - 1;
+                if (*iv < min_val || *iv > max_val) {
+                    return "Integer value out of range for int" + std::to_string(field.bit_width);
+                }
+            }
+        }
         if (!validate_field_type(value, field.type))
             return type_mismatch(value, field_type_name(field.type));
         if (field.type_params.empty()) return std::nullopt;
@@ -444,7 +451,7 @@ private:
             } else if constexpr (std::is_same_v<T, std::shared_ptr<ValueSet>>) {
                 return (FT_SET_COMPAT & expected) != 0;
             } else if constexpr (std::is_same_v<T, std::shared_ptr<ValueMap>>) {
-                return (FT_MAP_COMPAT & expected) != 0;
+                return (FT_MAP_COMPAT & expected) != 0 || expected == FT_Object;
             } else {
                 return false;
             }

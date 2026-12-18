@@ -42,9 +42,8 @@ struct DemoOptions {
   char* query = nullptr;
   char binding_default[8] = "$result";
   char* binding = binding_default;
-  char* fields = nullptr;
-  char* help = nullptr;
-  int64_t validation = RULES_FORGE_VALIDATION_NONE;
+  char *fields = nullptr;
+  char *help = nullptr;
   CmdArgerBool trace = 0, trace_network = 0, memory = 0, verbose = 0;
   std::array<char*, max_map_arguments> mappings{};
   uint32_t mapping_count = 0;
@@ -282,7 +281,7 @@ int load_facts_from_json(ruleforge_stateful_session_t session, const json_value_
     std::string json_str(json_text.get(), json_len);
     ruleforge_fact_t *facts = nullptr;
     int count = 0;
-    if (check_result(ruleforge_session_add_facts(
+    if (check_result(ruleforge_session_insert_encoded(
                          session, fact_type.c_str(), RULES_FORGE_FORMAT_JSON, json_str.data(),
                          json_str.size(), nullptr, 0, &facts, &count),
                      "Add fact")) {
@@ -330,23 +329,60 @@ std::pair<std::string, std::string> parse_mapping(std::string_view mapping) {
   return {std::string(mapping.substr(0, pos)), std::string(mapping.substr(pos + 1))};
 }
 
-// Print fact field value
+// Print fact field value via CMeta reflection
 void print_field_value(ruleforge_fact_t fact, const std::string &field_name) {
-  char str_buffer[256];
-  size_t actual_len = 0;
-  double double_val = 0;
-  int64_t int_val = 0;
-
-  if (ruleforge_fact_get_field_as_string(fact, field_name.c_str(), str_buffer, sizeof(str_buffer),
-                                         &actual_len) == RULES_FORGE_OK) {
-    std::cout << str_buffer;
-  } else if (ruleforge_fact_get_field_as_double(fact, field_name.c_str(), &double_val) ==
-             RULES_FORGE_OK) {
-    std::cout << std::fixed << std::setprecision(2) << double_val;
-  } else if (ruleforge_fact_get_field_as_int(fact, field_name.c_str(), &int_val) == RULES_FORGE_OK) {
-    std::cout << int_val;
-  } else {
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  if (ruleforge_fact_get_field_cmeta(fact, field_name.c_str(), &desc, &data, &size) !=
+          RULES_FORGE_OK ||
+      !desc || !data) {
     std::cout << "(unknown)";
+    return;
+  }
+  switch (desc->kind) {
+  case CMETA_DATA_STRING: {
+    unsigned char const *bytes = nullptr;
+    size_t len = 0;
+    if (cmeta_data_buffer_read(desc, data, 4096, &bytes, &len) == CMETA_OK && bytes) {
+      std::cout.write(reinterpret_cast<char const *>(bytes), static_cast<std::streamsize>(len));
+    }
+    break;
+  }
+  case CMETA_DATA_FLOAT: {
+    double v = 0;
+    if (size == 4) { float f = 0; std::memcpy(&f, data, 4); v = f; }
+    else { std::memcpy(&v, data, 8); }
+    std::cout << std::fixed << std::setprecision(2) << v;
+    break;
+  }
+  case CMETA_DATA_SINT: {
+    int64_t v = 0;
+    if (size == 1) { int8_t t = 0; std::memcpy(&t, data, 1); v = t; }
+    else if (size == 2) { int16_t t = 0; std::memcpy(&t, data, 2); v = t; }
+    else if (size == 4) { int32_t t = 0; std::memcpy(&t, data, 4); v = t; }
+    else { std::memcpy(&v, data, 8); }
+    std::cout << v;
+    break;
+  }
+  case CMETA_DATA_UINT: {
+    uint64_t v = 0;
+    if (size == 1) { uint8_t t = 0; std::memcpy(&t, data, 1); v = t; }
+    else if (size == 2) { uint16_t t = 0; std::memcpy(&t, data, 2); v = t; }
+    else if (size == 4) { uint32_t t = 0; std::memcpy(&t, data, 4); v = t; }
+    else { std::memcpy(&v, data, 8); }
+    std::cout << v;
+    break;
+  }
+  case CMETA_DATA_BOOL: {
+    bool b = false;
+    std::memcpy(&b, data, sizeof(bool));
+    std::cout << (b ? "true" : "false");
+    break;
+  }
+  default:
+    std::cout << "(unknown)";
+    break;
   }
 }
 
@@ -406,10 +442,6 @@ int main(int argc, char *argv[]) {
     // Static storage supplies the owner required by the C validator callback;
     // this executable parses exactly once and exposes no global CLI service.
     static DemoOptions cli;
-    CmdArgerEnumDesc validation_choices[] = {
-        {"none", "No schema validation", RULES_FORGE_VALIDATION_NONE},
-        {"warn", "Report validation warnings", RULES_FORGE_VALIDATION_WARN},
-        {"strict", "Reject invalid facts", RULES_FORGE_VALIDATION_STRICT}};
     auto mappings = cmd_arger_desc_string_list_sh(
         cli.mappings.data(), &cli.mapping_count, cli.mappings.size(), "map", "m",
         "Map JSON array to fact type (array:Type); repeat or separate with commas");
@@ -433,8 +465,6 @@ int main(int argc, char *argv[]) {
         cmd_arger_desc_string_sh(&cli.query, "query", "q", "Query after firing rules"),
         cmd_arger_desc_string_sh(&cli.binding, "binding", "b", "Query binding (default: $result)"),
         cmd_arger_desc_string_sh(&cli.fields, "fields", "f", "Comma-separated result fields"),
-        cmd_arger_desc_enum(&cli.validation, "validation", "Validation: none|warn|strict",
-                           validation_choices, std::size(validation_choices)),
         cmd_arger_desc_flag(&cli.trace, "trace", "Print execution trace"),
         cmd_arger_desc_flag(&cli.trace_network, "trace-network", "Include RETE trace events"),
         cmd_arger_desc_flag(&cli.memory, "memory", "Print memory statistics"),
@@ -511,7 +541,7 @@ int main(int argc, char *argv[]) {
       return 1;
     }
     char const *drl_file = drl_path.c_str();
-    if (!check_result(ruleforge_kb_load_drl_files(kb, &drl_file, 1, nullptr, 0),
+    if (!check_result(ruleforge_kb_load_rfl_files(kb, &drl_file, 1, nullptr, 0),
                       "Load RFL rules")) {
       return 1;
     }
@@ -520,14 +550,6 @@ int main(int argc, char *argv[]) {
     // Create session
     auto &session = resources.session;
     if (!check_result(ruleforge_session_create(kb, &session), "Create Session")) {
-
-      return 1;
-    }
-
-    if (!check_result(ruleforge_session_set_validation_mode(
-                          session, static_cast<ruleforge_validation_mode_t>(cli.validation)),
-                      "Set validation mode")) {
-
       return 1;
     }
 
@@ -623,7 +645,7 @@ int main(int argc, char *argv[]) {
       std::string fact_type = cli.csv_type;
       std::string csv_content = read_file(csv_path);
       ruleforge_fact_t *csv_facts = nullptr;
-      if (!check_result(ruleforge_session_add_facts(
+      if (!check_result(ruleforge_session_insert_encoded(
                             session, fact_type.c_str(), RULES_FORGE_FORMAT_CSV, csv_content.data(),
                             csv_content.size(), nullptr, 1, &csv_facts, &total_facts_loaded),
                         "Load CSV facts")) {

@@ -308,7 +308,7 @@ suite("RFL Engine") {
             check(priority->value == EnumNumericValue{uint64_t{1}});
         }
 
-        it("keeps enum identity when externally supplied values reach RETE") {
+        it("rejects wrong enum identity and non-enum values before RETE admission") {
             auto session = build_session(R"(
                 enum Status Pending, Paid end
                 declare Order status: Status end
@@ -316,13 +316,16 @@ suite("RFL Engine") {
                     $order: Order(status == Status.Paid)
                 end
             )");
-            for (auto status : {ConstraintValue{EnumValue{"Status", int64_t{1}, "Paid"}},
-                                ConstraintValue{EnumValue{"Other", int64_t{1}, "Paid"}},
-                                ConstraintValue{std::string("Paid")},
-                                ConstraintValue{int64_t{1}}}) {
-                auto* order = session->create_fact("Order");
-                order->fields["status"] = std::move(status);
-                session->add_fact(order);
+            auto* valid_order = session->create_fact("Order");
+            valid_order->fields["status"] = ConstraintValue{EnumValue{"Status", int64_t{1}, "Paid"}};
+            session->add_fact(valid_order);
+
+            for (auto invalid_status : {ConstraintValue{EnumValue{"Other", int64_t{1}, "Paid"}},
+                                        ConstraintValue{std::string("Paid")},
+                                        ConstraintValue{int64_t{1}}}) {
+                auto* bad = session->create_fact("Order");
+                bad->fields["status"] = std::move(invalid_status);
+                check_throws_as(session->add_fact(bad), SchemaValidationException);
             }
             auto paid = session->execute_query("Paid");
             check_equal(paid.size(), 1u);
@@ -331,7 +334,7 @@ suite("RFL Engine") {
             check_equal(status->type_name, std::string("Status"));
         }
 
-        it("matches a named enum below nested list and map indices") {
+        it("matches a named enum below nested list and map indices and rejects wrong enum types") {
             auto session = build_session(R"(
                 package catalog
                 enum Status Pending, Paid end
@@ -341,12 +344,19 @@ suite("RFL Engine") {
                     $order: Order(routes[0]["west"][0] == Status.Paid)
                 end
             )");
-            for (auto const* type : {"catalog.Status", "catalog.Other"}) {
+            {
                 auto route = std::make_shared<ValueMap>();
-                route->entries[std::string("west")] = make_typed_list({EnumValue{type, int64_t{1}, "Paid"}});
+                route->entries[std::string("west")] = make_typed_list({EnumValue{"catalog.Status", int64_t{1}, "Paid"}});
                 auto* order = session->create_fact("catalog.Order");
                 order->fields["routes"] = make_typed_list({std::move(route)});
                 session->add_fact(order);
+            }
+            {
+                auto route = std::make_shared<ValueMap>();
+                route->entries[std::string("west")] = make_typed_list({EnumValue{"catalog.Other", int64_t{1}, "Paid"}});
+                auto* order = session->create_fact("catalog.Order");
+                order->fields["routes"] = make_typed_list({std::move(route)});
+                check_throws_as(session->add_fact(order), SchemaValidationException);
             }
 
             auto paid = session->execute_query("Paid");
@@ -371,7 +381,6 @@ suite("RFL Engine") {
                     $order: Order(routes[0]["west"][0] == Status.Paid)
                 end
             )");
-            session->set_validation_mode(ValidationMode::Strict);
             auto route = std::make_shared<ValueMap>();
             route->entries[std::string("west")] = make_typed_list({EnumValue{"Status", int64_t{1}, "Paid"}});
             auto* source = session->create_fact("Source");
@@ -831,7 +840,7 @@ suite("RFL Engine") {
             adult->fields["name"] = "Bob";
             adult->fields["age"] = int64_t(19);
 
-            session->add_fact(mismatched);
+            check_throws_as(session->add_fact(mismatched), SchemaValidationException);
             session->add_fact(adult);
             check(session->fire_all_rules() == 1);
         }
@@ -1075,7 +1084,7 @@ suite("RFL Engine") {
             later_order->fields["customerId"] = int64_t(124);
 
             session->add_fact(customer);
-            session->add_fact(mismatched_order);
+            check_throws_as(session->add_fact(mismatched_order), SchemaValidationException);
             session->add_fact(later_order);
             check(session->fire_all_rules() == 1);
         }
@@ -1211,7 +1220,7 @@ suite("RFL Engine") {
             mismatched->fields["multiplier"] = std::string("2.0");
 
             session->add_fact(customer);
-            check_throws_as(session->add_fact(mismatched), std::invalid_argument);
+            check_throws_as(session->add_fact(mismatched), SchemaValidationException);
         }
 
         it("treats missing join expression fields as non-matches") {
@@ -1394,7 +1403,6 @@ suite("RFL Engine") {
                 then
                 end
             )");
-            session->set_validation_mode(ValidationMode::Strict);
             auto* request = session->create_fact("CollectOrders");
             request->fields["minAmount"] = int64_t{5};
             session->add_fact(request);
@@ -1799,7 +1807,7 @@ suite("RFL Engine") {
                 end
             )");
 
-            auto fire_fact = std::make_shared<Fact>(Fact{0, "Fire", {{"active", true}}});
+            auto fire_fact = std::make_shared<Fact>(Fact{.id = 0, .type = "Fire", .fields = {{"active", true}}});
             session->add_fact(fire_fact);
             session->fire_all_rules();
 

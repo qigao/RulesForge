@@ -34,6 +34,7 @@ suite("Engine Sliding Window") {
         it("evicts oldest facts when length is exceeded") {
             std::string const drl = R"(
                 package test.sliding.len
+                declare Event id: long, value: long, timestamp: long end
                 declare CountResult result: double end
                 declare Result count: double end
                 rule "Test Length Window"
@@ -81,6 +82,7 @@ suite("Engine Sliding Window") {
         it("uses the caller's watermark and excludes the lower endpoint") {
             std::string const drl = R"(
                 package test.sliding.time
+                declare Event id: long, value: long, timestamp: long end
                 declare CountResult result: double end
                 declare Result count: double end
                 rule "Test Time Window"

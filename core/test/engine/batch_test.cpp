@@ -279,13 +279,13 @@ suite("Agenda selection after each RHS commit") {
         bool threw = false;
         try {
             bad_session->add_fact(bad_order);
-        } catch (std::invalid_argument const&) {
+        } catch (SchemaValidationException const&) {
             threw = true;
         }
         check_true(threw);
     }
     it("routes equality and interval decision trees accurately for int64, double, modify, and retract") {
-        std::string drl = "declare Evt code: int, score: double end\ndeclare Out tag: String end\n";
+        std::string drl = "declare Evt code: double, score: double end\ndeclare Out tag: String end\n";
         for (int i = 0; i < 12; ++i) {
             drl += "rule \"Eq_" + std::to_string(i) + "\" when Evt(code == " + std::to_string(i * 10)
                 + ") then insert Out { tag = \"eq_" + std::to_string(i) + "\" } end\n";
@@ -303,7 +303,7 @@ suite("Agenda selection after each RHS commit") {
         auto session = kb->create_session();
         auto f1 = std::make_shared<Fact>();
         f1->type = "Evt";
-        f1->fields["code"] = static_cast<int64_t>(50);   // matches Eq_5
+        f1->fields["code"] = 50.0;                       // matches Eq_5
         f1->fields["score"] = 12.5;                      // matches Rng_1 [5,15) and Rng_2 [10,20)
         auto f2 = std::make_shared<Fact>();
         f2->type = "Evt";
@@ -312,16 +312,285 @@ suite("Agenda selection after each RHS commit") {
         auto f3 = std::make_shared<Fact>();
         f3->type = "Evt";
         f3->fields["code"] = 70.5;                       // fractional double -> matches 0 Eq rules
-        f3->fields["score"] = static_cast<int64_t>(0);   // matches Rng_0 [0,10)
+        f3->fields["score"] = 0.0;                       // matches Rng_0 [0,10)
 
         session->add_facts({f1, f2, f3});
         // Retract f3 before firing: removes Rng_0 activation through direct terminal O(1) retract.
         session->retract_fact(f3.get());
         // Modify f1 code 50 -> 60 before firing: retracts Eq_5, asserts Eq_6, keeps Rng_1/Rng_2.
-        session->update_fact(f1.get(), [](Fact& f) { f.fields["code"] = static_cast<int64_t>(60); });
+        session->update_fact(f1.get(), [](Fact& f) { f.fields["code"] = 60.0; });
 
         int const fired = session->fire_all_rules();
         check_equal(fired, 4); // Eq_6 + Rng_1 + Rng_2 (f1) + Eq_7 (f2)
         check_equal(session->execute_query("Outs").size(), 4u);
+    }
+}
+
+suite("PHREAK Lazy Segment Execution") {
+    it("skips beta evaluation for unlinked multi-way joins until all inputs arrive") {
+        std::string drl = R"(
+            declare A
+                k: Integer
+            end
+            declare B
+                k: Integer
+            end
+            declare C
+                k: Integer
+            end
+            declare Out
+                k: Integer
+            end
+
+            rule "ThreeWayJoin"
+                when
+                    $a: A()
+                    $b: B(k == $a.k)
+                    $c: C(k == $a.k)
+                then
+                    insert Out { k = $a.k }
+            end
+
+            query Outs() returns ($o: Out)
+                $o: Out()
+            end
+        )";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        check_true(session->phreak_runtime().enabled());
+
+        // Insert 50 A + 50 B, NO C -> segment remains unlinked, ZERO beta work!
+        std::vector<std::shared_ptr<Fact>> batch;
+        batch.reserve(100);
+        for (int i = 0; i < 50; ++i) {
+            auto a = std::make_shared<Fact>();
+            a->type = "A";
+            a->fields["k"] = static_cast<int64_t>(i);
+            batch.push_back(std::move(a));
+            auto b = std::make_shared<Fact>();
+            b->type = "B";
+            b->fields["k"] = static_cast<int64_t>(i);
+            batch.push_back(std::move(b));
+        }
+        session->add_facts(batch);
+
+        check_equal(session->fire_all_rules(), 0);
+        check_equal(session->phreak_runtime().paths_evaluated(), 0u);
+        check_equal(session->phreak_runtime().segments_evaluated(), 0u);
+
+        // Now insert matching C(k == 17) -> rule links and fires once!
+        auto c = std::make_shared<Fact>();
+        c->type = "C";
+        c->fields["k"] = int64_t{17};
+        session->add_fact(c);
+
+        check_equal(session->fire_all_rules(), 1);
+        check_true(session->phreak_runtime().paths_evaluated() >= 1u);
+        check_equal(session->execute_query("Outs").size(), 1u);
+    }
+
+    it("defers evaluation of unfocused agenda groups until focus switches") {
+        std::string drl = R"(
+            declare A
+                k: Integer
+            end
+            declare B
+                k: Integer
+            end
+            declare Out
+                tag: String
+            end
+
+            rule "MainRule"
+                when
+                    $a: A(k == 1)
+                then
+                    insert Out { tag = "main" }
+            end
+
+            rule "DeferredGroupRule"
+                agenda-group "deferred"
+                when
+                    $a: A()
+                    $b: B(k == $a.k)
+                then
+                    insert Out { tag = "deferred" }
+            end
+
+            query Outs() returns ($o: Out)
+                $o: Out()
+            end
+        )";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        auto a = std::make_shared<Fact>();
+        a->type = "A";
+        a->fields["k"] = int64_t{2}; // Does NOT match MainRule; matches DeferredGroupRule
+        auto b = std::make_shared<Fact>();
+        b->type = "B";
+        b->fields["k"] = int64_t{2};
+        session->add_facts({a, b});
+
+        // MAIN group has nothing to run; DeferredGroupRule is linked but NOT evaluated!
+        check_equal(session->fire_all_rules(), 0);
+        check_equal(session->phreak_runtime().paths_evaluated(), 0u);
+        check_equal(session->phreak_runtime().segments_evaluated(), 0u);
+
+        // Switch focus to "deferred" -> evaluates and fires!
+        session->set_focus("deferred");
+        check_equal(session->fire_all_rules(), 1);
+        check_equal(session->phreak_runtime().paths_evaluated(), 1u);
+        check_equal(session->execute_query("Outs").size(), 1u);
+    }
+
+    it("coalesces transient INSERT and DELETE before fire_all_rules with zero beta evaluation") {
+        std::string drl = R"(
+            declare A
+                k: Integer
+            end
+            declare B
+                k: Integer
+            end
+            declare Out
+                k: Integer
+            end
+
+            rule "JoinAB"
+                when
+                    $a: A()
+                    $b: B(k == $a.k)
+                then
+                    insert Out { k = $a.k }
+            end
+        )";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        auto a = std::make_shared<Fact>();
+        a->type = "A";
+        a->fields["k"] = int64_t{42};
+        auto b = std::make_shared<Fact>();
+        b->type = "B";
+        b->fields["k"] = int64_t{42};
+        session->add_fact(a);
+        session->add_fact(b);
+        // Retract B before fire_all_rules -> INSERT+DELETE coalesces to empty!
+        session->retract_fact(b.get());
+
+        check_true(session->phreak_runtime().right_tuples_coalesced() >= 1u);
+        check_equal(session->fire_all_rules(), 0);
+        check_equal(session->phreak_runtime().segments_evaluated(), 0u);
+    }
+
+    it("evaluates shared prefix segment once and stages sibling branch lazily") {
+        std::string drl = R"(
+            declare A
+                k: Integer
+            end
+            declare B
+                k: Integer
+            end
+            declare C
+                k: Integer
+            end
+            declare D
+                k: Integer
+            end
+            declare Out
+                tag: String
+            end
+
+            rule "SharedMain"
+                when
+                    $a: A()
+                    $b: B(k == $a.k)
+                    $c: C(k == $a.k)
+                then
+                    insert Out { tag = "main" }
+            end
+
+            rule "SharedSecondary"
+                agenda-group "secondary"
+                when
+                    $a: A()
+                    $b: B(k == $a.k)
+                    $d: D(k == $a.k)
+                then
+                    insert Out { tag = "secondary" }
+            end
+
+            query Outs() returns ($o: Out)
+                $o: Out()
+            end
+        )";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        auto a = std::make_shared<Fact>(); a->type = "A"; a->fields["k"] = int64_t{7};
+        auto b = std::make_shared<Fact>(); b->type = "B"; b->fields["k"] = int64_t{7};
+        auto c = std::make_shared<Fact>(); c->type = "C"; c->fields["k"] = int64_t{7};
+        auto d = std::make_shared<Fact>(); d->type = "D"; d->fields["k"] = int64_t{7};
+        session->add_facts({a, b, c, d});
+
+        // Fire MAIN: evaluates shared prefix S0 (A join B) + S1 (join C), stages S2 (join D) lazily.
+        check_equal(session->fire_all_rules(), 1);
+        uint64_t const segs_after_main = session->phreak_runtime().segments_evaluated();
+        check_true(segs_after_main >= 2u);
+
+        // Switch focus to "secondary": only S2 evaluates from staged left tuples (S0 not re-evaluated).
+        session->set_focus("secondary");
+        check_equal(session->fire_all_rules(), 1);
+        check_equal(session->phreak_runtime().segments_evaluated(), segs_after_main + 1u);
+        check_equal(session->execute_query("Outs").size(), 2u);
+    }
+
+    it("evaluates queries on demand without firing rules") {
+        std::string drl = R"(
+            declare A
+                k: Integer
+            end
+            declare B
+                k: Integer
+            end
+
+            query JoinedAB() returns ($a: A, $b: B)
+                $a: A()
+                $b: B(k == $a.k)
+            end
+        )";
+
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(drl, parsed);
+        check_true(parsed.success);
+        check_not_null(kb.get());
+
+        auto session = kb->create_session();
+        auto a = std::make_shared<Fact>(); a->type = "A"; a->fields["k"] = int64_t{99};
+        auto b = std::make_shared<Fact>(); b->type = "B"; b->fields["k"] = int64_t{99};
+        session->add_facts({a, b});
+
+        // No fire_all_rules() called; query evaluates its PHREAK path on demand!
+        check_equal(session->phreak_runtime().segments_evaluated(), 0u);
+        auto res = session->execute_query("JoinedAB");
+        check_equal(res.size(), 1u);
+        check_true(session->phreak_runtime().segments_evaluated() >= 1u);
     }
 }

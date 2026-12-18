@@ -27,6 +27,18 @@ void ok(ruleforge_status_t s) {
   if (s != RULES_FORGE_OK)
     throw std::runtime_error(ruleforge_get_last_error_message());
 }
+double read_double_field(ruleforge_fact_t fact, char const *field) {
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  ok(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || !data || desc->kind != CMETA_DATA_FLOAT)
+    throw std::runtime_error("expected double field");
+  double val = 0;
+  std::memcpy(&val, data, sizeof(double));
+  return val;
+}
+
 struct Fixture {
   ruleforge_program_t program = nullptr;
   std::vector<ruleforge_stateful_session_t> sessions;
@@ -99,8 +111,8 @@ end
     static char const kOrder[] = "{\"amount\":15,\"total\":0,\"done\":false}";
     ruleforge_fact_t *facts = nullptr;
     int loaded = 0;
-    ok(ruleforge_session_add_facts(s, "Order", RULES_FORGE_FORMAT_JSON, kOrder, sizeof(kOrder) - 1,
-                                   nullptr, 0, &facts, &loaded));
+    ok(ruleforge_session_insert_encoded(s, "Order", RULES_FORGE_FORMAT_JSON, kOrder, sizeof(kOrder) - 1,
+                                        nullptr, 0, &facts, &loaded));
     ruleforge_fact_t fact = (facts && loaded > 0) ? facts[0] : nullptr;
     ruleforge_fact_array_free(facts);
     return fact;
@@ -111,9 +123,7 @@ end
     ok(ruleforge_session_fire_all_rules(s, 10, &fired));
     if (fired != 1)
       throw std::runtime_error("unexpected fired count");
-    double result = 0;
-    ok(ruleforge_fact_get_field_as_double(fact, "total", &result));
-    return result;
+    return read_double_field(fact, "total");
   }
 };
 
@@ -124,8 +134,8 @@ ContinuousResult push_order(ruleforge_continuous_session_t session, char const *
                             int64_t event_time) {
   static char const kOrder[] = R"({"amount":15,"total":0,"done":false})";
   ruleforge_continuous_result_t result = nullptr;
-  ok(ruleforge_continuous_push(session, "Order", RULES_FORGE_FORMAT_JSON, kOrder,
-                               sizeof(kOrder) - 1, id, "orders", event_time, &result));
+  ok(ruleforge_continuous_push_encoded(session, "Order", RULES_FORGE_FORMAT_JSON, kOrder,
+                                       sizeof(kOrder) - 1, id, "orders", event_time, &result));
   return {result, ruleforge_continuous_result_destroy};
 }
 
@@ -133,9 +143,7 @@ double window_price(ruleforge_continuous_result_t result) {
   check_equal(ruleforge_continuous_result_get_output_count(result), 1);
   ruleforge_fact_t fact = nullptr;
   ok(ruleforge_continuous_result_get_output(result, 0, &fact));
-  double total = 0;
-  ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
-  return total;
+  return read_double_field(fact, "total");
 }
 } // namespace
 
@@ -296,9 +304,7 @@ export("calculate");
     int fired = 123;
     check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
     check_contains(ruleforge_get_last_error_message(), "pricing.calculate");
-    double total = -1;
-    ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
-    check_equal(total, 0.0);
+    check_equal(read_double_field(fact, "total"), 0.0);
   }
   it("does not retain script globals between computations") {
     Fixture f;
@@ -332,7 +338,7 @@ export("calculate");
   it("rejects CALL through an ordinary KB without a Program") {
     ruleforge_knowledge_base_t kb = nullptr;
     ok(ruleforge_kb_create(&kb));
-    auto result = ruleforge_kb_load_drl(
+    auto result = ruleforge_kb_load_rfl(
         kb, "declare Item\namount: double\nend\nrule \"call\"\nwhen\n$item: Item()\nthen\n"
             "call \"pricing.calculate\"($item.amount) into $value\nend\n");
     check_equal(result, RULES_FORGE_ERROR_COMPILATION_FAILED);
@@ -434,9 +440,7 @@ export("calculate");
     ruleforge_fact_t fact = f.add_order(s);
     int fired = 0;
     check_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_ERROR_RESOURCE_LIMIT);
-    double total = -1;
-    ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
-    check_equal(total, 0.0);
+    check_equal(read_double_field(fact, "total"), 0.0);
   }
   it("bounds all copied results within one RHS rather than resetting per CALL") {
     Fixture f;
@@ -458,9 +462,7 @@ export("calculate");
     ruleforge_fact_t fact = f.add_order(s);
     int fired = 0;
     check_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_ERROR_RESOURCE_LIMIT);
-    double total = -1;
-    ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
-    check_equal(total, 0.0);
+    check_equal(read_double_field(fact, "total"), 0.0);
   }
   it("rejects a wrong result type and rolls back previous commands") {
     Fixture f;
@@ -471,8 +473,6 @@ export("calculate");
     ruleforge_fact_t fact = f.add_order(s);
     int fired = 0;
     check_not_equal(ruleforge_session_fire_all_rules(s, 10, &fired), RULES_FORGE_OK);
-    double total = -1;
-    ok(ruleforge_fact_get_field_as_double(fact, "total", &total));
-    check_equal(total, 0.0);
+    check_equal(read_double_field(fact, "total"), 0.0);
   }
 }

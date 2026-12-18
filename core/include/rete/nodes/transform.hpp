@@ -18,10 +18,6 @@ public:
   void left_activate(StatefulSession &, Token const &) override;
   void right_activate(StatefulSession &, Fact *, PropagationType) override;
   void right_activate_batch(StatefulSession &, std::vector<Fact *> &, PropagationType) override;
-  void right_activate_deferred(StatefulSession &, Fact *, PropagationType) override;
-  void right_activate_batch_deferred(StatefulSession &, std::vector<Fact *> &,
-                                     PropagationType) override;
-  bool flush_pending(StatefulSession &) override;
   void print_node(std::ostream &os) const override;
   void set_fact_type(std::string const& source_type) { source_fact_type_ = source_type; }
   friend class KnowledgeBase;

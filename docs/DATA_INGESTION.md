@@ -39,8 +39,10 @@ cannot duplicate the short name of an imported schema type.
 
 ## Complete Documents
 
-Use the single unified `ruleforge_session_add_facts` entry point when the
-complete payload is already in memory:
+Use the single unified `ruleforge_session_insert_encoded` entry point when the
+complete payload is already in memory (or `ruleforge_session_insert_cmeta` /
+`ruleforge_session_insert_cmeta_batch` for zero-serialization native C/C++ structs
+registered via `ruleforge_kb_register_cmeta_type`):
 
 | `format` (`ruleforge_data_format_t`) | `path` | `select_all` | Result |
 |---|---|---|---|
@@ -50,35 +52,23 @@ complete payload is already in memory:
 | `RULES_FORGE_FORMAT_CSV` | `NULL` / CSVPath | `1` | zero or more rows |
 | `RULES_FORGE_FORMAT_XML` | `NULL` / XPath | `1` | zero or more elements |
 
-`ruleforge_session_add_facts` returns an array only when `out_facts` is non-NULL.
+`ruleforge_session_insert_encoded` returns an array only when `out_facts` is non-NULL.
 Release that array with `ruleforge_fact_array_free`; the inserted facts remain
 session-owned.
 
-For example, use `ruleforge_session_add_facts(session, "Order",
+For example, use `ruleforge_session_insert_encoded(session, "Order",
 RULES_FORGE_FORMAT_JSON, json, strlen(json), NULL, 0, &facts, &count)`. The type
-must have been imported by the RFL rule pack. The KB is the unique schema source
-for session ingestion; callers do not pass a schema path.
+must have been imported by the RFL rule pack or registered via CMeta. The KB is the
+unique type catalog for session ingestion; callers do not pass a schema path.
 
-If the host already owns a parsed value, use
-`ruleforge_session_add_data_bind_object` or
+If the host already owns a parsed `DataBindValue`, use
 `ruleforge_session_add_data_bind_value`. RulesForge copies the value into the
-session; the caller retains ownership of the source object or value.
+session's `NativeFactStore`; the caller retains ownership of the source value.
 
-At startup, `ruleforge_kb_has_schema_type` can validate that an external type is
-available. Imported enums retain the exact backing type from DataBind. The
-`ruleforge_fact_get_field_as_enum` getter reads the member name through
-`name_buffer` and `out_actual_length`, and writes the numeric value through
-`out_value` when it fits in `int64_t`. Pass `NULL` for `out_value` to read
-the name of a `uint64` member above `INT64_MAX`.
-
-Imported lists, sets, and string-keyed maps preserve the named enum type for
-each declared enum element or mapped value. Rules can compare these values
-with qualified member literals, such as `history[0] == Status.PAID`.
-
-Owned DataBind objects support JSON, YAML, XML, CSV, and schema binary through
-`ruleforge_data_bind_object_parse`, `ruleforge_data_bind_object_serialize`, and
-`ruleforge_data_bind_object_write`. Release any serialized buffer with
-`ruleforge_data_bind_buffer_free`.
+At startup, `ruleforge_kb_has_schema_type` or `ruleforge_kb_find_type_id` can validate
+that a type is available. Inspect live facts and individual fields without legacy
+per-type getters via `ruleforge_fact_get_cmeta` and `ruleforge_fact_get_field_cmeta`
+(which expose canonical `cmeta_data_desc` descriptors and read-only payload bytes).
 
 For example, a JSONPath such as `$.customers[*]` can select customer records
 from an envelope. RFL may then match only `Customer(age >= 18)`. Both selected

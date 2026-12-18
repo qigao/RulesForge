@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <stdexcept>
 
@@ -110,19 +111,37 @@ struct Query {
   }
 };
 double number(ruleforge_fact_t fact, char const *field) {
-  double value = 0;
-  require(ruleforge_fact_get_field_as_double(fact, field, &value));
-  return value;
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || !data) throw std::runtime_error("Missing numeric field");
+  if (desc->kind == CMETA_DATA_FLOAT) {
+    if (size == 4) { float v = 0; std::memcpy(&v, data, 4); return v; }
+    double v = 0; std::memcpy(&v, data, 8); return v;
+  }
+  if (desc->kind == CMETA_DATA_SINT) {
+    if (size == 4) { int32_t v = 0; std::memcpy(&v, data, 4); return static_cast<double>(v); }
+    int64_t v = 0; std::memcpy(&v, data, 8); return static_cast<double>(v);
+  }
+  throw std::runtime_error("Expected numeric field");
 }
 int64_t integer(ruleforge_fact_t fact, char const *field) {
-  int64_t value = 0;
-  require(ruleforge_fact_get_field_as_int(fact, field, &value));
-  return value;
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || desc->kind != CMETA_DATA_SINT || !data) throw std::runtime_error("Expected int field");
+  if (size == 4) { int32_t v = 0; std::memcpy(&v, data, 4); return v; }
+  int64_t v = 0; std::memcpy(&v, data, 8); return v;
 }
 bool boolean(ruleforge_fact_t fact, char const *field) {
-  int value = 0;
-  require(ruleforge_fact_get_field_as_bool(fact, field, &value));
-  return value != 0;
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || desc->kind != CMETA_DATA_BOOL || !data) throw std::runtime_error("Expected bool field");
+  bool v = false; std::memcpy(&v, data, sizeof(bool)); return v;
 }
 WindowEvidence read_window(ruleforge_fact_t row) {
   return {integer(row, "tick"),
@@ -142,10 +161,16 @@ WindowEvidence read_window(ruleforge_fact_t row) {
           boolean(row, "trendReady")};
 }
 std::string_view text(ruleforge_fact_t fact, char const *field) {
-  std::array<char, 96> buffer{};
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || desc->kind != CMETA_DATA_STRING || !data) throw std::runtime_error("Expected string field");
+  unsigned char const *bytes = nullptr;
   size_t length = 0;
-  require(ruleforge_fact_get_field_as_string(fact, field, buffer.data(), buffer.size(), &length));
-  return canonical_label({buffer.data(), length});
+  if (cmeta_data_buffer_read(desc, data, 96, &bytes, &length) != CMETA_OK)
+    throw std::runtime_error("Failed to read CMeta string field");
+  return canonical_label({bytes ? reinterpret_cast<char const *>(bytes) : "", length});
 }
 struct Session {
   BoundSchema &schema;

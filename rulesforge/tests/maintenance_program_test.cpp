@@ -247,7 +247,7 @@ suite("Windowed predictive maintenance with Toad") {
     int loaded = 0;
     char const payload[] =
         "{\"cell\":\"press-7\",\"ticket\":\"bad\",\"waveform\":{\"values\":[\"bad\",1,1,1]},\"processed\":false}";
-    check_not_equal(ruleforge_session_add_facts(session.handle, "Reading", RULES_FORGE_FORMAT_JSON,
+    check_not_equal(ruleforge_session_insert_encoded(session.handle, "Reading", RULES_FORGE_FORMAT_JSON,
         payload, sizeof(payload) - 1, nullptr, 0, &facts, &loaded), RULES_FORGE_OK);
     check_null(facts);
     check_equal(loaded, 0);

@@ -46,12 +46,12 @@ def release_metadata(root: Path) -> dict[str, str]:
     vcpkg = json.loads((root / "vcpkg.json").read_text(encoding="utf-8"))["version-semver"]
     header = (root / "rulesforge/include/rules_forge.h").read_text(encoding="utf-8")
     versions = re.findall(
-        r'^#define RULEFORGE_VERSION_(MAJOR|MINOR|PATCH|STRING)\s+([0-9]+|"[0-9.]+")[ \t]*$',
+        r'^#define RULESFORGE_VERSION_(MAJOR|MINOR|PATCH|STRING)\s+([0-9]+|"[0-9.]+")[ \t]*$',
         header, re.MULTILINE,
     )
     components = dict(versions)
     if len(versions) != 4 or set(components) != {"MAJOR", "MINOR", "PATCH", "STRING"}:
-        raise ValueError("Expected one definition for each component of RULEFORGE_VERSION")
+        raise ValueError("Expected one definition for each component of RULESFORGE_VERSION")
     numeric = ".".join(components[name] for name in ("MAJOR", "MINOR", "PATCH"))
     literal = components["STRING"].strip('"')
     if not SEMVER.fullmatch(slate) or not slate == vcpkg == numeric == literal:

@@ -1,8 +1,6 @@
 {
     "name": "rulesforge",
-    "version-semver": "0.1.2",
-    "dependencies": [
-        "mir-jit"
-    ],
+    "version-semver": "0.2.0",
+    "dependencies": [],
     "builtin-baseline": "b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01"
 }

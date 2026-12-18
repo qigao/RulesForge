@@ -10,6 +10,7 @@
 #include "runtime/tms.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <sstream>
@@ -60,7 +61,7 @@ namespace {
 StatefulSession::StatefulSession(private_key, std::shared_ptr<KnowledgeBase const> kb) :
     kb_(std::move(kb)),
     token_pool_(1024), // Initial capacity: 1024 tokens
-    fact_arena_(64 * 1024 * 1024)   // 64MB
+    fact_store_(rulesforge::NativeFactStore::kDefaultMaxMemoryBytes)   // 64MB hard quota
 {
     // Initialize native RHS executor
     rhs_executor_ = std::make_unique<RhsExecutor>(*this);
@@ -101,6 +102,125 @@ void StatefulSession::sync_temporary_slots(Fact const& fact) {
 
 void StatefulSession::allocate_network_memory(MemSlotCounts const& counts) {
     net_mem_.allocate(counts);
+    phreak_runtime_.init(kb_->network().phreak_plan());
+}
+
+void StatefulSession::index_cached_wme_facts(TokenWME const* wme, size_t hash) {
+    auto const* cur = wme;
+    while (cur && cur->depth > 0) {
+        if (cur->fact && cur->fact->id > 0) {
+            fact_to_wme_hashes_[cur->fact->id].push_back(hash);
+        }
+        cur = cur->parent;
+    }
+}
+
+void StatefulSession::cleanup_cached_wmes_for_fact(int64_t fact_id) {
+    auto it = fact_to_wme_hashes_.find(fact_id);
+    if (it == fact_to_wme_hashes_.end()) return;
+    auto hashes = std::move(it->second);
+    fact_to_wme_hashes_.erase(it);
+    for (size_t h : hashes) {
+        auto wit = wme_cache_.find(h);
+        if (wit == wme_cache_.end()) continue;
+        bool references_fact = false;
+        for (auto const* wme : wit->second) {
+            if (wme_references_fact(wme, fact_id)) {
+                references_fact = true;
+                break;
+            }
+        }
+        if (references_fact) {
+            for (auto const* wme : wit->second) {
+                logical_retract(wme);
+            }
+            wme_cache_.erase(wit);
+        }
+    }
+}
+
+void StatefulSession::mark_wm_mutated(Fact const* modified) {
+    ++wm_epoch_;
+    if (modified != nullptr && !kb_->network().query_call_nodes.empty()) {
+        pending_modified_for_query_calls_.push_back(modified);
+    }
+}
+
+void StatefulSession::flush_phreak_deletes_if_needed(bool force) {
+    if (!phreak_runtime_.has_pending_delete_paths()) return;
+    if (force || !listeners_.empty() || (tms_ && tms_->has_justifications())) {
+        phreak_runtime_.flush_delete_paths(*this, agenda_);
+    }
+}
+
+bool StatefulSession::stage_left_for_segment_slow(ReteNode const& node, Token const& token) {
+    auto const* plan = phreak_runtime_.plan();
+    if (!plan) return false;
+    auto const* info = plan->info_for_node(node.id);
+    if (info && info->segment_id != phreak_current_eval_seg_) {
+        phreak_runtime_.stage_left_tuple(info->segment_id, token, agenda_);
+        return true;
+    }
+    return false;
+}
+
+bool StatefulSession::stage_left_batch_for_segment_slow(ReteNode const& node,
+                                                        std::vector<Token> const& tokens) {
+    auto const* plan = phreak_runtime_.plan();
+    if (!plan) return false;
+    auto const* info = plan->info_for_node(node.id);
+    if (info && info->segment_id != phreak_current_eval_seg_) {
+        for (auto const& tok : tokens) {
+            phreak_runtime_.stage_left_tuple(info->segment_id, tok, agenda_);
+        }
+        return true;
+    }
+    return false;
+}
+
+void StatefulSession::refresh_query_call_nodes_if_dirty() {
+    auto const& nodes = kb_->network().query_call_nodes;
+    if (nodes.empty() || wm_epoch_ == query_call_epoch_ || refreshing_query_calls_) {
+        return;
+    }
+    MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+    refreshing_query_calls_ = true;
+    struct RefreshGuard {
+        bool& flag;
+        ~RefreshGuard() { flag = false; }
+    } guard{refreshing_query_calls_};
+
+    query_call_epoch_ = wm_epoch_;
+    auto modified_list = std::move(pending_modified_for_query_calls_);
+    pending_modified_for_query_calls_.clear();
+
+    if (modified_list.empty()) {
+        for (auto* node : nodes) {
+            if (node != nullptr) node->refresh(*this, nullptr);
+        }
+    } else {
+        for (Fact const* mod : modified_list) {
+            for (auto* node : nodes) {
+                if (node != nullptr) node->refresh(*this, mod);
+            }
+        }
+    }
+}
+
+std::size_t StatefulSession::pending_activation_count() {
+    {
+        MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+        refresh_query_call_nodes_if_dirty();
+        if (agenda_.size() == 0 && phreak_runtime_.enabled() && agenda_.has_pending_rules_in_focus()) {
+            phreak_runtime_.flush_all_linked_in_focus(*this, agenda_);
+        }
+    }
+    return agenda_.size();
+}
+
+void StatefulSession::evaluate_phreak_path(uint32_t path_id) {
+    MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+    phreak_runtime_.evaluate_path(*this, path_id, agenda_);
 }
 
 void StatefulSession::prime_network_state() {
@@ -125,15 +245,6 @@ void StatefulSession::prime_network_state() {
     }
 }
 
-void StatefulSession::refresh_query_call_nodes(Fact const* modified) {
-    MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
-    for (auto* node : kb_->network().query_call_nodes) {
-        if (node != nullptr) {
-            node->refresh(*this, modified);
-        }
-    }
-}
-
 void StatefulSession::ensure_consistent_for_mutation(char const* operation) const {
     if (is_consistent_) {
         return;
@@ -145,27 +256,30 @@ void StatefulSession::ensure_consistent_for_mutation(char const* operation) cons
 }
 
 void StatefulSession::validate_fact_for_insert(Fact const& fact) const {
-    if (!schema_validator_ || validation_mode_ == ValidationMode::None) {
+    if (!schema_validator_) {
+        return;
+    }
+    // Pure native-backed facts allocated through TypeCatalog are already layout-typed;
+    // verify the declaration exists and validate any populated dynamic fields.
+    if (fact.is_native_backed() && fact.fields.empty()) {
+        if (!schema_validator_->has_declaration(fact.type)) {
+            throw SchemaValidationException({{fact.type, "", "Unknown fact type - no declaration found"}});
+        }
         return;
     }
 
     auto errors = schema_validator_->validate(fact);
-    if (errors.empty()) {
-        return;
-    }
-
-    if (validation_mode_ == ValidationMode::Strict) {
+    if (!errors.empty()) {
         throw SchemaValidationException(std::move(errors));
-    }
-
-    for (auto const& e : errors) {
-        logw("Schema validation warning: {}", e.to_string());
     }
 }
 
 rulesforge::FactSlot const* StatefulSession::sync_fact_slots(Fact const& fact) {
     auto const* layout = kb_->network().layout_for_type(fact.type);
     if (!layout) return nullptr;
+    if (fact.is_native_backed() && layout->all_fields_native && fact.fields.empty()) {
+        return nullptr;
+    }
     bool unused_has_fact_list = false;
     return net_mem_.fact_slots.sync(fact, *layout, unused_has_fact_list);
 }
@@ -182,6 +296,10 @@ rulesforge::FactSlot const* StatefulSession::sync_fact_slots(
                 break;
             }
         }
+        return nullptr;
+    }
+    if (fact.is_native_backed() && layout->all_fields_native && fact.fields.empty()) {
+        has_fact_list = false;
         return nullptr;
     }
     return net_mem_.fact_slots.sync(fact, *layout, has_fact_list);
@@ -202,6 +320,9 @@ void StatefulSession::add_fact_impl(Fact* fact, FactOrigin origin) {
         fact->type = canonicalize_fact_type_name(fact->type);
         if (origin != FactOrigin::Rule || !schema_validator_->prepare_rhs_insert(*fact)) {
             validate_fact_for_insert(*fact);
+        }
+        if (fact->is_native_backed() && !fact->fields.empty()) {
+            fact_store_.sync_fields_to_native(*fact);
         }
     }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
@@ -235,7 +356,8 @@ void StatefulSession::add_fact_impl(Fact* fact, FactOrigin origin) {
     } else if (it != net.alpha_entry_points.end()) {
         it->second->right_activate(*this, fact, PropagationType::ASSERT);
     }
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(false);
 }
 
 void StatefulSession::add_fact(std::shared_ptr<Fact> const& fact) {
@@ -255,7 +377,7 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
     std::string last_raw_type;
     std::string last_canonical_type;
     bool has_last_type = false;
-    bool const needs_validation = (validation_mode_ != ValidationMode::None && schema_validator_ != nullptr);
+    bool const needs_validation = (schema_validator_ != nullptr);
     for (auto* fact : facts) {
         if (!fact) continue;
         if (has_last_type && fact->type == last_raw_type) {
@@ -283,6 +405,11 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
         validated_facts.push_back(fact);
     }
     if (validated_facts.empty()) return;
+    for (auto* fact : validated_facts) {
+        if (fact->is_native_backed() && !fact->fields.empty()) {
+            fact_store_.sync_fields_to_native(*fact);
+        }
+    }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
 
     // Pre-size hash map to avoid rehashing during bulk insert
@@ -320,7 +447,8 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
         } else if (it != net.alpha_entry_points.end()) {
             it->second->right_activate_batch(*this, validated_facts, PropagationType::ASSERT);
         }
-        refresh_query_call_nodes();
+        mark_wm_mutated();
+        flush_phreak_deletes_if_needed(false);
         return;
     }
 
@@ -355,7 +483,8 @@ void StatefulSession::add_facts(std::vector<Fact*> const& facts) {
             }
         }
     }
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(false);
 }
 
 void StatefulSession::add_facts(std::vector<std::shared_ptr<Fact>> const& facts) {
@@ -373,6 +502,124 @@ void StatefulSession::add_facts(std::vector<std::shared_ptr<Fact>> const& facts)
         retain_shared_fact(fact);
     }
 }
+Fact* StatefulSession::insert_cmeta(uint32_t type_id, void const* native_data, size_t size) {
+    ensure_consistent_for_mutation("inserting native CMeta fact");
+    if (!native_data) {
+        throw std::invalid_argument("insert_cmeta: native_data is NULL");
+    }
+    auto const* desc = kb_->type_catalog().find_by_id(type_id);
+    if (!desc) {
+        throw std::invalid_argument("insert_cmeta: unknown type_id " + std::to_string(type_id));
+    }
+    Fact* fact = fact_store_.create_native_fact(*desc, native_data, size);
+    try {
+        add_fact_impl(fact, FactOrigin::Host);
+    } catch (...) {
+        fact_store_.release_fact(fact);
+        throw;
+    }
+    return fact;
+}
+
+std::vector<Fact*> StatefulSession::insert_cmeta_batch(uint32_t type_id,
+                                                       void const* native_array,
+                                                       size_t element_size,
+                                                       size_t count) {
+    ensure_consistent_for_mutation("inserting native CMeta fact batch");
+    std::vector<Fact*> result;
+    if (count == 0) return result;
+    if (!native_array) {
+        throw std::invalid_argument("insert_cmeta_batch: native_array is NULL");
+    }
+    auto const* desc = kb_->type_catalog().find_by_id(type_id);
+    if (!desc) {
+        throw std::invalid_argument("insert_cmeta_batch: unknown type_id " + std::to_string(type_id));
+    }
+    if (element_size != desc->payload_size) {
+        throw std::invalid_argument("insert_cmeta_batch: element_size mismatch for type '" +
+                                    desc->name + "'");
+    }
+    result.reserve(count);
+    auto const* base = static_cast<uint8_t const*>(native_array);
+    try {
+        for (size_t i = 0; i < count; ++i) {
+            result.push_back(fact_store_.create_native_fact(*desc, base + i * element_size, element_size));
+        }
+        add_facts(result);
+    } catch (...) {
+        for (auto* f : result) {
+            if (f && !working_memory_.contains(f->id)) {
+                fact_store_.release_fact(f);
+            }
+        }
+        throw;
+    }
+    return result;
+}
+
+void StatefulSession::update_cmeta(Fact* fact, void const* native_data, size_t size) {
+    if (!fact || !working_memory_.contains(fact->id)) {
+        throw std::invalid_argument("update_cmeta: fact is NULL or not in working memory");
+    }
+    ensure_consistent_for_mutation("updating native CMeta fact");
+    if (!fact->is_native_backed()) {
+        throw std::invalid_argument("update_cmeta: target fact is not native-backed");
+    }
+    MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+    fact_store_.update_native_payload(*fact, native_data, size);
+    auto const* slots = sync_fact_slots(*fact);
+    auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
+    if (alpha_it != kb_->network().alpha_entry_points.end()) {
+        if (alpha_it->second->kind == NodeKind::EntryPoint) {
+            static_cast<EntryPointNode*>(alpha_it->second.get())->right_activate_with_slots(
+                *this, fact, slots, PropagationType::MODIFY);
+        } else {
+            alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
+        }
+    }
+    mark_wm_mutated(fact);
+    flush_phreak_deletes_if_needed(false);
+}
+
+Fact* StatefulSession::insert_cmeta_into(std::string const& stream_name, uint32_t type_id,
+                                         void const* native_data, size_t size,
+                                         std::optional<std::int64_t> event_time_ms) {
+    ensure_consistent_for_mutation("inserting native CMeta event");
+    if (!native_data) {
+        throw std::invalid_argument("insert_cmeta_into: native_data is NULL");
+    }
+    auto const* desc = kb_->type_catalog().find_by_id(type_id);
+    if (!desc) {
+        throw std::invalid_argument("insert_cmeta_into: unknown type_id " + std::to_string(type_id));
+    }
+    auto entry_point = require_entry_point_route(stream_name, desc->name);
+    Fact* fact = fact_store_.create_native_fact(*desc, native_data, size);
+    if (event_time_ms) {
+        fact->event_time_ms = *event_time_ms;
+    }
+    MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+    if (fact->id == 0) { fact->id = working_memory_.reserve_next_id(); }
+    auto const* slots = sync_fact_slots(*fact);
+    if (event_time_ms) {
+        fact_event_times_ms_[fact] = *event_time_ms;
+    }
+    tracer_.trace_fact_added(fact->id, fact->type);
+    facts_inserted_total_++;
+    if (in_rhs_transaction_) {
+        transaction_inserted_facts_.push_back(fact->id);
+    }
+    working_memory_.insert(fact);
+    if (entry_point->kind == NodeKind::EntryPoint) {
+        static_cast<EntryPointNode*>(entry_point.get())->right_activate_with_slots(
+            *this, fact, slots, PropagationType::ASSERT);
+    } else {
+        entry_point->right_activate(*this, fact, PropagationType::ASSERT);
+    }
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(false);
+    return fact;
+}
+
 void StatefulSession::insert_into(std::string const& stream_name, Fact* fact) {
     if (!fact) return;
     ensure_consistent_for_mutation("adding facts");
@@ -400,7 +647,8 @@ void StatefulSession::insert_into(std::string const& stream_name, Fact* fact) {
     } else {
         entry_point->right_activate(*this, fact, PropagationType::ASSERT);
     }
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(false);
 }
 
 void StatefulSession::insert_into(std::string const& stream_name,
@@ -434,7 +682,8 @@ void StatefulSession::insert_event_into(std::string const& stream_name,
         entry_point->right_activate(*this, fact.get(), PropagationType::ASSERT);
     }
     retain_shared_fact(fact);
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(false);
 }
 
 std::optional<std::int64_t> StatefulSession::fact_event_time(Fact const* fact) const {
@@ -473,10 +722,14 @@ void StatefulSession::retract_from(std::string const& stream_name, Fact* fact) {
     agenda_.remove_activations_with_fact_id(existing->id);
     tms_->on_fact_retracted(existing);
     entry_point->right_activate(*this, existing, PropagationType::RETRACT);
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(true);
     fact_event_times_ms_.erase(existing);
     net_mem_.fact_slots.erase(existing);
     release_retained_fact(existing->id);
+    if (existing->is_store_owned()) {
+        fact_store_.release_fact(existing);
+    }
 }
 
 void StatefulSession::retract_facts(std::vector<Fact*> const& facts) {
@@ -505,7 +758,8 @@ void StatefulSession::retract_facts(std::vector<Fact*> const& facts) {
             it->second->right_activate_batch(*this, type_facts, PropagationType::RETRACT);
         }
     }
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(true);
 
     for (auto* fact : facts) {
         if (fact) {
@@ -549,7 +803,8 @@ std::size_t StatefulSession::advance_event_time(std::int64_t watermark_ms) {
             expired += static_cast<WindowNode*>(node.get())->evaluate_expiration(*this);
         }
     }
-    refresh_query_call_nodes();
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(false);
     return expired;
 }
 
@@ -580,10 +835,15 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
         }
     } cycle_cleanup{agenda_};
 
-    // Flush any pending facts from deferred batch insertion
-    flush_pending_nodes();
-
     halt_requested_ = false;
+    {
+        MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+        refresh_query_call_nodes_if_dirty();
+        if (phreak_runtime_.enabled()) {
+            phreak_runtime_.flush_auto_focus_paths(*this, agenda_);
+            phreak_runtime_.flush_lock_on_active_paths(*this, agenda_);
+        }
+    }
     agenda_.seed_lock_on_active_for_focus();
 
     bool const timing_enabled = tracer_.is_enabled();
@@ -598,6 +858,21 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
             logw("Reached max rule firing limit ({}). Stopping execution. "
                  "This may indicate an infinite loop in rules.", max_rules);
             break;
+        }
+
+        {
+            MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+            refresh_query_call_nodes_if_dirty();
+            if (phreak_runtime_.enabled()) {
+                phreak_runtime_.flush_auto_focus_paths(*this, agenda_);
+                while (agenda_.has_pending_rules_in_focus()) {
+                    auto const top_sal = agenda_.peek_top_activation_salience();
+                    auto next_rule_path = agenda_.pop_next_rule(top_sal);
+                    if (!next_rule_path) break;
+                    phreak_runtime_.evaluate_path(*this, *next_rule_path, agenda_);
+                    phreak_runtime_.flush_auto_focus_paths(*this, agenda_);
+                }
+            }
         }
 
         std::chrono::steady_clock::time_point pop_t0;
@@ -741,33 +1016,15 @@ void StatefulSession::retract_fact(Fact* fact) {
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
         alpha_it->second->right_activate(*this, fact_to_retract, PropagationType::RETRACT);
     }
-    refresh_query_call_nodes();
-
-    // Clean up any remaining WMEs that reference the retracted fact.
-    // Note: RETE propagation above already invalidates WMEs it encounters,
-    // so this loop only catches stragglers (e.g. orphaned cache entries).
-    if (!wme_cache_.empty()) {
-        for (auto it = wme_cache_.begin(); it != wme_cache_.end(); ) {
-            bool references_fact = false;
-            for (auto const* wme : it->second) {
-                if (wme_references_fact(wme, fact_to_retract->id)) {
-                    references_fact = true;
-                    break;
-                }
-            }
-            if (references_fact) {
-                for (auto const* wme : it->second) {
-                    logical_retract(wme);
-                }
-                it = wme_cache_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    mark_wm_mutated();
+    flush_phreak_deletes_if_needed(true);
+    cleanup_cached_wmes_for_fact(fact_to_retract->id);
 
     net_mem_.fact_slots.erase(fact_to_retract);
     release_retained_fact(fact_to_retract->id);
+    if (fact_to_retract->is_store_owned()) {
+        fact_store_.release_fact(fact_to_retract);
+    }
 }
 
 void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifier) {
@@ -775,6 +1032,9 @@ void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifie
     ensure_consistent_for_mutation("updating facts");
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     modifier(*fact);
+    if (fact->is_native_backed() && !fact->fields.empty()) {
+        fact_store_.sync_fields_to_native(*fact);
+    }
     auto const* slots = sync_fact_slots(*fact);
     auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
@@ -785,18 +1045,31 @@ void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifie
             alpha_it->second->right_activate(*this, fact, PropagationType::MODIFY);
         }
     }
-    refresh_query_call_nodes(fact);
+    mark_wm_mutated(fact);
+    flush_phreak_deletes_if_needed(false);
 }
 
 void StatefulSession::track_rhs_update_snapshot(Fact const& fact) {
     if (!in_rhs_transaction_ || fact.id <= 0) {
         return;
     }
-    if (transaction_updated_fact_snapshots_.find(fact.id) != transaction_updated_fact_snapshots_.end()) {
+    if (!transaction_updated_fact_ids_.insert(fact.id).second) {
         return;  // First snapshot wins for rollback.
     }
-    transaction_updated_fact_order_.push_back(fact.id);
-    transaction_updated_fact_snapshots_.emplace(fact.id, fact.fields);
+    TransactionUndoEntry entry;
+    entry.fact_id = fact.id;
+    entry.present_mask = fact.present_mask;
+    if (fact.is_native_backed() && fact.native_payload_size > 0 &&
+        fact.type_desc->has_trivial_lifecycle) {
+        entry.native_bytes.resize(fact.native_payload_size);
+        std::memcpy(entry.native_bytes.data(), fact.native_payload, fact.native_payload_size);
+        entry.has_native_bytes = true;
+    }
+    if (!fact.fields.empty() || !entry.has_native_bytes) {
+        entry.fields_snapshot = fact.fields;
+        entry.has_fields_snapshot = true;
+    }
+    transaction_undo_log_.push_back(std::move(entry));
 }
 
 void StatefulSession::propagate_modify(Fact* fact,
@@ -807,6 +1080,9 @@ void StatefulSession::propagate_modify(Fact* fact,
     bool const timing_enabled = tracer_.is_enabled();
     std::chrono::steady_clock::time_point t0;
     if (timing_enabled) t0 = std::chrono::steady_clock::now();
+    if (fact->is_native_backed() && !fact->fields.empty()) {
+        fact_store_.sync_fields_to_native(*fact);
+    }
     auto const* slots = sync_fact_slots(*fact);
     current_modified_fields_ = changed_fields;
     struct HintScope {
@@ -823,7 +1099,8 @@ void StatefulSession::propagate_modify(Fact* fact,
         }
     }
     current_modified_fields_ = nullptr;
-    refresh_query_call_nodes(fact);
+    mark_wm_mutated(fact);
+    flush_phreak_deletes_if_needed(false);
     if (timing_enabled) {
         auto t1 = std::chrono::steady_clock::now();
         runtime_counters_.propagate_modify_time_us +=
@@ -833,7 +1110,7 @@ void StatefulSession::propagate_modify(Fact* fact,
 
 Fact* StatefulSession::logical_insert(Fact const& fact) {
     ensure_consistent_for_mutation("inserting logical facts");
-    Fact* new_fact = fact_arena_.create_fact(fact);
+    Fact* new_fact = fact_store_.clone_fact(fact);
     new_fact->id = working_memory_.reserve_next_id();
     working_memory_.assign_nested_ids(*new_fact);
 
@@ -896,8 +1173,10 @@ std::string StatefulSession::canonicalize_fact_type_name(std::string const& type
 }
 
 Fact* StatefulSession::create_fact(std::string const& type) {
-    Fact* fact = fact_arena_.create_fact();
-    fact->type = canonicalize_fact_type_name(type);
+    std::string const canonical = canonicalize_fact_type_name(type);
+    auto const* desc = kb_->type_catalog().find_by_name(canonical);
+    Fact* fact = fact_store_.create_fact(desc);
+    fact->type = canonical;
     return fact;
 }
 
@@ -937,6 +1216,12 @@ void StatefulSession::add_activation(Activation const& activation) {
         }
     }
 
+    if (activation.rule->activation_group) {
+        if (agenda_.is_activation_group_fired(*activation.rule->activation_group)) {
+            return;
+        }
+    }
+
     // Only build involved_facts for tracer if enabled
     if (tracer_.is_enabled()) {
         std::vector<int64_t> involved_facts;
@@ -965,6 +1250,9 @@ void StatefulSession::add_activations_batch(std::vector<Activation>& activations
         }
         if (activation.rule->lock_on_active) {
             if (agenda_.is_lock_on_active_blocked(activation.rule)) continue;
+        }
+        if (activation.rule->activation_group) {
+            if (agenda_.is_activation_group_fired(*activation.rule->activation_group)) continue;
         }
         accepted.push_back(activation);
     }
@@ -1002,8 +1290,8 @@ void StatefulSession::begin_rhs_transaction() {
     in_rhs_transaction_ = true;
     transaction_inserted_facts_.clear();
     transaction_retracted_facts_.clear();
-    transaction_updated_fact_order_.clear();
-    transaction_updated_fact_snapshots_.clear();
+    transaction_undo_log_.clear();
+    transaction_updated_fact_ids_.clear();
 }
 
 void StatefulSession::end_rhs_transaction(bool commit) {
@@ -1013,12 +1301,11 @@ void StatefulSession::end_rhs_transaction(bool commit) {
 
     auto inserted_ids = std::move(transaction_inserted_facts_);
     auto retracted_facts = std::move(transaction_retracted_facts_);
-    auto updated_order = std::move(transaction_updated_fact_order_);
-    auto updated_snapshots = std::move(transaction_updated_fact_snapshots_);
+    auto undo_log = std::move(transaction_undo_log_);
     transaction_inserted_facts_.clear();
     transaction_retracted_facts_.clear();
-    transaction_updated_fact_order_.clear();
-    transaction_updated_fact_snapshots_.clear();
+    transaction_undo_log_.clear();
+    transaction_updated_fact_ids_.clear();
     in_rhs_transaction_ = false;
 
     if (commit) {
@@ -1038,61 +1325,53 @@ void StatefulSession::end_rhs_transaction(bool commit) {
             if (alpha_it != kb_->network().alpha_entry_points.end()) {
                 alpha_it->second->right_activate(*this, fact, PropagationType::RETRACT);
             }
+            mark_wm_mutated();
+            flush_phreak_deletes_if_needed(true);
+            cleanup_cached_wmes_for_fact(fact->id);
 
-            // Clean up WMEs that reference this fact
-            for (auto it = wme_cache_.begin(); it != wme_cache_.end(); ) {
-                bool references_fact = false;
-                for (auto const* wme : it->second) {
-                    if (wme_references_fact(wme, fact->id)) {
-                        references_fact = true;
-                        break;
-                    }
-                }
-                if (references_fact) {
-                    for (auto const* wme : it->second) {
-                        logical_retract(wme);
-                    }
-                    it = wme_cache_.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-
+            net_mem_.fact_slots.erase(fact);
             release_retained_fact(fact->id);
+            if (fact->is_store_owned()) {
+                fact_store_.release_fact(fact);
+            }
         }
 
         return;
     }
 
     bool rollback_ok = true;
-    logw("Rolling back RHS transaction: inserted={}, retracted={}",
-         inserted_ids.size(), retracted_facts.size());
+    logw("Rolling back RHS transaction: inserted={}, retracted={}, updated={}",
+         inserted_ids.size(), retracted_facts.size(), undo_log.size());
 
-    // Restore update snapshots first
-    for (auto it = updated_order.rbegin(); it != updated_order.rend(); ++it) {
-        auto snapshot_it = updated_snapshots.find(*it);
-        if (snapshot_it == updated_snapshots.end()) {
-            continue;
-        }
-        Fact* fact = get_fact_by_id(*it);
+    // Restore compact byte Undo Log entries in reverse order
+    for (auto it = undo_log.rbegin(); it != undo_log.rend(); ++it) {
+        Fact* fact = get_fact_by_id(it->fact_id);
         if (!fact) {
             continue;
         }
-        // Validate current state - if update corrupted data, rollback fails
         try {
             validate_fact_for_insert(*fact);
         } catch (...) {
             rollback_ok = false;
             loge("Rollback: fact ID {} failed schema re-validation; rollback aborted for this fact.",
-                 *it);
+                 it->fact_id);
             continue;
         }
-        fact->fields = snapshot_it->second;
+        if (it->has_native_bytes && fact->is_native_backed() &&
+            it->native_bytes.size() == fact->native_payload_size) {
+            std::memcpy(fact->native_payload, it->native_bytes.data(), it->native_bytes.size());
+        }
+        fact->present_mask = it->present_mask;
+        if (it->has_fields_snapshot) {
+            fact->fields = std::move(it->fields_snapshot);
+        } else {
+            fact->fields.clear();
+        }
         try {
             propagate_modify(fact, nullptr);
         } catch (...) {
             rollback_ok = false;
-            loge("Rollback: propagate_modify failed for fact ID {}.", *it);
+            loge("Rollback: propagate_modify failed for fact ID {}.", it->fact_id);
         }
     }
 
@@ -1142,7 +1421,7 @@ std::string StatefulSession::get_memory_stats() const {
     double const pct = max_bytes > 0 ? (static_cast<double>(used) * 100.0 / static_cast<double>(max_bytes)) : 0.0;
     std::ostringstream oss;
     oss << "SessionMemory: " << used << " / " << max_bytes << " bytes (" << pct
-        << "%, peak: " << peak << " bytes, facts: " << fact_arena_.memory_usage()
+        << "%, peak: " << peak << " bytes, facts: " << fact_store_.memory_usage()
         << " bytes, tokens: " << token_pool_.allocated_count() << ")";
     return oss.str();
 }
@@ -1177,32 +1456,12 @@ SessionMetrics StatefulSession::get_metrics() const {
     return metrics;
 }
 
-void StatefulSession::flush_pending_nodes() {
-    if (!has_pending_deferred_) {
-        return;
-    }
-    has_pending_deferred_ = false;
-    MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
-    auto const& net = kb_->network();
-    bool any_flushed = true;
-    while (any_flushed) {
-        any_flushed = false;
-        for (auto const& node : net.all_nodes) {
-            if (node->flush_pending(*this)) {
-                any_flushed = true;
-            }
-        }
-    }
-}
-
 void StatefulSession::reset() {
     if (execution_active_) {
         throw std::logic_error("Cannot reset a session during rule execution");
     }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     halt_requested_ = false;
-    deferred_mode_ = false;
-    has_pending_deferred_ = false;
     in_rhs_transaction_ = false;
     is_consistent_ = true;
     current_activation_ = nullptr;
@@ -1213,8 +1472,8 @@ void StatefulSession::reset() {
 
     transaction_inserted_facts_.clear();
     transaction_retracted_facts_.clear();
-    transaction_updated_fact_order_.clear();
-    transaction_updated_fact_snapshots_.clear();
+    transaction_undo_log_.clear();
+    transaction_updated_fact_ids_.clear();
 
     rules_fired_total_ = 0;
     facts_inserted_total_ = 0;
@@ -1223,6 +1482,12 @@ void StatefulSession::reset() {
 
     agenda_ = Agenda{};
     wme_cache_.clear();
+    fact_to_wme_hashes_.clear();
+    wm_epoch_ = 0;
+    query_call_epoch_ = 0;
+    refreshing_query_calls_ = false;
+    pending_modified_for_query_calls_.clear();
+    phreak_current_eval_seg_ = rulesforge::kInvalidSegmentId;
     working_memory_.clear();
     retained_dense_.clear();
     retained_overflow_.clear();
@@ -1236,7 +1501,7 @@ void StatefulSession::reset() {
     allocate_network_memory(kb_->network().mem_slot_counts);
 
     // Facts and tokens are session-owned; reset both after clearing WM/agenda/network references.
-    fact_arena_.reset();
+    fact_store_.reset();
     token_pool_.reset();
     dummy_wme_ = token_pool_.get_root();
 

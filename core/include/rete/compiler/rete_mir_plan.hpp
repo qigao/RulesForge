@@ -4,6 +4,7 @@
 #include "model/constraint_types.hpp"
 #include "model/fact.hpp"
 #include "model/token.hpp"
+#include "model/type_catalog.hpp"
 #include "rete/compiler/lhs_access_plan.hpp"
 
 #include <algorithm>
@@ -11,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <map>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -32,13 +32,6 @@ namespace rulesforge {
 
 class ExpressionDescriptor;
 
-enum class ReteMirStatus : int64_t {
-    False = 0,
-    True = 1,
-    HostRequest = 2,
-    FlushHits = 3,
-};
-
 enum class ReteSlotKind : int64_t {
     Missing = 0,
     Int64 = 1,
@@ -49,16 +42,7 @@ enum class ReteSlotKind : int64_t {
     Other = 6,
 };
 
-enum class ReteHostRequest : int64_t {
-    EvalArithRhs = 0,
-    MatchCompiledRegex = 1,
-    MatchDynamicRegex = 2,
-};
-
-// Standard-layout flat field slot directly addressable from MIR native code:
-//   offset 0:  kind    (MIR_T_I64)
-//   offset 8:  payload (MIR_T_I64 for i64/u64/bool/strlen, MIR_T_D for double)
-//   offset 16: raw     (MIR_T_P -> ConstraintValue const*, zero-copy borrow)
+// Flat field slot directly addressable by offset/index without map lookup:
 struct FactSlot {
     int64_t kind = 0;
     int64_t payload = 0;
@@ -70,8 +54,12 @@ static_assert(std::is_standard_layout_v<FactSlot>);
 struct FactTypeLayout {
     std::string type_name;
     uint32_t type_id = 0;
+    TypeDescriptor const* type_desc = nullptr;
+    bool all_fields_native = false;
     // Interned, alphabetically sorted simple field names matching InternedKeyMap order.
     std::vector<std::string_view> fields;
+    // Parallel native field descriptors (nullptr when field is not native-inline).
+    std::vector<FieldDescriptor const*> native_fields;
 
     int32_t find_slot(std::string_view field) const noexcept {
         auto it = std::lower_bound(fields.begin(), fields.end(), field);
@@ -79,6 +67,11 @@ struct FactTypeLayout {
             return static_cast<int32_t>(it - fields.begin());
         }
         return -1;
+    }
+
+    FieldDescriptor const* native_field_at(int32_t slot) const noexcept {
+        if (slot < 0 || static_cast<std::size_t>(slot) >= native_fields.size()) return nullptr;
+        return native_fields[static_cast<std::size_t>(slot)];
     }
 };
 
@@ -239,7 +232,6 @@ private:
                 entry.cap = count;
                 return entry.ptr;
             }
-            // Different Fact* reusing an already-occupied numeric ID: keep both isolated via pointer map.
         }
         SlotEntry& entry = slots_by_ptr_[&fact];
         if (!entry.ptr || entry.cap < count) {
@@ -299,48 +291,96 @@ struct FlatFactBitset {
     }
 };
 
-struct ReteMirFrame {
-    void const* fact = nullptr;
-    FactSlot const* fact_slots = nullptr;
-    void const* token = nullptr;
-    FactSlotStore const* slot_store = nullptr;
-    void* scratch = nullptr;
-    int64_t continuation = 0;
-    int64_t request_kind = 0;
-    int64_t request_index = 0;
-    int64_t flag = 0;
-    int64_t cached_q = 0;
-    FactSlot lhs{};
-    FactSlot rhs{};
-};
-static_assert(std::is_standard_layout_v<ReteMirFrame>);
-
-using ReteMirEntry = int64_t (*)(ReteMirFrame*);
-
-struct ReteRouterFrame {
-    FactSlot const* const* fact_slots = nullptr;
-    Fact const* const* facts = nullptr;
-    int64_t* out_hits = nullptr;
-    void* scratch = nullptr;
-    int64_t fact_count = 0;
-    int64_t cur_index = 0;
-    int64_t hit_count = 0;
-    int64_t hit_capacity = 0;
-    int64_t continuation = 0;
-    int64_t request_kind = 0;
-    int64_t request_index = 0;
-    int64_t flag = 0;
-    int64_t cached_q = 0;
-    FactSlot lhs{};
-    FactSlot rhs{};
-};
-static_assert(std::is_standard_layout_v<ReteRouterFrame>);
-
-using ReteRouterEntry = int64_t (*)(ReteRouterFrame*);
-
 struct ReteCompiledRegex {
     std::regex pattern;
     bool negate = false;
+};
+
+// --- Compiled Field & Predicate Tables (No-JIT Native Offset/Slot Evaluator) ---
+
+enum class FieldSource : uint8_t {
+    DirectSlot = 0,
+    FactId = 1,
+    SimpleKey = 2,
+    ComplexPath = 3,
+};
+
+struct CompiledFieldRef {
+    FieldSource source = FieldSource::SimpleKey;
+    int16_t token_depth = -1; // -1 = current right fact; >= 0 = bound token fact
+    int32_t slot_id = -1;
+    FieldDescriptor const* native_field = nullptr;
+    std::string_view key;
+    std::vector<PathSegment> const* path = nullptr;
+};
+
+enum class InlineF64Op : uint8_t {
+    PushLit = 0,
+    PushVar = 1,
+    Neg = 2,
+    Add = 3,
+    Sub = 4,
+    Mul = 5,
+    Div = 6,
+};
+
+struct InlineF64Insn {
+    InlineF64Op op = InlineF64Op::PushLit;
+    int16_t token_depth = -1;
+    int32_t slot_id = -1;
+    FieldDescriptor const* native_field = nullptr;
+    double imm = 0.0;
+};
+
+struct CompiledInlineF64Expr {
+    std::vector<InlineF64Insn> insns;
+    uint32_t fallback_expr_idx = 0;
+};
+
+enum class TypedPredKind : uint8_t {
+    AlwaysTrue = 0,
+    AlwaysFalse = 1,
+    CmpInt64Lit = 2,
+    CmpUInt64Lit = 3,
+    CmpDoubleLit = 4,
+    CmpBoolLit = 5,
+    CmpStringEqNeLit = 6,
+    CmpGeneralLit = 7,
+    HasFlagLit = 8,
+    InInt64List = 9,
+    InGeneralList = 10,
+    RegexLit = 11,
+    CmpBoundField = 12,
+    CmpInlineF64Expr = 13,
+    CmpArithExpr = 14,
+    Temporal = 15,
+};
+
+struct TypedPredicate {
+    TypedPredKind kind = TypedPredKind::AlwaysTrue;
+    CompareOp op = CompareOp::None;
+    TemporalOp temporal_op = TemporalOp::None;
+    bool negated = false;
+    bool negate_list = false;
+    CompiledFieldRef lhs{};
+    CompiledFieldRef rhs{};
+    union {
+        int64_t i64;
+        uint64_t u64;
+        double f64;
+        uint32_t idx;
+    } imm{0};
+    ConstraintValue const* literal = nullptr;
+    std::vector<ConstraintValue> const* value_list = nullptr;
+    uint32_t inline_i64_offset = 0;
+    uint32_t inline_i64_count = 0;
+};
+
+struct PredicateTreeOp {
+    enum class Kind : uint8_t { Leaf = 0, And = 1, Or = 2 };
+    Kind kind = Kind::Leaf;
+    uint32_t index = 0; // predicate index for Leaf, or first_child index for And/Or
+    uint32_t count = 0; // child count for And/Or
 };
 
 struct AlphaExit {
@@ -349,33 +389,115 @@ struct AlphaExit {
     std::vector<ReteNode*> beta_children;
 };
 
-struct CompiledAlphaRouter {
-    ReteRouterEntry entry = nullptr;
-    FactTypeLayout const* layout = nullptr;
-    bool needs_host_driver = false;
-    bool uses_scratch = false;
-    std::vector<AlphaExit> exits;
+// Read-only O(1) open-addressing int64 -> group_idx table for Alpha equality dispatch.
+struct AlphaEqTable {
+    struct Entry {
+        int64_t key = 0;
+        uint32_t group_idx = 0;
+        uint8_t occupied = 0;
+    };
+    int32_t slot_id = -1;
+    FieldDescriptor const* native_field = nullptr;
+    uint32_t mask = 0;
+    std::vector<Entry> entries;
 
-    // Pointer-stable tables referenced by fused MIR router code.
+    void build(int32_t slot, std::vector<std::pair<int64_t, uint32_t>> const& items) {
+        slot_id = slot;
+        std::size_t cap = 8;
+        while (cap < items.size() * 2) cap <<= 1;
+        entries.assign(cap, Entry{});
+        mask = static_cast<uint32_t>(cap - 1);
+        for (auto const& [k, g] : items) {
+            uint32_t idx = hash_key(k) & mask;
+            while (entries[idx].occupied) {
+                idx = (idx + 1) & mask;
+            }
+            entries[idx] = Entry{k, g, 1};
+        }
+    }
+
+    int32_t find(int64_t key) const noexcept {
+        if (entries.empty()) return -1;
+        uint32_t idx = hash_key(key) & mask;
+        while (entries[idx].occupied) {
+            if (entries[idx].key == key) return static_cast<int32_t>(entries[idx].group_idx);
+            idx = (idx + 1) & mask;
+        }
+        return -1;
+    }
+
+    static uint32_t hash_key(int64_t k) noexcept {
+        uint64_t x = static_cast<uint64_t>(k);
+        x ^= x >> 33;
+        x *= 0xff51afd7ed558ccdULL;
+        x ^= x >> 33;
+        return static_cast<uint32_t>(x);
+    }
+};
+
+struct AlphaIntervalItem {
+    int64_t lo = 0;
+    int64_t hi = 0;
+    uint32_t group_idx = 0;
+};
+
+struct AlphaIntervalTreeNode {
+    int64_t pivot = 0;
+    uint32_t item_begin = 0;
+    uint32_t item_end = 0;
+    int32_t left_child = -1;
+    int32_t right_child = -1;
+};
+
+struct AlphaIntervalTable {
+    int32_t slot_id = -1;
+    FieldDescriptor const* native_field = nullptr;
+    std::vector<AlphaIntervalItem> items;
+    std::vector<AlphaIntervalTreeNode> nodes;
+};
+
+struct AlphaGeneralBranch {
+    TypedPredicate predicate{};
+    uint32_t child_group = 0;
+};
+
+struct AlphaDispatchGroup {
+    int32_t direct_exit = -1;
+    std::vector<AlphaEqTable> eq_tables;
+    std::vector<AlphaIntervalTable> interval_tables;
+    std::vector<AlphaGeneralBranch> general_branches;
+};
+
+struct CompiledAlphaRouter {
+    bool compiled = false;
+    FactTypeLayout const* layout = nullptr;
+    std::vector<AlphaExit> exits;
+    std::vector<AlphaDispatchGroup> groups;
+
+    // Pointer-stable tables referenced by compiled predicates.
     std::deque<std::vector<PathSegment>> owned_paths;
     std::deque<ConstraintValue> owned_literals;
     std::deque<std::vector<ConstraintValue>> owned_value_lists;
     std::deque<ReteCompiledRegex> compiled_regexes;
     std::vector<LhsExpressionPlan> arith_exprs;
+    std::vector<CompiledInlineF64Expr> inline_f64_exprs;
+    std::vector<int64_t> inline_i64_lists;
 };
 
 struct RetePredicateProgram {
-    ReteMirEntry entry = nullptr;
-    bool needs_host_driver = false;
-    bool uses_scratch = false;
+    bool compiled = false;
+    bool is_flat_and = true;
+    std::vector<TypedPredicate> predicates;
+    std::vector<PredicateTreeOp> tree_ops;
 
-    // Pointer-stable tables referenced by compiled MIR machine code.
+    // Pointer-stable tables referenced by compiled predicates.
     std::deque<std::vector<PathSegment>> owned_paths;
     std::deque<ConstraintValue> owned_literals;
     std::deque<std::vector<ConstraintValue>> owned_value_lists;
     std::deque<ReteCompiledRegex> compiled_regexes;
     std::vector<LhsExpressionPlan> arith_exprs;
-
+    std::vector<CompiledInlineF64Expr> inline_f64_exprs;
+    std::vector<int64_t> inline_i64_lists;
 };
 
 class ReteMirPlan {
@@ -386,61 +508,31 @@ public:
     ReteMirPlan& operator=(ReteMirPlan&&) = delete;
     ~ReteMirPlan();
 
-    static std::unique_ptr<ReteMirPlan> compile(CompiledNetwork& network);
+    static std::unique_ptr<ReteMirPlan> compile(CompiledNetwork& network,
+                                                TypeCatalog const* type_catalog = nullptr);
 
 private:
-    struct MirState;
-
     ReteMirPlan();
-    static void build_fact_layouts(CompiledNetwork& network);
-
-    std::unique_ptr<MirState> mir_state_;
+    static void build_fact_layouts(CompiledNetwork& network, TypeCatalog const* type_catalog);
 };
 
 void dispatch_alpha_router_single(CompiledAlphaRouter const& router,
                                   StatefulSession& session,
                                   Fact* fact,
                                   FactSlot const* slots,
-                                  PropagationType p_type,
-                                  bool deferred);
+                                  PropagationType p_type);
 
 void dispatch_alpha_router_batch(CompiledAlphaRouter const& router,
                                  StatefulSession& session,
                                  std::vector<Fact*>& facts,
                                  std::vector<FactSlot const*> const& fact_slots,
-                                 PropagationType p_type,
-                                 bool deferred);
+                                 PropagationType p_type);
 
-bool execute_rete_predicate_with_host(RetePredicateProgram const& program,
-                                      Fact const& fact,
-                                      FactSlot const* fact_slots,
-                                      Token const* token,
-                                      FactSlotStore const* slot_store);
-
-bool execute_rete_predicate_with_scratch(RetePredicateProgram const& program,
-                                         Fact const& fact,
-                                         FactSlot const* fact_slots,
-                                         Token const* token,
-                                         FactSlotStore const* slot_store);
-
-inline bool execute_rete_predicate(RetePredicateProgram const& program,
-                                   Fact const& fact,
-                                   FactSlot const* fact_slots,
-                                   Token const* token,
-                                   FactSlotStore const* slot_store) {
-    if (!program.entry || program.needs_host_driver) {
-        return execute_rete_predicate_with_host(program, fact, fact_slots, token, slot_store);
-    }
-    if (program.uses_scratch) {
-        return execute_rete_predicate_with_scratch(program, fact, fact_slots, token, slot_store);
-    }
-    ReteMirFrame frame{};
-    frame.fact = &fact;
-    frame.fact_slots = fact_slots;
-    frame.token = token;
-    frame.slot_store = slot_store;
-    return program.entry(&frame) != 0;
-}
+bool execute_rete_predicate(RetePredicateProgram const& program,
+                            Fact const& fact,
+                            FactSlot const* fact_slots,
+                            Token const* token,
+                            FactSlotStore const* slot_store);
 
 } // namespace rulesforge
 

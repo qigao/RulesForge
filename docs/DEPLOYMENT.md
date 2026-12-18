@@ -34,6 +34,21 @@ example. Its manifest records the producing source commit and the Wasm digest.
 Use `SHA256SUMS` to verify every downloaded archive.
 [Browser RHS preview](SCRIPT_PROGRAM.md#browser-rhs-preview)
 
+## Upgrade to 0.2.0
+
+RulesForge 0.2.0 simplifies the public C ABI around native CMeta 0.1.18 reflection
+and removes `mir-jit` as well as legacy per-type getter and untyped validation modes.
+Rebuild native clients against the 0.2.0 `rules_forge.h` header and link the matching
+native library and provider.
+
+| Legacy 0.1.x entry point | 0.2.0 entry point |
+| --- | --- |
+| `ruleforge_kb_load_drl` / `ruleforge_kb_load_drl_files` | `ruleforge_kb_load_rfl` / `ruleforge_kb_load_rfl_files` |
+| `ruleforge_session_add_facts` / `ruleforge_session_add_data_bind_object` | `ruleforge_session_insert_encoded`, `ruleforge_session_insert_cmeta`, `ruleforge_session_insert_cmeta_batch`, `ruleforge_session_add_data_bind_value` |
+| Per-type `ruleforge_fact_get_field_as_*` getters | `ruleforge_fact_get_cmeta` / `ruleforge_fact_get_field_cmeta` / `ruleforge_fact_get_type_name` |
+| `ruleforge_session_set_validation_mode` | Removed (mandatory strict Schema/CMeta type declarations) |
+| `ruleforge_continuous_push` | `ruleforge_continuous_push_cmeta`, `ruleforge_continuous_push_encoded`, `ruleforge_continuous_push_batch` |
+
 ## Upgrade from 0.1.1
 
 RulesForge 0.1.2 changes the C ABI and the build metadata. Rebuild native
@@ -60,8 +75,9 @@ ToadScript, keep the RFL binding names and signatures, and select the installed
 
 ## Lifecycle
 
-Compile each rule pack into a knowledge base once, including its MIR scalar
-programs, before sharing it. Then stop mutating it. Create separate stateful or
+Compile each rule pack into a knowledge base once, including its scalar bytecode
+programs, typed predicate tables, CMeta type catalog, and PHREAK segment plan,
+before sharing it. Then stop mutating it. Create separate stateful or
 continuous sessions for independent workloads. A Program's bundle `provider`
 names the installed ToadScript provider for `CALL`.
 
@@ -72,9 +88,10 @@ for the native provider and external Toad runtime deployment requirements.
 
 ## HTTP execution with TurboWasm
 
-RulesForge compiles RHS control flow from MIR to C and links the generated C
-to WebAssembly with Clang and `wasm-ld`. On the server, CHttp receives the
-request, DataBind binds the input, and native RETE matches the facts.
+RulesForge compiles RHS control flow directly from `RhsActionPlan` to C and links
+the generated C to WebAssembly with Clang and `wasm-ld` (no `mir-jit` / `mir2c`
+intermediary). On the server, CHttp receives the request, DataBind binds the input,
+and native PHREAK/RETE matches the facts.
 TurboWasm runs the RHS control flow and asks the RulesForge host to evaluate
 conditions, apply fact operations, and invoke `CALL` exports through CMeta ACE.
 A Program with the `rulesforge_toad` provider runs those exports in native

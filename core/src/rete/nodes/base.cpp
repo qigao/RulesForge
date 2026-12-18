@@ -93,6 +93,28 @@ std::optional<int64_t> try_exact_i64_from_value(ConstraintValue const& v) {
     return std::nullopt;
 }
 
+inline bool try_read_native_i64_key(rulesforge::FieldDescriptor const* fd,
+                                    Fact const& fact, int64_t& out) noexcept {
+    if (!fd || !fd->is_native_inline || !fact.is_native_backed() ||
+        !fact.is_field_present(fd->index)) {
+        return false;
+    }
+    auto const* ptr = static_cast<uint8_t const*>(fact.native_payload) + fd->byte_offset;
+    if (fd->cmeta_kind == CMETA_DATA_SINT) {
+        if (fd->bit_width == 8) { int8_t t; std::memcpy(&t, ptr, 1); out = t; return true; }
+        if (fd->bit_width == 16) { int16_t t; std::memcpy(&t, ptr, 2); out = t; return true; }
+        if (fd->bit_width == 32) { int32_t t; std::memcpy(&t, ptr, 4); out = t; return true; }
+        std::memcpy(&out, ptr, 8);
+        return true;
+    }
+    if (fd->cmeta_kind == CMETA_DATA_UINT && fd->bit_width < 64) {
+        if (fd->bit_width == 8) { uint8_t t; std::memcpy(&t, ptr, 1); out = t; return true; }
+        if (fd->bit_width == 16) { uint16_t t; std::memcpy(&t, ptr, 2); out = t; return true; }
+        uint32_t t; std::memcpy(&t, ptr, 4); out = static_cast<int64_t>(t); return true;
+    }
+    return false;
+}
+
 } // namespace
 
 BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
@@ -101,6 +123,10 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
     if (!left_hash_key_) return out;
     auto const* fact = token.get_fact_at_depth(*left_hash_key_->token_depth);
     if (!fact) return out;
+    if (try_read_native_i64_key(left_native_field_, *fact, out.i64)) {
+        out.kind = HashKeyLookup::Kind::Int64;
+        return out;
+    }
     if (left_hash_slot_ >= 0) {
         if (auto const* slots = session.fact_slots_for(fact)) {
             auto const& s = slots[left_hash_slot_];
@@ -133,6 +159,10 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
     StatefulSession const& session, Fact const* fact) const {
     HashKeyLookup out;
     if (!left_hash_key_ || !fact) return out;
+    if (try_read_native_i64_key(right_native_field_, *fact, out.i64)) {
+        out.kind = HashKeyLookup::Kind::Int64;
+        return out;
+    }
     if (right_hash_slot_ >= 0) {
         if (auto const* slots = session.fact_slots_for(fact)) {
             auto const& s = slots[right_hash_slot_];
@@ -177,6 +207,7 @@ void BetaConditionNode::propagate_condition_transition(StatefulSession& session,
 }
 
 void BetaConditionNode::left_activate(StatefulSession& session, Token const& token) {
+    if (session.maybe_stage_left_for_segment(*this, token)) return;
     auto& mem = session.net_mem().beta_condition[mem_slot];
 
     if (token.type == PropagationType::RETRACT) {
@@ -272,6 +303,7 @@ void BetaConditionNode::left_activate(StatefulSession& session, Token const& tok
 
 void BetaConditionNode::left_activate_batch(StatefulSession& session, std::vector<Token>& tokens) {
     if (tokens.empty()) return;
+    if (session.maybe_stage_left_batch_for_segment(*this, tokens)) return;
     auto& mem = session.net_mem().beta_condition[mem_slot];
     mem.left.reserve(mem.left.size() + tokens.size());
     if (left_hash_key_) {
@@ -363,8 +395,9 @@ void BetaConditionNode::left_activate_batch(StatefulSession& session, std::vecto
 }
 
 void BetaConditionNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    auto& mem = session.net_mem().beta_condition[mem_slot];
     if (!fact) return;
+    if (session.maybe_stage_right(*this, fact, p_type)) return;
+    auto& mem = session.net_mem().beta_condition[mem_slot];
 
     bool const existed = mem.right.find(fact->id) != mem.right.end();
     if (p_type == PropagationType::RETRACT && !existed) return;
@@ -481,6 +514,7 @@ void BetaConditionNode::right_activate(StatefulSession& session, Fact* fact, Pro
 
 void BetaConditionNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
     if (facts.empty()) return;
+    if (session.maybe_stage_right_batch(*this, facts, p_type)) return;
     if (p_type == PropagationType::ASSERT) {
         auto& mem = session.net_mem().beta_condition[mem_slot];
         mem.right.reserve(mem.right.size() + facts.size());
@@ -510,30 +544,6 @@ void BetaConditionNode::right_activate_batch(StatefulSession& session, std::vect
         }
     }
     for (auto* fact : facts) right_activate(session, fact, p_type);
-}
-
-void BetaConditionNode::right_activate_deferred(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    auto& mem = session.net_mem().beta_condition[mem_slot];
-    mem.pending_facts.push_back(fact);
-    mem.dirty = true;
-    session.mark_pending_deferred();
-}
-
-void BetaConditionNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
-    auto& mem = session.net_mem().beta_condition[mem_slot];
-    mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
-    mem.dirty = true;
-    session.mark_pending_deferred();
-}
-
-bool BetaConditionNode::flush_pending(StatefulSession& session) {
-    auto& mem = session.net_mem().beta_condition[mem_slot];
-    if (!mem.dirty) return false;
-    mem.dirty = false;
-    auto pending = std::move(mem.pending_facts);
-    mem.pending_facts.clear();
-    right_activate_batch(session, pending, PropagationType::ASSERT);
-    return true;
 }
 
 // --- BaseJoinNode ---

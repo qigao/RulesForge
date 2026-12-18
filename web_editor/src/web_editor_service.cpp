@@ -209,7 +209,7 @@ FrontendCompileResult compile_workspace(ParsedValidateRequest const& req, Worksp
 } // namespace
 
 HttpApiResponse WebEditorService::health(bool wasm_execution) {
-    std::string body = R"({"status":"ok","engine":"RulesForge","version":")" RULEFORGE_VERSION_STRING
+    std::string body = R"({"status":"ok","engine":"RulesForge","version":")" RULESFORGE_VERSION_STRING
                        R"(","endpoints":["GET /api/v1/health","POST /api/v1/rfl/validate","POST /api/v1/decision-table/validate","POST /api/v1/rfl/tokenize","POST /api/v1/rules/try")";
     if (wasm_execution) body += R"(,"POST /api/v1/rules/execute")";
     body += "]}";

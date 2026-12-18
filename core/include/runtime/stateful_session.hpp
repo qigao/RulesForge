@@ -17,8 +17,9 @@
 #include "runtime/schema_validator.hpp"
 #include "runtime/working_memory.hpp"
 #include "rete/network_memory.hpp"
+#include "rete/phreak_memory.hpp"
 
-#include "memory/fact_arena.hpp"
+#include "memory/native_fact_store.hpp"
 #include "memory/token_pool.hpp"
 
 // Forward declarations
@@ -81,6 +82,16 @@ public:
   void add_facts(std::vector<Fact *> const &facts);
   void add_facts(std::vector<std::shared_ptr<Fact>> const &facts);
 
+  // Native CMeta fact APIs (zero-serialization, pool-allocated native payloads)
+  Fact *insert_cmeta(uint32_t type_id, void const *native_data, size_t size);
+  std::vector<Fact *> insert_cmeta_batch(uint32_t type_id, void const *native_array,
+                                         size_t element_size, size_t count);
+  void update_cmeta(Fact *fact, void const *native_data, size_t size);
+  Fact *insert_cmeta_into(std::string const &stream_name, uint32_t type_id,
+                          void const *native_data, size_t size,
+                          std::optional<std::int64_t> event_time_ms = std::nullopt);
+  void set_max_memory_bytes(size_t max_bytes) { fact_store_.set_max_memory_bytes(max_bytes); }
+
   /**
    * @brief Insert a fact into a named entry point stream.
    */
@@ -102,9 +113,13 @@ public:
   bool is_event_time_mode() const { return event_time_mode_; }
   std::optional<std::int64_t> event_time_watermark() const { return event_time_watermark_ms_; }
   std::optional<std::int64_t> fact_event_time(Fact const *fact) const;
-  std::size_t pending_activation_count() const { return agenda_.size(); }
+  std::size_t pending_activation_count();
   std::int64_t next_fact_id() const { return working_memory_.next_id(); }
   std::vector<Fact *> facts_snapshot() const { return working_memory_.snapshot(); }
+  template <class Fn>
+  void for_each_fact_since(std::int64_t first_id, Fn &&fn) const {
+    working_memory_.for_each_since(first_id, std::forward<Fn>(fn));
+  }
 
   void retract_fact(Fact *fact) override;
   void retract_fact(std::shared_ptr<Fact> const &fact) { retract_fact(fact.get()); }
@@ -125,43 +140,10 @@ public:
   void begin_rhs_transaction() override;
   void end_rhs_transaction(bool commit) override;
 
-  /**
-   * @brief 型安全な fact 追加 API。
-   *
-   * 登録済みの C++ 型 T を RulesForge の Fact に変換して session に追加する。
-   * T は事前に `KnowledgeBase::get_fact_type_registry().register_type<T>(...)` で
-   * 登録されている必要がある。未登録の場合は std::runtime_error で即座に失敗する。
-   *
-   * @tparam T 非ポインタの class/struct 型（Concept: std::is_class_v<T>）
-   * @param typed_fact 追加する C++ オブジェクト（値参照）
-   * @throws std::runtime_error T が FactTypeRegistry に未登録の場合
-   *
-   * 所有権: Fact は session の FactArena が管理する。呼び出し元は typed_fact の
-   * 所有権を保持したまま（コピー渡し）。
-   */
-  template <typename T>
-    requires std::is_class_v<T> && (!std::is_pointer_v<T>)
-  void add_fact_typed(T const &typed_fact) {
-    Fact *fact = kb_->get_fact_type_registry().convert(fact_arena_, typed_fact);
-    if (!fact) {
-      throw std::runtime_error(
-          std::string("add_fact_typed: type '") + typeid(T).name() +
-          "' has not been registered with FactTypeRegistry. "
-          "Call kb->get_fact_type_registry().register_type<T>(...) before inserting facts.");
-    }
-    add_fact(fact);
-  }
-
   void set_focus(std::string const &group_name) override;
   std::string get_focus() const;
   size_t get_fact_count() const;
   int64_t get_next_fact_id();
-
-  void set_validation_mode(ValidationMode mode) {
-    ensure_consistent_for_mutation("setting validation mode");
-    validation_mode_ = mode;
-  }
-  ValidationMode get_validation_mode() const { return validation_mode_; }
 
   bool has_type_declaration(std::string const &type_name) const;
   std::string canonicalize_fact_type_name(std::string const &type_name) const;
@@ -176,15 +158,17 @@ public:
     return tracer_.format_trace(include_network);
   }
   std::string get_rule_performance_summary() const { return tracer_.format_rule_summary(); }
-  // Memory statistics backed by FactArena + TokenPool
+  // Memory statistics backed by NativeFactStore + TokenPool
   size_t memory_used_bytes() const {
-    return fact_arena_.memory_usage() + token_pool_.allocated_count() * sizeof(TokenWME);
+    return fact_store_.memory_usage() + token_pool_.allocated_count() * sizeof(TokenWME);
   }
   size_t memory_peak_bytes() const {
-    return fact_arena_.peak_memory_usage() + token_pool_.peak_usage() * sizeof(TokenWME);
+    return fact_store_.peak_memory_usage() + token_pool_.peak_usage() * sizeof(TokenWME);
   }
-  size_t memory_max_bytes() const { return fact_arena_.max_size(); }
+  size_t memory_max_bytes() const { return fact_store_.max_size(); }
   std::string get_memory_stats() const;
+  rulesforge::NativeFactStore &fact_store() noexcept { return fact_store_; }
+  rulesforge::NativeFactStore const &fact_store() const noexcept { return fact_store_; }
 
   SessionMetrics get_metrics() const;
   std::string export_metrics(IMetricsExporter const &exporter) const {
@@ -238,6 +222,7 @@ public:
     TokenWME *new_wme = token_pool_.create_token(parent_wme, fact);
 
     wme_cache_[hash].push_back(new_wme);
+    index_cached_wme_facts(new_wme, hash);
     return new_wme;
   }
 
@@ -258,6 +243,51 @@ public:
       wme_cache_.erase(it);
     }
   }
+
+  // --- PHREAK Lazy Segment Staging & Execution Hooks ---
+  inline bool maybe_stage_right(ReteNode const &node, Fact *fact, PropagationType p_type) {
+    if (phreak_current_eval_seg_ != rulesforge::kInvalidSegmentId || !phreak_runtime_.enabled()) {
+      return false;
+    }
+    return phreak_runtime_.stage_right_activate(node, fact, p_type, agenda_);
+  }
+
+  inline bool maybe_stage_right_batch(ReteNode const &node, std::vector<Fact *> const &facts,
+                                      PropagationType p_type) {
+    if (phreak_current_eval_seg_ != rulesforge::kInvalidSegmentId || !phreak_runtime_.enabled()) {
+      return false;
+    }
+    return phreak_runtime_.stage_right_activate_batch(node, facts, p_type, agenda_);
+  }
+
+  inline bool maybe_stage_left_for_segment(ReteNode const &node, Token const &token) {
+    if (phreak_current_eval_seg_ == rulesforge::kInvalidSegmentId) {
+      return false;
+    }
+    return stage_left_for_segment_slow(node, token);
+  }
+
+  inline bool maybe_stage_left_batch_for_segment(ReteNode const &node,
+                                                 std::vector<Token> const &tokens) {
+    if (phreak_current_eval_seg_ == rulesforge::kInvalidSegmentId) {
+      return false;
+    }
+    return stage_left_batch_for_segment_slow(node, tokens);
+  }
+
+  bool stage_left_for_segment_slow(ReteNode const &node, Token const &token);
+  bool stage_left_batch_for_segment_slow(ReteNode const &node, std::vector<Token> const &tokens);
+
+  inline uint32_t set_phreak_eval_segment(uint32_t seg_id) noexcept {
+    uint32_t prev = phreak_current_eval_seg_;
+    phreak_current_eval_seg_ = seg_id;
+    return prev;
+  }
+
+  void evaluate_phreak_path(uint32_t path_id);
+  rulesforge::PhreakRuntime const &phreak_runtime() const noexcept { return phreak_runtime_; }
+
+  void refresh_query_call_nodes_if_dirty();
 
   void add_activation(Activation const &activation);
   size_t allocate_activation_id();
@@ -281,10 +311,6 @@ public:
     return current_modified_fields_;
   }
 
-  void flush_pending_nodes();
-  bool is_deferred_mode() const { return deferred_mode_; }
-  void mark_pending_deferred() noexcept { has_pending_deferred_ = true; }
-
 private:
   void add_rhs_fact(Fact *fact) override;
   enum class FactOrigin { Host, Rule, Aggregate };
@@ -296,7 +322,10 @@ private:
   void ensure_consistent_for_mutation(char const *operation) const;
   void validate_fact_for_insert(Fact const &fact) const;
   void prime_network_state();
-  void refresh_query_call_nodes(Fact const* modified = nullptr);
+  void mark_wm_mutated(Fact const *modified = nullptr);
+  void index_cached_wme_facts(TokenWME const *wme, size_t hash);
+  void cleanup_cached_wmes_for_fact(int64_t fact_id);
+  void flush_phreak_deletes_if_needed(bool force = false);
   int fire_all_rules_impl(int max_rules);
   void fire_activation(Activation &activation);
   std::shared_ptr<ReteNode> require_entry_point_route(std::string const &stream_name,
@@ -324,10 +353,17 @@ private:
   std::unique_ptr<TruthMaintenanceSystem> tms_;
   RuleExecutionTracer tracer_;
   rulesforge::TokenPool token_pool_;
-  rulesforge::FactArena fact_arena_;
+  rulesforge::NativeFactStore fact_store_;
 
   TokenWME const *dummy_wme_ = nullptr;
   TokenWMECache wme_cache_;
+  rulesforge::FlatHashMap<int64_t, std::vector<size_t>> fact_to_wme_hashes_;
+  rulesforge::PhreakRuntime phreak_runtime_;
+  uint32_t phreak_current_eval_seg_ = rulesforge::kInvalidSegmentId;
+  uint64_t wm_epoch_ = 0;
+  uint64_t query_call_epoch_ = 0;
+  bool refreshing_query_calls_ = false;
+  std::vector<Fact const *> pending_modified_for_query_calls_;
   WorkingMemory working_memory_;
   std::vector<std::shared_ptr<Fact>> retained_dense_;
   std::unordered_map<int64_t, std::shared_ptr<Fact>> retained_overflow_;
@@ -340,15 +376,19 @@ private:
 
   bool in_rhs_transaction_ = false;
   bool is_consistent_ = true;
-  bool deferred_mode_ = false;
-  bool has_pending_deferred_ = false;
+  struct TransactionUndoEntry {
+    int64_t fact_id = 0;
+    uint64_t present_mask = ~uint64_t{0};
+    std::vector<uint8_t> native_bytes;
+    bool has_native_bytes = false;
+    bool has_fields_snapshot = false;
+    rulesforge::InternedKeyMap<ConstraintValue> fields_snapshot;
+  };
   std::vector<int64_t> transaction_inserted_facts_;
   std::vector<Fact *> transaction_retracted_facts_;
-  std::vector<int64_t> transaction_updated_fact_order_;
-  std::unordered_map<int64_t, rulesforge::InternedKeyMap<ConstraintValue>>
-      transaction_updated_fact_snapshots_;
+  std::vector<TransactionUndoEntry> transaction_undo_log_;
+  std::unordered_set<int64_t> transaction_updated_fact_ids_;
 
-  ValidationMode validation_mode_ = ValidationMode::None;
   std::unique_ptr<SchemaValidator> schema_validator_;
 
   mutable int64_t rules_fired_total_ = 0;

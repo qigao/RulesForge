@@ -17,12 +17,9 @@ public:
 
   void right_activate_direct(StatefulSession &session, Fact *fact, PropagationType p_type);
   void right_activate_direct_batch(StatefulSession &session, std::span<Fact *const> facts);
-  void right_activate_direct_deferred(StatefulSession &session, Fact *fact, PropagationType p_type);
-  void right_activate_direct_batch_deferred(StatefulSession &session, std::span<Fact *const> facts,
-                                            PropagationType p_type);
-  bool flush_pending(StatefulSession &session) override;
 
   void print_node(std::ostream &os) const override;
+  ParsedRule const *rule() const noexcept { return cached_rule_; }
 
 private:
   // Immutable config

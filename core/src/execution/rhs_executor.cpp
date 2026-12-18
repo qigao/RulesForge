@@ -20,6 +20,7 @@
 
 namespace rulesforge {
 namespace {
+static std::atomic<bool> g_timing_enabled{false};
 static std::atomic<uint64_t> g_eval_assignment_us{0};
 static std::atomic<uint64_t> g_condition_eval_us{0};
 static std::atomic<uint64_t> g_update_action_us{0};
@@ -32,9 +33,14 @@ static std::atomic<uint64_t> g_expression_error_count{0};
 
 class ScopedUsTimer {
 public:
-    explicit ScopedUsTimer(std::atomic<uint64_t>& target)
-        : target_(target), start_(std::chrono::steady_clock::now()) {}
+    explicit ScopedUsTimer(std::atomic<uint64_t>& target) noexcept
+        : target_(target), enabled_(g_timing_enabled.load(std::memory_order_relaxed)) {
+        if (enabled_) {
+            start_ = std::chrono::steady_clock::now();
+        }
+    }
     ~ScopedUsTimer() {
+        if (!enabled_) return;
         auto end = std::chrono::steady_clock::now();
         target_.fetch_add(
             static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(end - start_).count()),
@@ -43,7 +49,8 @@ public:
 
 private:
     std::atomic<uint64_t>& target_;
-    std::chrono::steady_clock::time_point start_;
+    bool enabled_;
+    std::chrono::steady_clock::time_point start_{};
 };
 
 std::optional<ConstraintValue> resolve_value_field(ConstraintValue const& value, std::string const& field_name) {
@@ -98,6 +105,14 @@ Stats get_stats() {
     s.expression_error_count = g_expression_error_count.load(std::memory_order_relaxed);
     return s;
 }
+
+void set_timing_enabled(bool enabled) noexcept {
+    g_timing_enabled.store(enabled, std::memory_order_relaxed);
+}
+
+bool is_timing_enabled() noexcept {
+    return g_timing_enabled.load(std::memory_order_relaxed);
+}
 }  // namespace rhs_prof
 
 RhsExecutor::RhsExecutor(INetworkCallback& callback)
@@ -142,18 +157,22 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
                         throw std::logic_error("MIR RHS condition index out of range");
                     }
                     auto const& cond = *command_program.conditions[idx];
-                    auto t0 = std::chrono::steady_clock::now();
+                    bool const timing = g_timing_enabled.load(std::memory_order_relaxed);
+                    std::chrono::steady_clock::time_point t0{};
+                    if (timing) t0 = std::chrono::steady_clock::now();
                     auto simple_value = evaluate_simple_rhs_condition(cond);
                     if (!simple_value) {
                         g_expression_error_count.fetch_add(1, std::memory_order_relaxed);
                         throw std::runtime_error("RHS if condition has no scalar value: "
                             + cond.expression_string());
                     }
-                    auto t1 = std::chrono::steady_clock::now();
-                    g_condition_eval_us.fetch_add(
-                        static_cast<uint64_t>(
-                            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()),
-                        std::memory_order_relaxed);
+                    if (timing) {
+                        auto t1 = std::chrono::steady_clock::now();
+                        g_condition_eval_us.fetch_add(
+                            static_cast<uint64_t>(
+                                std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()),
+                            std::memory_order_relaxed);
+                    }
                     g_expression_exec_count.fetch_add(1, std::memory_order_relaxed);
                     return *simple_value ? 1 : 0;
                 }
@@ -179,18 +198,37 @@ void RhsExecutor::execute(RhsCompiledCommandProgram const& command_program,
         if (runner_) {
             runner_->execute(rule_index, request);
         } else {
-            if (!command_program.entry) {
+            if (!command_program.compiled) {
                 g_cpp_action_plan_error_count.fetch_add(1, std::memory_order_relaxed);
-                throw std::runtime_error("RHS MIR program is not compiled");
+                throw std::runtime_error("RHS bytecode program is not compiled");
             }
-            RhsMirFrame frame{};
-            for (;;) {
-                auto const status = static_cast<RhsMirStatus>(command_program.entry(&frame));
-                if (status == RhsMirStatus::Done) break;
-                if (status != RhsMirStatus::HostRequest)
-                    throw std::logic_error("Invalid MIR RHS execution status");
-                auto const result = request(static_cast<RhsHostRequest>(frame.request), frame.index);
-                if (frame.request == static_cast<int64_t>(RhsHostRequest::EvalCondition)) frame.flag = result;
+            auto const& insns = command_program.instructions;
+            int32_t cond_flag = 0;
+            for (std::size_t pc = 0; pc < insns.size(); ) {
+                auto const insn = insns[pc++];
+                switch (insn.op) {
+                    case RhsOp::ExecCommand:
+                        request(RhsHostRequest::ExecCommand, static_cast<int64_t>(insn.arg));
+                        break;
+                    case RhsOp::EvalCondition:
+                        cond_flag = request(RhsHostRequest::EvalCondition, static_cast<int64_t>(insn.arg));
+                        break;
+                    case RhsOp::JumpIfFalse:
+                        if (!cond_flag) pc = insn.arg;
+                        break;
+                    case RhsOp::Jump:
+                        pc = insn.arg;
+                        break;
+                    case RhsOp::EnterScope:
+                        request(RhsHostRequest::EnterScope, 0);
+                        break;
+                    case RhsOp::LeaveScope:
+                        request(RhsHostRequest::LeaveScope, 0);
+                        break;
+                    case RhsOp::Return:
+                        pc = insns.size();
+                        break;
+                }
             }
         }
         if (!scope_stack.empty()) throw std::logic_error("Unclosed RHS scope");
@@ -271,6 +309,11 @@ void RhsExecutor::execute_update(CompiledAction const& action) {
         auto current = fact->fields.find(key);
         if (current != fact->fields.end() && current->second == value) {
             return;
+        }
+        if (current == fact->fields.end() && fact->is_native_backed()) {
+            if (auto native_cur = fact->read_native_field(key); native_cur && *native_cur == value) {
+                return;
+            }
         }
         if (changed_fields.count == 0) {
             callback_.track_rhs_update_snapshot(*fact);

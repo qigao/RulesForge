@@ -13,7 +13,8 @@
           "deps": [
             "tinytest",
             "simd",
-            "engine"
+            "engine",
+            "cmeta_cmeta"
           ]
         },
         "test": {

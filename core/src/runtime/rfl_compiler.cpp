@@ -54,19 +54,45 @@ std::vector<RflSource> resolve_disk_import(std::vector<std::string> const& roots
   return {};
 }
 
+bool inject_external_cmeta_types(parser_state& state,
+                                 std::vector<cmeta_data_desc const*> const& external_cmeta_types,
+                                 std::string const& source,
+                                 std::vector<StructuredError>& errors) {
+  if (external_cmeta_types.empty()) return true;
+  try {
+    rulesforge::TypeCatalog temp_catalog;
+    for (auto const* desc : external_cmeta_types) {
+      if (desc) {
+        temp_catalog.register_cmeta_type(desc);
+        state.external_cmeta_types.push_back(desc);
+      }
+    }
+    temp_catalog.export_external_declarations(state.parsed_declarations, state.parsed_enums);
+    return true;
+  } catch (std::exception const& error) {
+    errors.push_back({.file_name = source,
+                      .message = "CMeta type registration failed: " + std::string(error.what())});
+    return false;
+  }
+}
+
 bool validate_workspace(RflWorkspace& workspace, std::vector<std::string> const& roots,
-                        std::vector<StructuredError>& errors, std::string const& source) {
+                        std::vector<StructuredError>& errors, std::string const& source,
+                        std::vector<cmeta_data_desc const*> const& external_cmeta_types = {}) {
   return errors.empty() &&
+         inject_external_cmeta_types(workspace.state, external_cmeta_types, source, errors) &&
          rulesforge::import_databind_schemas(workspace.state, roots, errors, source) &&
          rulesforge::detail::analyze_rfl_workspace(workspace.state, source, errors);
 }
 
-std::shared_ptr<KnowledgeBase> finish_workspace(RflWorkspace& workspace,
-                                               std::vector<std::string> const& roots,
-                                               ParsingResult& result, std::string const& source,
-                                               bool log_errors) {
+std::shared_ptr<KnowledgeBase> finish_workspace(
+    RflWorkspace& workspace,
+    std::vector<std::string> const& roots,
+    ParsingResult& result, std::string const& source,
+    bool log_errors,
+    std::vector<cmeta_data_desc const*> const& external_cmeta_types = {}) {
   result.success = false;
-  if (validate_workspace(workspace, roots, result.errors, source)) {
+  if (validate_workspace(workspace, roots, result.errors, source, external_cmeta_types)) {
     auto program = rulesforge::detail::publish_rfl_workspace(std::move(workspace.state), source,
                                                               result.errors);
     result.success = static_cast<bool>(program);
@@ -106,19 +132,35 @@ std::optional<parser_state> rulesforge::detail::prepare_rfl_source(
   return std::move(workspace.state);
 }
 
-std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& input, ParsingResult& result,
-                                                   std::string const& source_name, bool log_errors,
-                                                   std::shared_ptr<rulesforge::ScriptCatalog const> scripts) {
+std::shared_ptr<KnowledgeBase> build_knowledge_base(
+    std::string const& input, ParsingResult& result,
+    std::string const& source_name, bool log_errors,
+    std::shared_ptr<rulesforge::ScriptCatalog const> scripts,
+    std::vector<cmeta_data_desc const*> const& external_cmeta_types) {
   result = {.success = false, .errors = {}};
   auto const source = source_name.empty() ? std::string("<input>") : source_name;
-  auto state = rulesforge::detail::prepare_rfl_source(input, source, result.errors, std::move(scripts));
-  if (state) {
-    auto program = rulesforge::detail::publish_rfl_workspace(std::move(*state), source, result.errors);
-    result.success = static_cast<bool>(program);
-    if (result.success) return program;
+  if (external_cmeta_types.empty()) {
+    auto state = rulesforge::detail::prepare_rfl_source(input, source, result.errors, std::move(scripts));
+    if (state) {
+      auto program = rulesforge::detail::publish_rfl_workspace(std::move(*state), source, result.errors);
+      result.success = static_cast<bool>(program);
+      if (result.success) return program;
+    }
+    if (log_errors) log_parsing_errors(result);
+    return nullptr;
   }
-  if (log_errors) log_parsing_errors(result);
-  return nullptr;
+  std::filesystem::path path(source);
+  std::vector<std::string> roots{path.parent_path().string()};
+  RflWorkspace workspace(result.errors, [&](std::string_view relative, bool wildcard) {
+    return resolve_disk_import(roots, relative, wildcard);
+  });
+  workspace.state.script_catalog = std::move(scripts);
+  try {
+    workspace.load(input, source, std::filesystem::weakly_canonical(path).generic_string(), true);
+  } catch (std::runtime_error const& error) {
+    result.errors.push_back({.file_name = source, .message = error.what()});
+  }
+  return finish_workspace(workspace, roots, result, source, log_errors, external_cmeta_types);
 }
 
 std::shared_ptr<KnowledgeBase> build_knowledge_base(ParsingResult& result, std::string const& file_path) {
@@ -131,9 +173,11 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& file_path
   return build_knowledge_base(std::vector<std::string>{file_path}, base_dirs, result);
 }
 
-std::shared_ptr<KnowledgeBase> build_knowledge_base(std::vector<std::string> const& file_paths,
-                                                   std::vector<std::string> const& base_dirs,
-                                                   ParsingResult& result) {
+std::shared_ptr<KnowledgeBase> build_knowledge_base(
+    std::vector<std::string> const& file_paths,
+    std::vector<std::string> const& base_dirs,
+    ParsingResult& result,
+    std::vector<cmeta_data_desc const*> const& external_cmeta_types) {
   result = {};
   auto const primary = file_paths.empty() ? std::string("<input>") : file_paths.front();
   RflWorkspace workspace(result.errors, [&](std::string_view relative, bool wildcard) {
@@ -147,7 +191,7 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::vector<std::string> con
       result.errors.push_back({.file_name = file_paths[i], .message = error.what()});
     }
   }
-  return finish_workspace(workspace, base_dirs, result, primary, true);
+  return finish_workspace(workspace, base_dirs, result, primary, true, external_cmeta_types);
 }
 
 std::shared_ptr<KnowledgeBase> build_knowledge_base_from_csv(std::string const& path,

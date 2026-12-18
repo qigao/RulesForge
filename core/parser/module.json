@@ -11,7 +11,9 @@
           "../src/model/fact.cpp",
           "../src/model/parsed_rule.cpp",
           "../src/model/token.cpp",
+          "../src/model/type_catalog.cpp",
           "../src/model/value_types.cpp",
+          "../src/memory/native_fact_store.cpp",
           "src/ast_transformer.cpp",
           "src/databind_schema_importer.cpp",
           "src/decision_table_converter.cpp",
@@ -33,7 +35,8 @@
       },
       "public": {
         "deps": [
-          "salts"
+          "salts",
+          "cmeta_cmeta"
         ],
         "includeDirs": [
           "include",
@@ -44,8 +47,7 @@
         "deps": [
           "cmeta_cstl",
           "csv_parser",
-          "data_bind",
-          "mir_jit"
+          "data_bind"
         ],
         "includeDirs": [
           ".",

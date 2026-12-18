@@ -21,7 +21,7 @@ class ScriptInvoker;
 class RhsRunner;
 
 /**
-     * @brief RHS transaction executor driven by MIR-JIT compiled RHS control flow.
+     * @brief RHS transaction executor driven by bytecode-compiled RHS control flow.
      *
      * The executor resolves facts and commits or rolls back RulesForge working-memory side effects
      * at the transaction boundary.
@@ -34,8 +34,8 @@ public:
     void set_runner(RhsRunner& runner) { runner_ = &runner; }
 
     /**
-     * @brief Execute a MIR-JIT compiled RHS command program.
-     * @param command_program MIR-JIT action program built by RhsBackendPlan
+     * @brief Execute a compiled RHS command program.
+     * @param command_program Bytecode action program built by RhsBackendPlan
      * @param token Current token with matched facts
      * @param bindings Branch-specific fact/field access layout
      * @param rule_name Name of the rule (for error messages)
@@ -89,6 +89,8 @@ struct Stats {
 
 void reset_stats();
 Stats get_stats();
+void set_timing_enabled(bool enabled) noexcept;
+bool is_timing_enabled() noexcept;
 }  // namespace rhs_prof
 
 } // namespace rulesforge

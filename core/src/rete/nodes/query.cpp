@@ -32,6 +32,7 @@ TerminalNode::TerminalNode(ParsedRule const& r, rulesforge::RhsBindingLayout b) 
     ReteNode(NodeKind::Terminal), rule_name(r.name), cached_rule_(&r), rhs_bindings_(std::move(b)) {}
 
 void TerminalNode::left_activate(StatefulSession& session, Token const& token) {
+    if (session.maybe_stage_left_for_segment(*this, token)) return;
     auto& mem = session.net_mem().terminal[mem_slot];
     auto wme_ptr = token.wme;
     auto const* rule = cached_rule_;
@@ -68,6 +69,7 @@ void TerminalNode::left_activate(StatefulSession& session, Token const& token) {
 
 void TerminalNode::left_activate_batch(StatefulSession& session, std::vector<Token>& tokens) {
     if (tokens.empty()) return;
+    if (session.maybe_stage_left_batch_for_segment(*this, tokens)) return;
 
     auto& mem = session.net_mem().terminal[mem_slot];
     auto const* rule = cached_rule_;
@@ -198,42 +200,6 @@ void TerminalNode::right_activate_direct_batch(StatefulSession& session, std::sp
     }
 }
 
-void TerminalNode::right_activate_direct_deferred(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    if (p_type != PropagationType::ASSERT) {
-        right_activate_direct(session, fact, p_type);
-        return;
-    }
-    auto& mem = session.net_mem().terminal[mem_slot];
-    mem.pending_facts.push_back(fact);
-    mem.dirty = true;
-    session.mark_pending_deferred();
-}
-
-void TerminalNode::right_activate_direct_batch_deferred(StatefulSession& session,
-                                                        std::span<Fact* const> facts,
-                                                        PropagationType p_type) {
-    if (p_type != PropagationType::ASSERT) {
-        for (Fact* fact : facts) {
-            right_activate_direct(session, fact, p_type);
-        }
-        return;
-    }
-    auto& mem = session.net_mem().terminal[mem_slot];
-    mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
-    mem.dirty = true;
-    session.mark_pending_deferred();
-}
-
-bool TerminalNode::flush_pending(StatefulSession& session) {
-    auto& mem = session.net_mem().terminal[mem_slot];
-    if (!mem.dirty) return false;
-    mem.dirty = false;
-    auto pending = std::move(mem.pending_facts);
-    mem.pending_facts.clear();
-    right_activate_direct_batch(session, pending);
-    return true;
-}
-
 void TerminalNode::print_node(std::ostream& os) const {
     os << "  \"" << id << "\" [label=\"TerminalNode (" << id << ")\\nRule: " << rule_name
        << "\", shape=box, style=filled, fillcolor=lightgreen, peripheries=2];";
@@ -243,6 +209,7 @@ QueryTerminalNode::QueryTerminalNode(std::vector<Column> columns)
     : ReteNode(NodeKind::QueryTerminal), columns_(std::move(columns)) {}
 
 void QueryTerminalNode::left_activate(StatefulSession& session, Token const& token) {
+    if (session.maybe_stage_left_for_segment(*this, token)) return;
     auto& results = session.net_mem().query_terminal[mem_slot].results;
     if (token.type == PropagationType::ASSERT) {
         results.insert_or_assign(token.wme, token);

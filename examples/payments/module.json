@@ -10,6 +10,7 @@
       "private": {
         "deps": [
           "RulesForge",
+          "cmeta_cmeta",
           "cmd_parser",
           "json_parser",
           "salts"
@@ -119,8 +120,6 @@
           "payments_test_data.csv",
           "-T",
           "Order",
-          "--validation",
-          "warn",
           "--trace",
           "--memory",
           "-q",

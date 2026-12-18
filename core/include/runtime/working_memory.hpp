@@ -112,6 +112,21 @@ public:
     return result;
   }
 
+  template <class Fn>
+  void for_each_since(int64_t first_id, Fn &&fn) const {
+    if (first_id < 1) {
+      first_id = 1;
+    }
+    if (first_id >= next_id_) {
+      return;
+    }
+    for (int64_t id = first_id; id < next_id_; ++id) {
+      if (Fact *fact = get(id)) {
+        fn(fact);
+      }
+    }
+  }
+
   void clear(bool reset_next_id = true) {
     dense_facts_.clear();
     overflow_facts_.clear();

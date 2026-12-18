@@ -4,48 +4,24 @@
 #include "model/parsed_rule.hpp"
 #include "model/rhs_actions.hpp"
 
-#include <mir.h>
-#include <mir-gen.h>
-
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rulesforge {
 
-uint64_t write_rhs_mir_module_c(std::ostream&, MIR_context_t,
-                                std::vector<std::pair<std::size_t, MIR_item_t>> const&);
+uint64_t write_rhs_bytecode_module_c(
+    std::ostream&,
+    std::vector<std::pair<std::size_t, RhsCompiledCommandProgram const*>> const&);
 
 struct RhsBackendPlan::WasmOutput {
     std::ostream& source;
     uint64_t fingerprint = 0;
-};
-
-struct RhsBackendPlan::MirState {
-    MIR_context_t context = MIR_init();
-    bool generator = false;
-
-    MirState() {
-        if (!context) {
-            throw std::bad_alloc();
-        }
-    }
-
-    ~MirState() {
-        if (generator) {
-            MIR_gen_finish(context);
-        }
-        MIR_finish(context);
-    }
-
-    MirState(MirState const&) = delete;
-    MirState& operator=(MirState const&) = delete;
 };
 
 namespace {
@@ -84,7 +60,7 @@ void add_unique_reason(std::vector<std::string>& reasons, char const* reason) {
 struct ValidationStats {
     std::size_t command_count = 0;
     std::size_t condition_count = 0;
-    std::size_t continuation_budget = 1;  // entry label
+    std::size_t continuation_budget = 1;
 };
 
 bool add_budget(ValidationStats& stats, std::size_t delta, std::string& reason_out) {
@@ -135,121 +111,62 @@ bool validate_actions(std::vector<CompiledAction> const& actions,
     return true;
 }
 
-class RuleMirCompiler {
+class RuleBytecodeCompiler {
 public:
-    RuleMirCompiler(MIR_context_t ctx,
-                    std::size_t rule_index,
-                    RhsCompiledCommandProgram& program)
-        : ctx_(ctx), program_(program) {
-        std::string func_name = "rhs_rule_" + std::to_string(rule_index);
-        MIR_type_t result = MIR_T_I64;
-        MIR_var_t argument{};
-        argument.type = MIR_T_P;
-        argument.name = "frame";
-        function_ = MIR_new_func_arr(ctx_, func_name.c_str(), 1, &result, 1, &argument);
-        frame_ = MIR_reg(ctx_, "frame", function_->u.func);
-        tmp_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "tmp");
-    }
+    explicit RuleBytecodeCompiler(RhsCompiledCommandProgram& program)
+        : program_(program) {}
 
-    MIR_item_t compile(std::vector<CompiledAction> const& root_actions) {
-        auto dispatch = MIR_new_label(ctx_);
-        auto start = MIR_new_label(ctx_);
-        continuations_.push_back(start);
-        jump(dispatch);
-        mark(start);
-
+    void compile(std::vector<CompiledAction> const& root_actions) {
         emit_actions(root_actions);
-
-        emit(MIR_RET, imm(static_cast<int64_t>(RhsMirStatus::Done)));
-
-        mark(dispatch);
-        std::vector<MIR_op_t> destinations;
-        destinations.reserve(continuations_.size() + 1);
-        destinations.push_back(continuation());
-        for (auto target : continuations_) {
-            destinations.push_back(label(target));
-        }
-        MIR_append_insn(
-            ctx_, function_,
-            MIR_new_insn_arr(ctx_, MIR_SWITCH, destinations.size(), destinations.data()));
-        MIR_finish_func(ctx_);
-        return function_;
+        program_.instructions.push_back({RhsOp::Return, 0});
+        program_.compiled = true;
     }
 
 private:
-    MIR_op_t reg(MIR_reg_t value) { return MIR_new_reg_op(ctx_, value); }
-    MIR_op_t imm(int64_t value) { return MIR_new_int_op(ctx_, value); }
-    MIR_op_t label(MIR_label_t value) { return MIR_new_label_op(ctx_, value); }
-    MIR_op_t frame_i64(std::size_t offset) {
-        return MIR_new_mem_op(ctx_, MIR_T_I64, static_cast<MIR_disp_t>(offset), frame_, 0, 1);
-    }
-    MIR_op_t continuation() { return frame_i64(offsetof(RhsMirFrame, continuation)); }
-    MIR_op_t request() { return frame_i64(offsetof(RhsMirFrame, request)); }
-    MIR_op_t index_field() { return frame_i64(offsetof(RhsMirFrame, index)); }
-    MIR_op_t flag_field() { return frame_i64(offsetof(RhsMirFrame, flag)); }
-
-    template <class... Operands>
-    void emit(MIR_insn_code_t code, Operands... operands) {
-        std::array<MIR_op_t, sizeof...(operands)> args{operands...};
-        MIR_append_insn(ctx_, function_, MIR_new_insn_arr(ctx_, code, args.size(), args.data()));
-    }
-
-    void mark(MIR_label_t point) { MIR_append_insn(ctx_, function_, point); }
-    void jump(MIR_label_t point) { emit(MIR_JMP, label(point)); }
-
-    void host_request(RhsHostRequest req, int64_t idx) {
-        auto resume = MIR_new_label(ctx_);
-        int64_t const next_cont = static_cast<int64_t>(continuations_.size());
-        continuations_.push_back(resume);
-        emit(MIR_MOV, continuation(), imm(next_cont));
-        emit(MIR_MOV, request(), imm(static_cast<int64_t>(req)));
-        emit(MIR_MOV, index_field(), imm(idx));
-        emit(MIR_RET, imm(static_cast<int64_t>(RhsMirStatus::HostRequest)));
-        mark(resume);
-    }
-
     void emit_scoped_block(std::vector<CompiledAction> const& actions) {
         bool const needs_scope = block_has_script_call(actions);
-        if (needs_scope) host_request(RhsHostRequest::EnterScope, 0);
+        if (needs_scope) program_.instructions.push_back({RhsOp::EnterScope, 0});
         emit_actions(actions);
-        if (needs_scope) host_request(RhsHostRequest::LeaveScope, 0);
+        if (needs_scope) program_.instructions.push_back({RhsOp::LeaveScope, 0});
     }
 
     void emit_actions(std::vector<CompiledAction> const& actions) {
         for (CompiledAction const& action : actions) {
             if (is_linear_command_action(action)) {
-                int64_t const cmd_idx = static_cast<int64_t>(program_.commands.size());
+                uint32_t const cmd_idx = static_cast<uint32_t>(program_.commands.size());
                 program_.commands.push_back(&action);
-                host_request(RhsHostRequest::ExecCommand, cmd_idx);
+                program_.instructions.push_back({RhsOp::ExecCommand, cmd_idx});
                 continue;
             }
 
             if (action.type == RhsActionType::IF) {
-                int64_t const cond_idx = static_cast<int64_t>(program_.conditions.size());
+                uint32_t const cond_idx = static_cast<uint32_t>(program_.conditions.size());
                 program_.conditions.push_back(action.condition.get());
-                host_request(RhsHostRequest::EvalCondition, cond_idx);
+                program_.instructions.push_back({RhsOp::EvalCondition, cond_idx});
 
-                auto else_label = MIR_new_label(ctx_);
-                auto end_label = MIR_new_label(ctx_);
-                emit(MIR_MOV, reg(tmp_), flag_field());
-                emit(MIR_BF, label(else_label), reg(tmp_));
+                std::size_t const jmp_false_pc = program_.instructions.size();
+                program_.instructions.push_back({RhsOp::JumpIfFalse, 0});
+
                 emit_scoped_block(action.then_actions);
-                jump(end_label);
-                mark(else_label);
-                emit_scoped_block(action.else_actions);
-                mark(end_label);
+
+                if (action.else_actions.empty()) {
+                    program_.instructions[jmp_false_pc].arg =
+                        static_cast<uint32_t>(program_.instructions.size());
+                } else {
+                    std::size_t const jmp_end_pc = program_.instructions.size();
+                    program_.instructions.push_back({RhsOp::Jump, 0});
+                    program_.instructions[jmp_false_pc].arg =
+                        static_cast<uint32_t>(program_.instructions.size());
+                    emit_scoped_block(action.else_actions);
+                    program_.instructions[jmp_end_pc].arg =
+                        static_cast<uint32_t>(program_.instructions.size());
+                }
                 continue;
             }
-
         }
     }
 
-    MIR_context_t ctx_;
     RhsCompiledCommandProgram& program_;
-    MIR_item_t function_ = nullptr;
-    MIR_reg_t frame_ = 0;
-    MIR_reg_t tmp_ = 0;
-    std::vector<MIR_label_t> continuations_;
 };
 
 } // namespace
@@ -268,14 +185,14 @@ uint64_t write_rhs_wasm_c(std::ostream& output, std::vector<ParsedRule> const& r
 }
 
 std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile_impl(std::vector<ParsedRule> const& rules,
-                                                          WasmOutput* wasm) {
+                                                             WasmOutput* wasm) {
     auto plan = std::unique_ptr<RhsBackendPlan>(new RhsBackendPlan());
 
     plan->coverages_.reserve(rules.size());
     plan->command_programs_.reserve(rules.size());
 
-    std::vector<std::size_t> valid_rule_indices;
-    valid_rule_indices.reserve(rules.size());
+    std::vector<std::pair<std::size_t, RhsCompiledCommandProgram const*>> compiled_programs;
+    compiled_programs.reserve(rules.size());
 
     for (std::size_t index = 0; index < rules.size(); ++index) {
         auto const& rule = rules[index];
@@ -306,51 +223,24 @@ std::unique_ptr<RhsBackendPlan> RhsBackendPlan::compile_impl(std::vector<ParsedR
             continue;
         }
 
+        auto program = std::make_unique<RhsCompiledCommandProgram>();
+        RuleBytecodeCompiler(*program).compile(rule.compiled_actions);
+
         coverage.has_program = true;
         coverage.command_count = stats.command_count;
         coverage.condition_count = stats.condition_count;
         plan->coverages_.push_back(std::move(coverage));
-        plan->command_programs_.push_back(std::make_unique<RhsCompiledCommandProgram>());
-        valid_rule_indices.push_back(index);
+        compiled_programs.emplace_back(index, program.get());
+        plan->command_programs_.push_back(std::move(program));
     }
 
-    if (valid_rule_indices.empty()) {
+    if (compiled_programs.empty()) {
         if (wasm) throw std::runtime_error("The rule pack has no RHS actions");
         return plan;
     }
 
-    // Compile all valid rules into one KB-scoped MIR module and generator context.
-    plan->mir_state_ = std::make_unique<MirState>();
-    MIR_context_t ctx = plan->mir_state_->context;
-    MIR_module_t module = MIR_new_module(ctx, "rulesforge_rhs");
-
-    std::vector<std::pair<std::size_t, MIR_item_t>> compiled_funcs;
-    compiled_funcs.reserve(valid_rule_indices.size());
-    for (std::size_t index : valid_rule_indices) {
-        RuleMirCompiler compiler(ctx, index, *plan->command_programs_[index]);
-        compiled_funcs.emplace_back(index, compiler.compile(rules[index].compiled_actions));
-    }
-
-    MIR_finish_module(ctx);
     if (wasm) {
-        wasm->fingerprint = write_rhs_mir_module_c(wasm->source, ctx, compiled_funcs);
-        return plan;
-    }
-    MIR_load_module(ctx, module);
-    MIR_gen_init(ctx);
-    plan->mir_state_->generator = true;
-    MIR_link(ctx, MIR_set_gen_interface, nullptr);
-
-    for (auto const& [index, func] : compiled_funcs) {
-        void* native_entry = MIR_gen(ctx, func);
-        if (!native_entry) {
-            plan->coverages_[index].has_program = false;
-            plan->coverages_[index].compile_failed = true;
-            add_unique_reason(plan->coverages_[index].lowering_errors, "mir_codegen_failed");
-            plan->command_programs_[index].reset();
-            continue;
-        }
-        plan->command_programs_[index]->entry = reinterpret_cast<RhsMirEntry>(native_entry);
+        wasm->fingerprint = write_rhs_bytecode_module_c(wasm->source, compiled_programs);
     }
 
     return plan;

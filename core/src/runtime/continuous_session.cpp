@@ -1,6 +1,7 @@
 #include "runtime/continuous_session.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -58,6 +59,8 @@ EventEnvelope ContinuousSession::clone_envelope(EventEnvelope const& event) {
   copy.event_id = event.event_id;
   copy.entry_point = event.entry_point;
   copy.event_time_ms = event.event_time_ms;
+  copy.cmeta_type_id = event.cmeta_type_id;
+  copy.cmeta_payload = event.cmeta_payload;
   if (event.fact) {
     copy.fact = std::make_shared<Fact>(*event.fact);
     copy.fact->id = 0;
@@ -97,7 +100,8 @@ void ContinuousSession::validate_events(std::span<EventEnvelope const> events) {
   if (watermark_ms_) checked_subtract(*watermark_ms_, config_.allowed_lateness_ms, late_boundary);
 
   for (auto const& event : events) {
-    if (event.event_id.empty() || event.entry_point.empty() || !event.fact) {
+    if (event.event_id.empty() || event.entry_point.empty() ||
+        (!event.fact && event.cmeta_type_id == 0)) {
       throw std::invalid_argument("Event ID, entry point, and fact are required");
     }
     if (dedup_event_times_.contains(event.event_id) || !batch_ids.insert(event.event_id).second) {
@@ -117,12 +121,38 @@ void ContinuousSession::validate_events(std::span<EventEnvelope const> events) {
         throw std::invalid_argument("Event time exceeds configured watermark lead");
       }
     }
-    validate_route(event.entry_point, event.fact->type);
+    if (event.cmeta_type_id != 0) {
+      auto const* desc = knowledge_base_->type_catalog().find_by_id(event.cmeta_type_id);
+      if (!desc) {
+        throw std::invalid_argument("Unknown CMeta type ID: " + std::to_string(event.cmeta_type_id));
+      }
+      if (event.cmeta_payload.size() != desc->payload_size) {
+        throw std::invalid_argument("Native event payload size mismatch for type '" + desc->name + "'");
+      }
+      validate_route(event.entry_point, desc->name);
+    } else {
+      validate_route(event.entry_point, event.fact->type);
+    }
   }
 }
 
 ContinuousStepResult ContinuousSession::push(EventEnvelope event) {
   return push_batch(std::span<EventEnvelope const>(&event, 1));
+}
+
+ContinuousStepResult ContinuousSession::push_cmeta(uint32_t type_id, void const* native_data,
+                                                   size_t size, std::string event_id,
+                                                   std::string entry_point,
+                                                   std::int64_t event_time_ms) {
+  if (!native_data) throw std::invalid_argument("Native event payload is NULL");
+  EventEnvelope env;
+  env.event_id = std::move(event_id);
+  env.entry_point = std::move(entry_point);
+  env.event_time_ms = event_time_ms;
+  env.cmeta_type_id = type_id;
+  env.cmeta_payload.resize(size);
+  if (size > 0) std::memcpy(env.cmeta_payload.data(), native_data, size);
+  return push(std::move(env));
 }
 
 ContinuousStepResult ContinuousSession::push_batch(std::span<EventEnvelope const> events) {
@@ -216,10 +246,20 @@ ContinuousStepResult ContinuousSession::execute_operation(Operation const& opera
 
 void ContinuousSession::apply_events(std::span<EventEnvelope const> events) {
   for (auto const& event : events) {
+    if (event.cmeta_type_id != 0) {
+      Fact* store_fact = session_->insert_cmeta_into(
+          event.entry_point, event.cmeta_type_id, event.cmeta_payload.data(),
+          event.cmeta_payload.size(), event.event_time_ms);
+      active_events_.push_back(
+          {event.event_id, event.entry_point, event.event_time_ms, nullptr, store_fact});
+      dedup_event_times_[event.event_id] = event.event_time_ms;
+      continue;
+    }
     auto fact = std::make_shared<Fact>(*event.fact);
     fact->id = 0;
     session_->insert_event_into(event.entry_point, fact, event.event_time_ms);
-    active_events_.push_back({event.event_id, event.entry_point, event.event_time_ms, fact});
+    active_events_.push_back(
+        {event.event_id, event.entry_point, event.event_time_ms, fact, nullptr});
     dedup_event_times_[event.event_id] = event.event_time_ms;
   }
 }
@@ -233,7 +273,8 @@ std::size_t ContinuousSession::apply_watermark(std::int64_t watermark_ms) {
   auto out = active_events_.begin();
   for (auto it = active_events_.begin(); it != active_events_.end(); ++it) {
     if (it->event_time_ms <= retention_boundary) {
-      session_->retract_from(it->entry_point, it->fact.get());
+      Fact* target = it->store_fact ? it->store_fact : it->fact.get();
+      session_->retract_from(it->entry_point, target);
       ++expired;
       continue;
     }
@@ -263,12 +304,23 @@ int ContinuousSession::fire_step() {
 std::vector<ContinuousOutput> ContinuousSession::collect_outputs(
     std::int64_t first_new_fact_id) const {
   std::vector<ContinuousOutput> outputs;
-  for (auto* fact : session_->facts_snapshot()) {
-    if (!fact || fact->id < first_new_fact_id || !output_fact_types_.contains(fact->type)) continue;
-    outputs.push_back({fact->id, fact->type, fact->fields});
+  if (output_fact_types_.empty()) {
+    return outputs;
   }
-  std::sort(outputs.begin(), outputs.end(), [](auto const& lhs, auto const& rhs) {
-    return lhs.fact_id < rhs.fact_id;
+  session_->for_each_fact_since(first_new_fact_id, [&](Fact const* fact) {
+    if (output_fact_types_.contains(fact->type)) {
+      ContinuousOutput out;
+      out.fact_id = fact->id;
+      out.fact_type = fact->type;
+      out.fields = fact->fields;
+      out.type_desc = fact->type_desc;
+      if (fact->is_native_backed() && fact->native_payload_size > 0 &&
+          fact->type_desc->has_trivial_lifecycle) {
+        out.native_payload.resize(fact->native_payload_size);
+        std::memcpy(out.native_payload.data(), fact->native_payload, fact->native_payload_size);
+      }
+      outputs.push_back(std::move(out));
+    }
   });
   return outputs;
 }

@@ -2,8 +2,8 @@
 #define KNOWLEDGE_BASE_HPP
 
 #include "model/rfl_parser_state.hpp"
+#include "model/type_catalog.hpp"
 #include "model/value_types.hpp"
-#include "model/fact_type_registry.hpp"
 #include "execution/rhs_backend_plan.hpp"
 #include "execution/runtime_predicate.hpp"
 
@@ -63,8 +63,15 @@ public:
 
   // --- Accessors for immutable data ---
   AccumulatorRegistry const &get_accumulator_registry() const;
-  FactTypeRegistry &get_fact_type_registry();
-  FactTypeRegistry const &get_fact_type_registry() const;
+  rulesforge::TypeCatalog const &type_catalog() const noexcept { return type_catalog_; }
+  rulesforge::TypeCatalog &type_catalog() noexcept { return type_catalog_; }
+
+  // Register a host-provided native CMeta struct descriptor (returns 1-based TypeId).
+  uint32_t register_cmeta_type(cmeta_data_desc const *desc);
+  // Register a host-provided native CMeta function invokable from LHS/RHS.
+  void register_cmeta_function(cmeta_function_desc const *fn_desc,
+                               rulesforge::CmetaFunctionInvokeFn invoke,
+                               void *user_data);
 
   /**
    * @brief Register a custom accumulate function.
@@ -136,7 +143,7 @@ private:
   std::unordered_map<std::string, size_t> rule_name_index_; // name -> index in parser_state_.parsed_rules
   std::shared_ptr<AccumulatorRegistry> accumulator_registry_;
   std::map<std::string, std::chrono::milliseconds> type_expiration_policies_;
-  FactTypeRegistry fact_type_registry_;
+  rulesforge::TypeCatalog type_catalog_;
   std::map<std::string, std::size_t> native_predicate_name_to_id_;
   std::vector<NativeFunction> native_predicates_;
   std::unique_ptr<CompiledNetwork> compiled_network_;

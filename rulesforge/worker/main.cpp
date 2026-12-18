@@ -120,6 +120,21 @@ void require(ruleforge_status_t status, const char *operation) {
   if (status != RULES_FORGE_OK) throw std::runtime_error(operation);
 }
 
+std::string_view read_cmeta_string(ruleforge_fact_t fact, char const *field,
+                                   size_t max_bytes, char const *operation) {
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size), operation);
+  if (!desc || desc->kind != CMETA_DATA_STRING || !data)
+    throw std::runtime_error(operation);
+  unsigned char const *bytes = nullptr;
+  size_t len = 0;
+  if (cmeta_data_buffer_read(desc, data, max_bytes, &bytes, &len) != CMETA_OK)
+    throw std::runtime_error(operation);
+  return {bytes ? reinterpret_cast<char const *>(bytes) : "", len};
+}
+
 std::string batch_response(ruleforge_continuous_result_t result) {
   auto count = ruleforge_continuous_result_get_output_count(result);
   if (count < 0 || static_cast<std::size_t>(count) > max_pending_results)
@@ -129,23 +144,17 @@ std::string batch_response(ruleforge_continuous_result_t result) {
   response.push_back(static_cast<char>(ruleforge_continuous_result_get_status(result)));
   encode(response, static_cast<std::uint64_t>(ruleforge_continuous_result_get_events_expired(result)));
   encode(response, static_cast<std::uint16_t>(count));
-  std::array<char, max_name_size + 1> sink{};
-  std::array<char, max_body_size + 1> body{};
   for (int i = 0; i < count; ++i) {
     ruleforge_fact_t fact = nullptr;
-    std::size_t sink_size = 0, body_size = 0;
     require(ruleforge_continuous_result_get_output(result, i, &fact), "read output fact");
-    require(ruleforge_fact_get_field_as_string(fact, "sink", sink.data(), sink.size(),
-                                               &sink_size), "read bounded output sink");
-    require(ruleforge_fact_get_field_as_string(fact, "body", body.data(), body.size(),
-                                               &body_size), "read bounded output body");
-    if (sink_size == 0 || std::string_view(sink.data(), sink_size).find('\0') !=
-                              std::string_view::npos)
+    auto sink = read_cmeta_string(fact, "sink", max_name_size, "read bounded output sink");
+    auto body = read_cmeta_string(fact, "body", max_body_size, "read bounded output body");
+    if (sink.empty() || sink.find('\0') != std::string_view::npos)
       throw std::runtime_error("invalid output sink");
-    encode(response, static_cast<std::uint16_t>(sink_size));
-    response.append(sink.data(), sink_size);
-    encode(response, static_cast<std::uint16_t>(body_size));
-    response.append(body.data(), body_size);
+    encode(response, static_cast<std::uint16_t>(sink.size()));
+    response.append(sink.data(), sink.size());
+    encode(response, static_cast<std::uint16_t>(body.size()));
+    response.append(body.data(), body.size());
   }
   return response;
 }
@@ -176,9 +185,10 @@ void execute(ruleforge_continuous_session_t session, std::FILE *out, std::string
       write_error(out, RULES_FORGE_ERROR_INVALID_ARGUMENT);
       return;
     }
-    status = ruleforge_continuous_push(session, fact_type.c_str(), RULES_FORGE_FORMAT_JSON,
-                                       request.data(), request.size(), event_id.c_str(),
-                                       entry_point.c_str(), time, &raw);
+    status = ruleforge_continuous_push_encoded(
+        session, fact_type.c_str(), RULES_FORGE_FORMAT_JSON,
+        request.data(), request.size(), event_id.c_str(),
+        entry_point.c_str(), time, &raw);
     break;
   }
   case 'W': {

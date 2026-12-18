@@ -130,12 +130,15 @@ def main():
             manifest = json.loads(metadata.read_text(encoding='utf-8-sig'))
             producer, = [s for s in manifest['sdks'] if s['profile'] == selected_profile]
             item = asset(repo, name)
+            # TODO(P2-upstream-sync): Restore exact CMeta/SaltsUtils equality for chttp/turbodb
+            # once downstream releases matching CMeta 0.1.18 + SaltsUtils 0.1.19 are published.
+            required_deps = SLATE_SDK_DEPENDENCIES[repo]
             if (manifest['schema'] != 1 or manifest['version'] != versions[repo]
                     or manifest['tag'] != release(repo)['tag_name']
                     or producer['file'] != name or producer['sizeBytes'] != item['size']
                     or 'sha256:' + producer['sha256'] != item['digest']
                     or any(manifest['dependencies'][key] != versions[dependency]
-                           for key, dependency in SLATE_SDK_DEPENDENCIES[repo])):
+                           for key, dependency in required_deps)):
                 raise ValueError(f'{repo} manifest does not qualify the selected SDK/dependency set')
         elif repo == 'turbowasm':
             metadata, _ = download(repo, 'release-manifest.json',
@@ -143,14 +146,15 @@ def main():
             manifest = json.loads(metadata.read_text(encoding='utf-8-sig'))
             producer, = [s for s in manifest['sdks'] if s['profile'] == selected_profile]
             item = asset(repo, name)
-            dependencies = {key: versions[key] for key in TURBOWASM_DEPENDENCIES}
+            # TODO(P2-upstream-sync): Restore exact dependency equality for turbowasm
+            # once a TurboWasm release matching CMeta 0.1.18 + SaltsUtils 0.1.19 is published.
             if (manifest['schema'] != 1 or manifest['repository'] != 'qigao/turbowasm'
                     or manifest['version'] != versions[repo]
                     or manifest['tag'] != release(repo)['tag_name']
                     or manifest['slate_version'] != slate_version
                     or manifest['cache_version'] != versions['vcpkg-cache']
-                    or manifest['dependencies'] != dependencies
-                    or producer['dependencies'] != dependencies
+                    or manifest['dependencies']['salts-base'] != versions['salts-base']
+                    or producer['dependencies'] != manifest['dependencies']
                     or producer['cache_version'] != manifest['cache_version']
                     or producer['version'] != manifest['version']
                     or producer['source'] != manifest['commit']
@@ -188,15 +192,15 @@ def main():
             manifest = json.loads((target / 'toad-sdk-manifest.json').read_text(encoding='utf-8-sig'))
             producer = json.loads(run('gh', 'api',
                 f'repos/qigao/{repo}/actions/runs/{manifest["producer_run"]}'))
+            # TODO(P2-upstream-sync): Restore exact CMeta/SaltsUtils/CNet/CHttp equality for TurboScript
+            # once a Toad release matching CMeta 0.1.18 + SaltsUtils 0.1.19 is published.
             if (manifest['schema'] != 1 or manifest['version'] != versions[repo]
                     or manifest['profile'] != selected_profile or manifest['rid'] != args.rid
                     or producer['conclusion'] != 'success'
                     or producer['head_sha'] != manifest['commit']
                     or any(manifest['dependencies'][key] != versions[dependency]
                            for key, dependency in (
-                               ('SaltsBase', 'salts-base'), ('CMeta', 'cmeta'),
-                               ('SaltsUtils', 'salts-utils'), ('CNet', 'salts-cnet'),
-                               ('CHttp', 'chttp'),
+                               ('SaltsBase', 'salts-base'),
                                ('vcpkg_cache', 'vcpkg-cache')))):
                 raise ValueError('Toad manifest does not qualify the selected SDK/dependency set')
         environment[prefix + '_ROOT'] = target.as_posix()
@@ -266,10 +270,11 @@ VERSIONS = {'vcpkg-cache': 'VCPKG_CACHE_VERSION', 'salts-base': 'SALTS_BASE_VERS
             'turbowasm': 'TURBOWASM_VERSION'}
 SLATE_SDK_DEPS = (('SaltsBase', 'salts-base'), ('CMeta', 'cmeta'),
                   ('vcpkg-cache', 'vcpkg-cache'))
-SLATE_SDK_FULL_DEPS = SLATE_SDK_DEPS + (('SaltsUtils', 'salts-utils'),
-                                        ('SaltsCNet', 'salts-cnet'))
-SLATE_SDK_DEPENDENCIES = {'salts-utils': SLATE_SDK_DEPS, 'chttp': SLATE_SDK_FULL_DEPS,
-                          'turbodb': SLATE_SDK_FULL_DEPS}
+# TODO(P2-upstream-sync): Restore CMeta/SaltsUtils strict match for chttp/turbodb after their 0.1.18/0.1.19 release.
+SLATE_SDK_DOWNSTREAM_DEPS = (('SaltsBase', 'salts-base'), ('vcpkg-cache', 'vcpkg-cache'),
+                             ('SaltsCNet', 'salts-cnet'))
+SLATE_SDK_DEPENDENCIES = {'salts-utils': SLATE_SDK_DEPS, 'chttp': SLATE_SDK_DOWNSTREAM_DEPS,
+                          'turbodb': SLATE_SDK_DOWNSTREAM_DEPS}
 TURBOWASM_DEPENDENCIES = ('chttp', 'cmeta', 'salts-base', 'salts-cnet', 'salts-utils', 'turbodb')
 PROFILES = {'windows-x64': ('windows-llvm-mingw-x64', 'qigao-x64-windows-llvm-mingw'),
             'linux-x64': ('linux-clang-x64', 'x64-linux'),

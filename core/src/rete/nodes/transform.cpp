@@ -226,30 +226,6 @@ void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<
     }
 }
 
-void AccumulateNode::right_activate_deferred(StatefulSession& session, Fact* fact, PropagationType p_type) {
-    auto& mem = session.net_mem().accumulate[mem_slot];
-    mem.pending_facts.push_back(fact);
-    mem.dirty = true;
-    session.mark_pending_deferred();
-}
-
-void AccumulateNode::right_activate_batch_deferred(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
-    auto& mem = session.net_mem().accumulate[mem_slot];
-    mem.pending_facts.insert(mem.pending_facts.end(), facts.begin(), facts.end());
-    mem.dirty = true;
-    session.mark_pending_deferred();
-}
-
-bool AccumulateNode::flush_pending(StatefulSession& session) {
-    auto& mem = session.net_mem().accumulate[mem_slot];
-    if (!mem.dirty) return false;
-    mem.dirty = false;
-    auto pending = std::move(mem.pending_facts);
-    mem.pending_facts.clear();
-    right_activate_batch(session, pending, PropagationType::ASSERT);
-    return true;
-}
-
 void AccumulateNode::update_and_propagate_result(StatefulSession& session, NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
     bool const collect = function_ == "collect";
     ConstraintValue result = collect
@@ -288,6 +264,9 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
         fact.fields["doubleValue"] = real;
         fact.fields["floatValue"] = real;
         fact.fields["value"] = result;
+        if (!item.temporary_result && session.schema_validator_) {
+            session.schema_validator_->prepare_rhs_insert(fact);
+        }
     };
 
     if (item.temporary_result) {
@@ -297,12 +276,16 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
     } else if (!item.result_fact) {
         item.result_fact = session.create_fact(result_fact_type);
         modifier(*item.result_fact);
-        if (collect && result_fact_type == "List") {
-            // This built-in carrier was typed when the source was compiled.
+        bool const builtin_aggregate_carrier =
+            (collect && result_fact_type == "List") ||
+            (!collect && result_fact_type == "Number" &&
+             !session.has_type_declaration(result_fact_type));
+        if (builtin_aggregate_carrier) {
+            // Built-in aggregate carrier (List / Number) typed at compile time.
             item.result_fact->type = result_fact_type;
             session.add_fact_impl(item.result_fact, StatefulSession::FactOrigin::Aggregate);
         } else {
-            session.add_fact(item.result_fact);
+            session.add_rhs_fact(item.result_fact);
         }
     } else {
         session.update_fact(item.result_fact, modifier);
@@ -466,6 +449,7 @@ UnnestNode::UnnestNode(
 }
 
 void UnnestNode::left_activate(StatefulSession& session, Token const& token) {
+    if (session.maybe_stage_left_for_segment(*this, token)) return;
     auto& mem = session.net_mem().unnest[mem_slot];
 
     if (token.type == PropagationType::RETRACT) {
@@ -535,6 +519,7 @@ EvalNode::EvalNode(rulesforge::ParsedEval eval, LhsBindingLayout const& bindings
 }
 
 void EvalNode::left_activate(StatefulSession& session, Token const& token) {
+    if (session.maybe_stage_left_for_segment(*this, token)) return;
     auto const* wme = token.wme;
     auto& mem = session.net_mem().eval[mem_slot];
     if (token.type == PropagationType::RETRACT) {

@@ -359,6 +359,13 @@ struct NetworkMemory {
 
   // --- HashedJoinNode state ---
   struct HashedJoinMem {
+    // Fast native-key Int64 equijoin index (zero heap nodes / zero ConstraintValue copies).
+    rulesforge::FlatHashMap<int64_t, rulesforge::SmallPtrList<TokenWME const *>> left_i64;
+    rulesforge::FlatHashMap<int64_t, rulesforge::SmallPtrList<Fact *>> right_i64;
+    rulesforge::FlatHashMap<TokenWME const *, int64_t> left_i64_keys;
+    rulesforge::FlatHashMap<int64_t, int64_t> right_i64_keys;
+
+    // General ConstraintValue fallback index (String / Double / Enum / composite keys).
     std::unordered_map<ConstraintValue, std::vector<TokenWME const *>, ConstraintValueHasher,
                        ConstraintValueEquals>
         left;
@@ -371,9 +378,6 @@ struct NetworkMemory {
     std::unordered_map<TokenWME const *, ConstraintValue> left_keys;
     std::unordered_map<int64_t, ConstraintValue> right_keys;
     std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> left_to_children;
-    // Deferred evaluation pending queue
-    std::vector<Fact *> pending_facts;
-    bool dirty = false;
   };
 
   // --- CrossProductJoinNode state ---
@@ -381,9 +385,6 @@ struct NetworkMemory {
     rulesforge::FlatHashMap<TokenWME const *, TokenWME const *> left;
     rulesforge::FlatHashMap<int64_t, Fact *> right;
     std::unordered_map<TokenWME const *, std::vector<TokenWME const *>> left_to_children;
-    // Deferred evaluation pending queue
-    std::vector<Fact *> pending_facts;
-    bool dirty = false;
   };
 
   // --- BetaConditionNode (Not/Exists) state ---
@@ -412,9 +413,6 @@ struct NetworkMemory {
     std::unordered_map<int64_t, ConstraintValue> right_keys;
     std::vector<TokenWME const *> left_unindexed;
     std::vector<Fact *> right_unindexed;
-    // Deferred evaluation pending queue
-    std::vector<Fact *> pending_facts;
-    bool dirty = false;
   };
 
   // --- AccumulateNode state ---
@@ -435,9 +433,6 @@ struct NetworkMemory {
     };
     std::unordered_map<TokenWME const *, LeftMemoryItem> left;
     std::unordered_map<int64_t, Fact *> right;
-    // Deferred evaluation pending queue
-    std::vector<Fact *> pending_facts;
-    bool dirty = false;
 
     AccumulateMem() = default;
     AccumulateMem(AccumulateMem &&) noexcept = default;
@@ -456,8 +451,6 @@ struct NetworkMemory {
     rulesforge::FlatHashMap<TokenWME const *, size_t> memory;
     // Direct single-pattern AlphaExit -> TerminalNode bypass (keyed by fact->id, O(1) retract).
     rulesforge::FlatHashMap<int64_t, DirectEntry> direct_memory;
-    std::vector<Fact *> pending_facts;
-    bool dirty = false;
   };
 
   // --- QueryTerminalNode state ---

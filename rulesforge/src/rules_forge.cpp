@@ -4,6 +4,7 @@
 // Include C string handling
 #include <core/fmt.h>
 #include <climits>
+#include <filesystem>
 #include <iterator>
 #include <cstdint>
 #include <cstdlib>
@@ -166,6 +167,7 @@ static ruleforge_status_t insert_data_bind_fact(StatefulSession &session, char c
   auto const kb = session.get_knowledge_base();
   DataBind *codec = kb ? kb->find_data_bind_codec(fact_type) : nullptr;
   if (!populate_fact_from_data_bind_value(*fact, value, codec, fact_type)) {
+    session.fact_store().release_fact(fact);
     set_error("Failed to convert DataBind result to fact");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
@@ -174,17 +176,6 @@ static ruleforge_status_t insert_data_bind_fact(StatefulSession &session, char c
     *out_fact = reinterpret_cast<ruleforge_fact_t>(fact);
   }
   return RULES_FORGE_OK;
-}
-
-static ruleforge_status_t insert_data_bind_object(StatefulSession &session,
-                                                  DataBindObject const *object,
-                                                  ruleforge_fact_t *out_fact) {
-  if (!object) {
-    set_error("DataBindObject is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return insert_data_bind_fact(session, data_bind_object_type_name(object),
-                               data_bind_object_value(object), out_fact);
 }
 
 static ruleforge_status_t insert_data_bind_fact_list(StatefulSession &session,
@@ -267,27 +258,20 @@ static ruleforge_status_t insert_data_bind_fact_list(StatefulSession &session,
   return RULES_FORGE_OK;
 }
 
-static DataBindHandle create_data_bind_or_set_error(char const *schema_path) {
-  if (!schema_path) {
-    set_error("Schema path is NULL");
-    return {};
-  }
-  DataBind *raw_codec = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_create(schema_path, &raw_codec, &error);
-  if (status != DATA_BIND_OK || !raw_codec) {
-    if (raw_codec) {
-      data_bind_free(raw_codec);
-    }
-    set_error_fmt("DataBind schema load failed: ", data_bind_error_detail(status, error));
-    return {};
-  }
-  return DataBindHandle(raw_codec, DataBindHandleDeleter{});
-}
-
 struct KnowledgeBaseWrapper {
   std::shared_ptr<KnowledgeBase> kb;
+  std::vector<cmeta_data_desc const *> external_cmeta_types;
+  std::vector<CmetaFunctionDescriptor> cmeta_functions;
 };
+
+static void replay_cmeta_functions(KnowledgeBase &kb,
+                                   std::vector<CmetaFunctionDescriptor> const &fns) {
+  for (auto const &fn : fns) {
+    kb.register_cmeta_function(fn.desc, fn.invoke, fn.user_data);
+  }
+}
+
+thread_local CmetaValueMaterializer g_tls_cmeta_materializer;
 
 } // namespace
 
@@ -307,13 +291,14 @@ ruleforge_status_t ruleforge_init() {
 }
 
 ruleforge_status_t ruleforge_cleanup() {
+  g_tls_cmeta_materializer.clear();
   last_error[0] = '\0';
   return RULES_FORGE_OK;
 }
 
 const char *ruleforge_get_last_error_message() { return last_error; }
 
-const char *ruleforge_get_version() { return RULEFORGE_VERSION_STRING; }
+const char *ruleforge_get_version() { return RULESFORGE_VERSION_STRING; }
 
 ruleforge_status_t ruleforge_kb_create(ruleforge_knowledge_base_t *out_kb) {
   if (!out_kb) {
@@ -332,12 +317,126 @@ ruleforge_status_t ruleforge_kb_create(ruleforge_knowledge_base_t *out_kb) {
   }
 }
 
-ruleforge_status_t ruleforge_kb_load_drl(ruleforge_knowledge_base_t kb, const char *drl_source) {
+ruleforge_status_t ruleforge_kb_register_cmeta_type(ruleforge_knowledge_base_t kb,
+                                                    const cmeta_data_desc *desc,
+                                                    uint32_t *out_type_id) {
+  if (out_type_id) *out_type_id = 0;
+  if (!kb || !desc) {
+    set_error("Knowledge Base or CMeta descriptor is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  try {
+    auto *kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper *>(kb);
+    if (!kb_wrapper->kb) {
+      set_error("Knowledge Base is not initialized");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    size_t const before = kb_wrapper->kb->type_catalog().external_cmeta_descs().size();
+    uint32_t const type_id = kb_wrapper->kb->register_cmeta_type(desc);
+    if (kb_wrapper->kb->type_catalog().external_cmeta_descs().size() > before) {
+      kb_wrapper->external_cmeta_types.push_back(desc);
+    }
+    if (out_type_id) *out_type_id = type_id;
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (std::invalid_argument const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to register CMeta type: ", e.what());
+    return RULES_FORGE_ERROR_GENERIC;
+  }
+}
+
+ruleforge_status_t ruleforge_kb_find_type_id(ruleforge_knowledge_base_t kb,
+                                             const char *type_name,
+                                             uint32_t *out_type_id) {
+  if (out_type_id) *out_type_id = 0;
+  if (!kb || !type_name || !out_type_id) {
+    set_error("Knowledge Base, type name, or output type_id pointer is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  auto const *kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper const *>(kb);
+  if (!kb_wrapper->kb) {
+    set_error("Knowledge Base is not initialized");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  auto const *td = kb_wrapper->kb->type_catalog().find_by_name(type_name);
+  if (!td) {
+    set_error_fmt("Unknown type in Knowledge Base: ", type_name);
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  *out_type_id = td->type_id;
+  last_error[0] = '\0';
+  return RULES_FORGE_OK;
+}
+
+ruleforge_status_t ruleforge_kb_get_type_desc(ruleforge_knowledge_base_t kb,
+                                              uint32_t type_id,
+                                              const cmeta_data_desc **out_desc) {
+  if (out_desc) *out_desc = nullptr;
+  if (!kb || !out_desc || type_id == 0) {
+    set_error("Knowledge Base, type_id, or output descriptor pointer is invalid");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  auto const *kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper const *>(kb);
+  if (!kb_wrapper->kb) {
+    set_error("Knowledge Base is not initialized");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  auto const *td = kb_wrapper->kb->type_catalog().find_by_id(type_id);
+  if (!td || !td->cmeta_desc) {
+    set_error("Type ID not found in Knowledge Base");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  *out_desc = td->cmeta_desc;
+  last_error[0] = '\0';
+  return RULES_FORGE_OK;
+}
+
+ruleforge_status_t ruleforge_kb_register_cmeta_function(
+    ruleforge_knowledge_base_t kb, const cmeta_function_desc *fn,
+    ruleforge_cmeta_function_invoke_fn invoke, void *user_data) {
+  if (!kb || !fn || !invoke) {
+    set_error("Knowledge Base, function descriptor, or invoker is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  try {
+    auto *kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper *>(kb);
+    if (!kb_wrapper->kb) {
+      set_error("Knowledge Base is not initialized");
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    }
+    kb_wrapper->kb->register_cmeta_function(fn, invoke, user_data);
+    bool updated = false;
+    for (auto &existing : kb_wrapper->cmeta_functions) {
+      if (existing.name == fn->name) {
+        existing = CmetaFunctionDescriptor{fn->name, fn, invoke, user_data};
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      kb_wrapper->cmeta_functions.push_back(
+          CmetaFunctionDescriptor{fn->name, fn, invoke, user_data});
+    }
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (std::invalid_argument const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to register CMeta function: ", e.what());
+    return RULES_FORGE_ERROR_GENERIC;
+  }
+}
+
+ruleforge_status_t ruleforge_kb_load_rfl(ruleforge_knowledge_base_t kb, const char *rfl_source) {
   if (!kb) {
     set_error("Knowledge Base handle is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  if (!drl_source) {
+  if (!rfl_source) {
     set_error("RFL source is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
@@ -345,7 +444,8 @@ ruleforge_status_t ruleforge_kb_load_drl(ruleforge_knowledge_base_t kb, const ch
     ParsingResult result;
     auto kb_wrapper = reinterpret_cast<KnowledgeBaseWrapper *>(kb);
 
-    auto compiled_kb = build_knowledge_base(drl_source, result, "C_API_Source");
+    auto compiled_kb = build_knowledge_base(
+        rfl_source, result, "C_API_Source", true, {}, kb_wrapper->external_cmeta_types);
 
     if (!result.success || !compiled_kb) {
       std::string error_msg = "RFL compilation failed: ";
@@ -359,6 +459,7 @@ ruleforge_status_t ruleforge_kb_load_drl(ruleforge_knowledge_base_t kb, const ch
       return RULES_FORGE_ERROR_COMPILATION_FAILED;
     }
 
+    replay_cmeta_functions(*compiled_kb, kb_wrapper->cmeta_functions);
     kb_wrapper->kb = std::move(compiled_kb);
 
     last_error[0] = '\0';
@@ -369,7 +470,7 @@ ruleforge_status_t ruleforge_kb_load_drl(ruleforge_knowledge_base_t kb, const ch
   }
 }
 
-ruleforge_status_t ruleforge_kb_load_drl_files(ruleforge_knowledge_base_t kb,
+ruleforge_status_t ruleforge_kb_load_rfl_files(ruleforge_knowledge_base_t kb,
                                                const char **file_paths, int file_count,
                                                const char **base_dirs, int base_dir_count) {
   if (!kb || !file_paths || file_count <= 0) {
@@ -391,16 +492,13 @@ ruleforge_status_t ruleforge_kb_load_drl_files(ruleforge_knowledge_base_t kb,
         dirs.emplace_back(base_dirs[i]);
       }
     }
+    if (files.size() == 1 && dirs.empty()) {
+      dirs.push_back(std::filesystem::path(files[0]).parent_path().string());
+    }
 
     ParsingResult result;
-    std::shared_ptr<KnowledgeBase> compiled_kb;
-    if (files.size() == 1 && dirs.empty()) {
-      compiled_kb = build_knowledge_base(result, files[0]);
-    } else if (files.size() == 1) {
-      compiled_kb = build_knowledge_base(files[0], dirs, result);
-    } else {
-      compiled_kb = build_knowledge_base(files, dirs, result);
-    }
+    auto compiled_kb =
+        build_knowledge_base(files, dirs, result, kb_wrapper->external_cmeta_types);
 
     if (!result.success || !compiled_kb) {
       std::string error_msg = "RFL compilation failed: ";
@@ -414,6 +512,7 @@ ruleforge_status_t ruleforge_kb_load_drl_files(ruleforge_knowledge_base_t kb,
       return RULES_FORGE_ERROR_COMPILATION_FAILED;
     }
 
+    replay_cmeta_functions(*compiled_kb, kb_wrapper->cmeta_functions);
     kb_wrapper->kb = std::move(compiled_kb);
 
     last_error[0] = '\0';
@@ -533,6 +632,9 @@ static ruleforge_status_t program_boundary(F &&body, ruleforge_status_t failure)
   } catch (std::bad_alloc const &) {
     set_error("Program allocation failed");
     return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
   } catch (std::length_error const &e) {
     set_error(e.what());
     return RULES_FORGE_ERROR_RESOURCE_LIMIT;
@@ -654,11 +756,6 @@ struct ruleforge_data_bind_stream_handle_s {
   bool finished = false;
 };
 
-struct ruleforge_data_bind_object_handle_s {
-  DataBindHandle codec;
-  DataBindObjectHandle object;
-};
-
 namespace {
 
 static data_bind_stream_t *create_configured_data_bind_stream(
@@ -677,81 +774,6 @@ static data_bind_stream_t *create_configured_data_bind_stream(
   data_bind_stream_t *stream = nullptr;
   DataBindStatus const status = data_bind_stream_create(codec, &config, &stream, error);
   return status == DATA_BIND_OK ? stream : nullptr;
-}
-
-static ruleforge_status_t map_data_bind_object_error(char const *operation, DataBindStatus status,
-                                                     DataBindError const &error) {
-  set_error_fmt(operation, data_bind_error_detail(status, error));
-  if (status == DATA_BIND_ERR_OOM) {
-    return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
-  }
-  if (status == DATA_BIND_ERR_IO || status == DATA_BIND_ERR_RUNTIME) {
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-  return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-}
-
-static ruleforge_status_t publish_data_bind_object(DataBindHandle codec,
-                                                   DataBindObjectHandle object,
-                                                   ruleforge_data_bind_object_t *out_object) {
-  if (!codec || !object || !out_object) {
-    set_error("DataBind codec, object, or output handle is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto handle = std::make_unique<ruleforge_data_bind_object_handle_s>();
-    handle->codec = std::move(codec);
-    handle->object = std::move(object);
-    *out_object = handle.release();
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (std::bad_alloc const &) {
-    set_error("Failed to allocate DataBindObject handle");
-    return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
-  }
-}
-
-static ruleforge_status_t serialize_data_bind_object(ruleforge_data_bind_object_t object,
-                                                     char **out_text, size_t *out_len,
-                                                     DataBindFormat format) {
-  if (out_text) {
-    *out_text = nullptr;
-  }
-  if (out_len) {
-    *out_len = 0;
-  }
-  auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!handle || !handle->codec || !handle->object || !out_text) {
-    set_error("DataBind codec, object, or serialized output pointer is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status =
-      data_bind_object_serialize_text(handle->codec.get(), handle->object.get(), format,
-                                      out_text, out_len, &error);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error("DataBind text object serialization failed: ", status, error);
-  }
-  last_error[0] = '\0';
-  return RULES_FORGE_OK;
-}
-
-static ruleforge_status_t write_data_bind_object(ruleforge_data_bind_object_t object,
-                                                 ruleforge_write_fn write, void *user,
-                                                 DataBindFormat format) {
-  auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!handle || !handle->codec || !handle->object || !write) {
-    set_error("DataBind codec, object, or byte sink is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  DataBindStatus status = data_bind_object_write_text(
-      handle->codec.get(), handle->object.get(), format, write, user, &error);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error("DataBind text object write failed: ", status, error);
-  }
-  last_error[0] = '\0';
-  return RULES_FORGE_OK;
 }
 
 static ruleforge_status_t
@@ -850,14 +872,23 @@ publish_continuous_result(std::unique_ptr<ruleforge_continuous_result_handle_s> 
     set_error("Output continuous result pointer is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  for (auto &output : result.outputs) {
+  handle->result = std::move(result);
+  handle->output_facts.clear();
+  handle->output_facts.reserve(handle->result.outputs.size());
+  for (auto &output : handle->result.outputs) {
     Fact fact;
     fact.id = output.fact_id;
-    fact.type = std::move(output.fact_type);
-    fact.fields = std::move(output.fields);
+    fact.type = output.fact_type;
+    fact.fields = output.fields;
+    if (output.type_desc && !output.native_payload.empty()) {
+      fact.type_id = output.type_desc->type_id;
+      fact.type_desc = output.type_desc;
+      fact.native_payload = output.native_payload.data();
+      fact.native_payload_size = output.native_payload.size();
+      fact.flags = FACT_FLAG_NATIVE_BACKED;
+    }
     handle->output_facts.push_back(std::move(fact));
   }
-  handle->result = std::move(result);
   *out_result = handle.release();
   last_error[0] = '\0';
   return RULES_FORGE_OK;
@@ -1096,190 +1127,7 @@ static bool map_stream_format(ruleforge_data_format_t format, DataBindFormat *ou
   return *out_format != DATA_BIND_FORMAT_NONE && *out_format != DATA_BIND_FORMAT_BINARY;
 }
 
-static void *copy_to_owned_buffer(void const *src, size_t len, bool nul_terminate) {
-  if (nul_terminate && len == SIZE_MAX) {
-    return nullptr;
-  }
-  size_t const alloc_size = nul_terminate ? (len + 1) : (len == 0 ? 1 : len);
-  auto *dst = static_cast<uint8_t *>(std::malloc(alloc_size));
-  if (!dst) {
-    return nullptr;
-  }
-  if (len != 0) {
-    std::memcpy(dst, src, len);
-  }
-  if (nul_terminate) {
-    dst[len] = '\0';
-  }
-  return dst;
-}
-
 } // namespace
-
-ruleforge_status_t ruleforge_data_bind_object_parse(char const *schema_path, char const *fact_type,
-                                                    ruleforge_data_format_t format,
-                                                    void const *data, size_t len, size_t row,
-                                                    ruleforge_data_bind_object_t *out_object) {
-  if (out_object) {
-    *out_object = nullptr;
-  }
-  if (!schema_path || !fact_type || !data || !out_object) {
-    set_error("Schema path, fact type, input payload, or output object is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  if (format != RULES_FORGE_FORMAT_CSV && row != 0) {
-    set_error("Row index is only supported for CSV format");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  auto db_format = map_data_bind_format(format);
-  if (db_format == DATA_BIND_FORMAT_NONE) {
-    set_error("Unsupported DataBind format");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  if (db_format == DATA_BIND_FORMAT_BINARY && len == 0) {
-    set_error("Binary input length must be positive");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  auto codec = create_data_bind_or_set_error(schema_path);
-  if (!codec) {
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindObjectOptions options = DATA_BIND_OBJECT_OPTIONS_INIT;
-  options.csv_row = row;
-  DataBindObject *raw_object = nullptr;
-  DataBindError error = DATA_BIND_ERROR_INIT;
-  auto status = data_bind_object_from(codec.get(), fact_type, db_format, data, len, &options,
-                                      &raw_object, &error);
-  DataBindObjectHandle object(raw_object);
-  if (status != DATA_BIND_OK) {
-    return map_data_bind_object_error("DataBind object parse failed: ", status, error);
-  }
-  return publish_data_bind_object(std::move(codec), std::move(object), out_object);
-}
-
-ruleforge_status_t ruleforge_data_bind_object_clone(ruleforge_data_bind_object_t object,
-                                                    ruleforge_data_bind_object_t *out_object) {
-  if (out_object) {
-    *out_object = nullptr;
-  }
-  auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!handle || !handle->codec || !handle->object || !out_object) {
-    set_error("DataBind codec, object, or clone output pointer is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  DataBindObject *raw_copy = nullptr;
-  DataBindStatus status = data_bind_object_clone(handle->object.get(), &raw_copy);
-  DataBindObjectHandle copy(raw_copy);
-  if (status != DATA_BIND_OK) {
-    if (status == DATA_BIND_ERR_OOM) {
-      set_error("Failed to allocate DataBindObject clone");
-      return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
-    }
-    set_error("Failed to clone DataBindObject");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return publish_data_bind_object(handle->codec, std::move(copy), out_object);
-}
-
-char const *ruleforge_data_bind_object_get_type_name(ruleforge_data_bind_object_t object) {
-  auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!handle || !handle->object) {
-    set_error("DataBindObject handle is NULL");
-    return nullptr;
-  }
-  char const *type_name = data_bind_object_type_name(handle->object.get());
-  if (!type_name) {
-    set_error("DataBindObject type name is unavailable");
-    return nullptr;
-  }
-  last_error[0] = '\0';
-  return type_name;
-}
-
-ruleforge_status_t ruleforge_data_bind_object_serialize(ruleforge_data_bind_object_t object,
-                                                        ruleforge_data_format_t format,
-                                                        void **out_data, size_t *out_len) {
-  if (out_data) {
-    *out_data = nullptr;
-  }
-  if (out_len) {
-    *out_len = 0;
-  }
-  if (format == RULES_FORGE_FORMAT_BINARY) {
-    auto *handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-    if (!handle || !handle->codec || !handle->object || !out_data || !out_len) {
-      set_error("DataBind codec, object, or binary output is invalid");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    uint8_t *raw_binary = nullptr;
-    size_t binary_len = 0;
-    DataBindError error = DATA_BIND_ERROR_INIT;
-    DataBindStatus status = data_bind_object_serialize_bin(
-        handle->codec.get(), handle->object.get(), &raw_binary, &binary_len, &error);
-    if (status != DATA_BIND_OK) {
-      return map_data_bind_object_error("DataBind binary object serialization failed: ", status,
-                                        error);
-    }
-    void *owned = copy_to_owned_buffer(raw_binary, binary_len, false);
-    data_bind_binary_free(raw_binary);
-    if (!owned) {
-      set_error("Failed to allocate serialized binary buffer");
-      return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
-    }
-    *out_data = owned;
-    *out_len = binary_len;
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  }
-
-  DataBindFormat db_format;
-  if (!map_stream_format(format, &db_format)) {
-    set_error("Unsupported DataBind format");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-
-  char *raw_text = nullptr;
-  size_t text_len = 0;
-  auto status = serialize_data_bind_object(object, &raw_text, &text_len, db_format);
-  if (status != RULES_FORGE_OK) {
-    return status;
-  }
-  void *owned = copy_to_owned_buffer(raw_text, text_len, true);
-  data_bind_serialized_free(raw_text);
-  if (!owned) {
-    set_error("Failed to allocate serialized text buffer");
-    return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
-  }
-  *out_data = owned;
-  if (out_len) {
-    *out_len = text_len;
-  }
-  last_error[0] = '\0';
-  return RULES_FORGE_OK;
-}
-
-ruleforge_status_t ruleforge_data_bind_object_write(ruleforge_data_bind_object_t object,
-                                                    ruleforge_data_format_t format,
-                                                    ruleforge_write_fn write, void *user) {
-  DataBindFormat db_format;
-  if (!map_stream_format(format, &db_format)) {
-    set_error("Unsupported DataBind writer format");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  return write_data_bind_object(object, write, user, db_format);
-}
-
-void ruleforge_data_bind_buffer_free(void *data) { std::free(data); }
-
-ruleforge_status_t ruleforge_data_bind_object_destroy(ruleforge_data_bind_object_t object) {
-  if (!object) {
-    set_error("DataBindObject handle is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  delete reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  last_error[0] = '\0';
-  return RULES_FORGE_OK;
-}
 
 ruleforge_status_t ruleforge_session_create(ruleforge_knowledge_base_t kb,
                                             ruleforge_stateful_session_t *out_session) {
@@ -1414,6 +1262,9 @@ static ruleforge_status_t create_continuous_session(ruleforge_knowledge_base_t k
     *out_session = reinterpret_cast<ruleforge_continuous_session_t>(wrapper.release());
     last_error[0] = '\0';
     return RULES_FORGE_OK;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
   } catch (std::length_error const &e) {
     return map_continuous_exception(e);
   } catch (std::logic_error const &e) {
@@ -1486,42 +1337,43 @@ ruleforge_status_t ruleforge_continuous_validate_route(ruleforge_continuous_sess
       RULES_FORGE_ERROR_INVALID_ARGUMENT);
 }
 
-ruleforge_status_t ruleforge_continuous_push_data_bind_object(
-    ruleforge_continuous_session_t session, ruleforge_data_bind_object_t object,
-    char const *event_id, char const *entry_point, int64_t event_time_ms,
+ruleforge_status_t ruleforge_continuous_push_cmeta(
+    ruleforge_continuous_session_t session, uint32_t type_id,
+    const void *native_data, size_t size, char const *event_id,
+    char const *entry_point, int64_t event_time_ms,
     ruleforge_continuous_result_t *out_result) {
   if (out_result) {
     *out_result = nullptr;
   }
   auto *wrapper = reinterpret_cast<ContinuousSessionWrapper *>(session);
-  auto *object_handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!wrapper || !wrapper->session || !object_handle || !object_handle->object || !event_id ||
+  if (!wrapper || !wrapper->session || type_id == 0 || !native_data || !event_id ||
       !entry_point || !out_result) {
-    set_error("Continuous session, DataBindObject, event metadata, or output result is invalid");
+    set_error("Continuous session, native event payload, or output result is invalid");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   if (!admit_program_session(wrapper)) {
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  char const *fact_type = data_bind_object_type_name(object_handle->object.get());
-  DataBindValue const *value = data_bind_object_value(object_handle->object.get());
-  if (!fact_type || !value) {
-    set_error("DataBindObject type name or value is unavailable");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  try {
+    auto result_handle = prepare_continuous_result(*wrapper);
+    return publish_continuous_result(
+        std::move(result_handle),
+        wrapper->session->push_cmeta(type_id, native_data, size, event_id, entry_point,
+                                     event_time_ms),
+        out_result);
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
+  } catch (std::exception const &e) {
+    return map_continuous_exception(e);
   }
-  auto type_status = require_schema_imported_fact_type(*wrapper->kb, fact_type);
-  if (type_status != RULES_FORGE_OK) {
-    return type_status;
-  }
-  return push_continuous_bound_object(wrapper, object_handle->object.get(), event_id, entry_point,
-                                      event_time_ms, out_result);
 }
 
-ruleforge_status_t ruleforge_continuous_push(ruleforge_continuous_session_t session,
-                                             char const *fact_type, ruleforge_data_format_t format,
-                                             void const *data, size_t len, char const *event_id,
-                                             char const *entry_point, int64_t event_time_ms,
-                                             ruleforge_continuous_result_t *out_result) {
+ruleforge_status_t ruleforge_continuous_push_encoded(
+    ruleforge_continuous_session_t session, char const *fact_type,
+    ruleforge_data_format_t format, void const *data, size_t len, char const *event_id,
+    char const *entry_point, int64_t event_time_ms,
+    ruleforge_continuous_result_t *out_result) {
   if (out_result) {
     *out_result = nullptr;
   }
@@ -1563,7 +1415,7 @@ ruleforge_status_t ruleforge_continuous_push(ruleforge_continuous_session_t sess
                                       out_result);
 }
 
-ruleforge_status_t ruleforge_continuous_push_batch(
+ruleforge_status_t ruleforge_continuous_push_encoded_batch(
     ruleforge_continuous_session_t session, char const *fact_type, ruleforge_data_format_t format,
     void const *data, size_t len, char const *path, char const *event_id_field,
     char const *event_time_field, char const *entry_point,
@@ -2212,42 +2064,140 @@ ruleforge_status_t ruleforge_data_bind_stream_destroy(ruleforge_data_bind_stream
   return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_session_add_data_bind_object(ruleforge_stateful_session_t session,
-                                                          ruleforge_data_bind_object_t object,
-                                                          ruleforge_fact_t *out_fact) {
-  if (out_fact) {
-    *out_fact = nullptr;
-  }
-  auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-  if (!admit_program_session(session_wrapper))
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  auto *object_handle = reinterpret_cast<ruleforge_data_bind_object_handle_s *>(object);
-  if (!session_wrapper || !session_wrapper->session || !object_handle || !object_handle->object) {
-    set_error("Session or DataBindObject handle is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  char const *fact_type = data_bind_object_type_name(object_handle->object.get());
-  DataBindValue const *value = data_bind_object_value(object_handle->object.get());
-  if (!fact_type || !value) {
-    set_error("DataBindObject type name or value is unavailable");
+ruleforge_status_t ruleforge_session_set_max_memory_bytes(
+    ruleforge_stateful_session_t session, size_t max_bytes) {
+  if (!session) {
+    set_error("Session handle is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   try {
-    auto type_status = require_schema_imported_fact_type(*session_wrapper->session, fact_type);
-    if (type_status != RULES_FORGE_OK) {
-      return type_status;
+    auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
+    if (!admit_program_session(session_wrapper))
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    session_wrapper->session->set_max_memory_bytes(max_bytes);
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to set max memory bytes: ", e.what());
+    return RULES_FORGE_ERROR_GENERIC;
+  }
+}
+
+ruleforge_status_t ruleforge_session_insert_cmeta(
+    ruleforge_stateful_session_t session, uint32_t type_id,
+    const void *native_data, size_t size, ruleforge_fact_t *out_fact) {
+  if (out_fact) *out_fact = nullptr;
+  auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
+  if (!session_wrapper || !session_wrapper->session || type_id == 0 || !native_data) {
+    set_error("Session, type_id, or native_data is invalid");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (!admit_program_session(session_wrapper))
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  try {
+    Fact *fact = session_wrapper->session->insert_cmeta(type_id, native_data, size);
+    if (out_fact) *out_fact = reinterpret_cast<ruleforge_fact_t>(fact);
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
+  } catch (SessionInconsistentException const &e) {
+    return map_session_inconsistent(e);
+  } catch (std::invalid_argument const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  } catch (std::bad_alloc const &) {
+    set_error("Native fact allocation failed");
+    return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to insert CMeta fact: ", e.what());
+    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
+  }
+}
+
+ruleforge_status_t ruleforge_session_insert_cmeta_batch(
+    ruleforge_stateful_session_t session, uint32_t type_id,
+    const void *native_array, size_t element_size, size_t count,
+    ruleforge_fact_t *out_facts) {
+  auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
+  if (!session_wrapper || !session_wrapper->session || type_id == 0 ||
+      (count > 0 && !native_array)) {
+    set_error("Session, type_id, or native_array is invalid");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (!admit_program_session(session_wrapper))
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  try {
+    auto facts = session_wrapper->session->insert_cmeta_batch(
+        type_id, native_array, element_size, count);
+    if (out_facts) {
+      for (size_t i = 0; i < facts.size(); ++i) {
+        out_facts[i] = reinterpret_cast<ruleforge_fact_t>(facts[i]);
+      }
     }
-    auto status =
-        insert_data_bind_object(*session_wrapper->session, object_handle->object.get(), out_fact);
-    if (status == RULES_FORGE_OK) {
-      last_error[0] = '\0';
-    }
-    return status;
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
+  } catch (SessionInconsistentException const &e) {
+    return map_session_inconsistent(e);
+  } catch (std::invalid_argument const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  } catch (std::bad_alloc const &) {
+    set_error("Native fact batch allocation failed");
+    return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to insert CMeta fact batch: ", e.what());
+    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
+  }
+}
+
+ruleforge_status_t ruleforge_session_update_cmeta(
+    ruleforge_stateful_session_t session, ruleforge_fact_t fact,
+    const void *native_data, size_t size) {
+  auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
+  if (!session_wrapper || !session_wrapper->session || !fact || !native_data) {
+    set_error("Session, fact, or native_data is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (!admit_program_session(session_wrapper))
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  try {
+    session_wrapper->session->update_cmeta(reinterpret_cast<Fact *>(fact), native_data, size);
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (SessionInconsistentException const &e) {
+    return map_session_inconsistent(e);
+  } catch (std::invalid_argument const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to update CMeta fact: ", e.what());
+    return RULES_FORGE_ERROR_GENERIC;
+  }
+}
+
+ruleforge_status_t ruleforge_session_retract(
+    ruleforge_stateful_session_t session, ruleforge_fact_t fact) {
+  auto *session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
+  if (!session_wrapper || !session_wrapper->session || !fact) {
+    set_error("Session or fact handle is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  if (!admit_program_session(session_wrapper))
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  try {
+    session_wrapper->session->retract_fact(reinterpret_cast<Fact *>(fact));
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
   } catch (SessionInconsistentException const &e) {
     return map_session_inconsistent(e);
   } catch (std::exception const &e) {
-    set_error_fmt("Failed to add DataBindObject fact: ", e.what());
-    return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
+    set_error_fmt("Failed to retract fact: ", e.what());
+    return RULES_FORGE_ERROR_GENERIC;
   }
 }
 
@@ -2302,12 +2252,12 @@ static ruleforge_status_t publish_single_fact_array(ruleforge_fact_t fact,
   return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t session,
-                                               const char *fact_type,
-                                               ruleforge_data_format_t format, const void *data,
-                                               size_t len, const char *path, int select_all,
-                                               ruleforge_fact_t **out_facts,
-                                               int *out_loaded_count) {
+ruleforge_status_t ruleforge_session_insert_encoded(ruleforge_stateful_session_t session,
+                                                    const char *fact_type,
+                                                    ruleforge_data_format_t format, const void *data,
+                                                    size_t len, const char *path, int select_all,
+                                                    ruleforge_fact_t **out_facts,
+                                                    int *out_loaded_count) {
   if (out_facts) {
     *out_facts = nullptr;
   }
@@ -2352,7 +2302,7 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
         return RULES_FORGE_ERROR_INVALID_ARGUMENT;
       }
       ruleforge_fact_t inserted = nullptr;
-      auto status = insert_data_bind_object(*session_wrapper->session, object.get(), &inserted);
+      auto status = insert_data_bind_fact(*session_wrapper->session, fact_type, data_bind_object_value(object.get()), &inserted);
       if (status != RULES_FORGE_OK)
         return status;
       status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
@@ -2372,7 +2322,7 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
           return RULES_FORGE_ERROR_INVALID_ARGUMENT;
         }
         ruleforge_fact_t inserted = nullptr;
-        auto status = insert_data_bind_object(*session_wrapper->session, object.get(), &inserted);
+        auto status = insert_data_bind_fact(*session_wrapper->session, fact_type, data_bind_object_value(object.get()), &inserted);
         if (status != RULES_FORGE_OK)
           return status;
         status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
@@ -2425,7 +2375,7 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
           return RULES_FORGE_ERROR_INVALID_ARGUMENT;
         }
         ruleforge_fact_t inserted = nullptr;
-        auto status = insert_data_bind_object(*session_wrapper->session, object.get(), &inserted);
+        auto status = insert_data_bind_fact(*session_wrapper->session, fact_type, data_bind_object_value(object.get()), &inserted);
         if (status != RULES_FORGE_OK)
           return status;
         status = publish_single_fact_array(inserted, out_facts, out_loaded_count);
@@ -2509,6 +2459,9 @@ ruleforge_status_t ruleforge_session_add_facts(ruleforge_stateful_session_t sess
     }
     set_error("Unsupported DataBind format");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
   } catch (SessionInconsistentException const &e) {
     return map_session_inconsistent(e);
   } catch (std::exception const &e) {
@@ -2543,6 +2496,9 @@ ruleforge_status_t ruleforge_session_fire_all_rules(ruleforge_stateful_session_t
   } catch (std::bad_alloc const &) {
     set_error("Script execution allocation failed");
     return RULES_FORGE_ERROR_MEMORY_ALLOCATION;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
   } catch (std::length_error const &e) {
     set_error(e.what());
     return RULES_FORGE_ERROR_RESOURCE_LIMIT;
@@ -2681,44 +2637,6 @@ ruleforge_status_t ruleforge_session_destroy(ruleforge_stateful_session_t sessio
   }
 }
 
-ruleforge_status_t ruleforge_session_set_validation_mode(ruleforge_stateful_session_t session,
-                                                         ruleforge_validation_mode_t mode) {
-  if (!session) {
-    set_error("Session handle is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-
-  ValidationMode cpp_mode = ValidationMode::None;
-  switch (mode) {
-  case RULES_FORGE_VALIDATION_NONE:
-    cpp_mode = ValidationMode::None;
-    break;
-  case RULES_FORGE_VALIDATION_WARN:
-    cpp_mode = ValidationMode::Warn;
-    break;
-  case RULES_FORGE_VALIDATION_STRICT:
-    cpp_mode = ValidationMode::Strict;
-    break;
-  default:
-    set_error("Validation mode is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-
-  try {
-    auto session_wrapper = reinterpret_cast<StatefulSessionWrapper *>(session);
-    if (!admit_program_session(session_wrapper))
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    session_wrapper->session->set_validation_mode(cpp_mode);
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (SessionInconsistentException const &e) {
-    return map_session_inconsistent(e);
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to set validation mode: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
 // Query result functions
 static ruleforge_query_value_t query_value_handle(ConstraintValue const& value) {
   return reinterpret_cast<ruleforge_query_value_t>(&value);
@@ -2763,97 +2681,50 @@ ruleforge_status_t ruleforge_query_result_get_cell(ruleforge_query_result_t resu
   return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_query_value_read(ruleforge_query_value_t value,
-                                               ruleforge_query_value_view_t *out_view) {
-  if (!value || !out_view) {
-    set_error("Query value or view output is NULL");
+ruleforge_status_t ruleforge_query_value_get_cmeta(ruleforge_query_value_t value,
+                                                   const cmeta_data_desc **out_desc,
+                                                   const void **out_data,
+                                                   size_t *out_size) {
+  if (out_desc) *out_desc = nullptr;
+  if (out_data) *out_data = nullptr;
+  if (out_size) *out_size = 0;
+  if (!value || !out_desc || !out_data || !out_size) {
+    set_error("Query value or CMeta output pointer is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  ruleforge_query_value_view_t view{};
-  auto text = [&](DataBindValueKind kind, std::string const& s) {
-    view.kind = kind;
-    view.as.text = {sizeof(DataBindStringView), s.data(), s.size()};
-  };
-  auto bytes = [&](DataBindValueKind kind, auto const& buffer) {
-    view.kind = kind;
-    view.as.bytes = {sizeof(DataBindBytesView), buffer.data(), buffer.size()};
-  };
-  bool const valid = std::visit([&](auto const& cell) {
-    using T = std::decay_t<decltype(cell)>;
-    if constexpr (std::is_same_v<T, NilValue>) {
-      view.kind = DATA_BIND_VALUE_NULL;
-    } else if constexpr (std::is_same_v<T, int64_t>) {
-      view.kind = DATA_BIND_VALUE_INT64;
-      view.as.signed_integer = cell;
-    } else if constexpr (std::is_same_v<T, uint64_t>) {
-      view.kind = DATA_BIND_VALUE_UINT64;
-      view.as.unsigned_integer = cell;
-    } else if constexpr (std::is_same_v<T, double>) {
-      view.kind = DATA_BIND_VALUE_DOUBLE;
-      view.as.real = cell;
-    } else if constexpr (std::is_same_v<T, bool>) {
-      view.kind = DATA_BIND_VALUE_BOOL;
-      view.as.boolean = cell;
-    } else if constexpr (std::is_same_v<T, std::string>) {
-      text(DATA_BIND_VALUE_STRING, cell);
-    } else if constexpr (std::is_same_v<T, BigIntValue>) {
-      text(DATA_BIND_VALUE_BIGINT, cell.digits);
-    } else if constexpr (std::is_same_v<T, BytesValue>) {
-      bytes(DATA_BIND_VALUE_BYTES, cell.bytes);
-    } else if constexpr (std::is_same_v<T, UuidValue>) {
-      bytes(DATA_BIND_VALUE_UUID, cell);
-    } else if constexpr (std::is_same_v<T, EnumValue>) {
-      view.enum_type = cell.type_name.c_str();
-      view.enum_member = cell.item_name.empty() ? nullptr : cell.item_name.c_str();
-      if (auto const* ordinal = std::get_if<uint64_t>(&cell.value)) {
-        view.kind = DATA_BIND_VALUE_UINT64;
-        view.as.unsigned_integer = *ordinal;
-      } else {
-        view.kind = DATA_BIND_VALUE_INT64;
-        view.as.signed_integer = std::get<int64_t>(cell.value);
-      }
-    } else if constexpr (std::is_same_v<T, DateTimeValue>) {
-      view.kind = DATA_BIND_VALUE_DATETIME;
-      view.as.datetime = {cell.year, cell.month, cell.day, cell.hour, cell.minute, cell.second,
-                          cell.millisecond, cell.tz_offset_minutes, cell.has_timezone, -1};
-    } else if constexpr (std::is_same_v<T, DateValue>) {
-      view.kind = DATA_BIND_VALUE_DATE;
-      view.as.date = {cell.year, cell.month, cell.day};
-    } else if constexpr (std::is_same_v<T, TimeValue>) {
-      view.kind = DATA_BIND_VALUE_TIME;
-      view.as.time = {cell.hour, cell.minute, cell.second, cell.millisecond};
-    } else if constexpr (std::is_same_v<T, DurationValue>) {
-      view.kind = DATA_BIND_VALUE_DURATION;
-      view.as.signed_integer = cell.milliseconds;
-    } else if constexpr (std::is_same_v<T, DecimalValue>) {
-      view.kind = DATA_BIND_VALUE_DECIMAL;
-      view.as.decimal = {cell.mantissa, cell.scale};
-    } else if constexpr (std::is_same_v<T, MoneyValue>) {
-      view.kind = DATA_BIND_VALUE_MONEY;
-      view.as.money = {{cell.amount.mantissa, cell.amount.scale}, {}};
-      if (cell.currency.size() != sizeof(view.as.money.currency) - 1) return false;
-      std::memcpy(view.as.money.currency, cell.currency.data(), cell.currency.size());
-    } else if constexpr (std::is_same_v<T, FactList>) {
-      view.kind = DATA_BIND_VALUE_LIST;
-      view.as.count = cell.facts.size();
-    } else if constexpr (std::is_same_v<T, std::shared_ptr<TypedList>>) {
-      view.kind = DATA_BIND_VALUE_LIST;
-      view.as.count = cell ? cell->values.size() : 0;
-    } else if constexpr (std::is_same_v<T, std::shared_ptr<ValueSet>>) {
-      view.kind = DATA_BIND_VALUE_SET;
-      view.as.count = cell ? cell->values.size() : 0;
-    } else if constexpr (std::is_same_v<T, std::shared_ptr<ValueMap>>) {
-      view.kind = DATA_BIND_VALUE_MAP;
-      view.as.count = cell ? cell->entries.size() : 0;
-    }
-    return true;
-  }, *reinterpret_cast<ConstraintValue const*>(value));
-  if (!valid) {
-    set_error("Invalid currency in query result");
+  try {
+    g_tls_cmeta_materializer.clear();
+    auto const &cv = *reinterpret_cast<ConstraintValue const *>(value);
+    TypeCatalog::describe_constraint_value(cv, g_tls_cmeta_materializer,
+                                           *out_desc, *out_data, *out_size);
+    last_error[0] = '\0';
+    return RULES_FORGE_OK;
+  } catch (std::exception const &e) {
+    set_error_fmt("Failed to read query value via CMeta: ", e.what());
     return RULES_FORGE_ERROR_QUERY_FAILED;
   }
+}
 
-  *out_view = view;
+ruleforge_status_t ruleforge_query_value_get_count(ruleforge_query_value_t value,
+                                                   size_t *out_count) {
+  if (out_count) *out_count = 0;
+  if (!value || !out_count) {
+    set_error("Query value or count output pointer is NULL");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
+  auto const &cv = *reinterpret_cast<ConstraintValue const *>(value);
+  if (auto const *fl = std::get_if<FactList>(&cv)) {
+    *out_count = fl->facts.size();
+  } else if (auto const *tl = std::get_if<std::shared_ptr<TypedList>>(&cv)) {
+    *out_count = *tl ? (*tl)->values.size() : 0;
+  } else if (auto const *vs = std::get_if<std::shared_ptr<ValueSet>>(&cv)) {
+    *out_count = *vs ? (*vs)->values.size() : 0;
+  } else if (auto const *vm = std::get_if<std::shared_ptr<ValueMap>>(&cv)) {
+    *out_count = *vm ? (*vm)->entries.size() : 0;
+  } else {
+    set_error("Query value is not a collection");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+  }
   last_error[0] = '\0';
   return RULES_FORGE_OK;
 }
@@ -2959,261 +2830,78 @@ ruleforge_status_t ruleforge_query_result_destroy(ruleforge_query_result_t query
   }
 }
 
-// Fact functions
-ruleforge_status_t ruleforge_fact_get_field_as_string(ruleforge_fact_t fact, const char *field_name,
-                                                      char *buffer, size_t buffer_size,
-                                                      size_t *out_actual_length) {
-  if (!fact || !field_name || !buffer || !out_actual_length) {
-    set_error("Fact handle, field name, buffer, or actual length pointer is NULL");
+// --- Zero-Copy CMeta Fact Reflection ---
+ruleforge_status_t ruleforge_fact_get_cmeta(ruleforge_fact_t fact,
+                                            const cmeta_data_desc **out_desc,
+                                            const void **out_data,
+                                            size_t *out_size) {
+  if (out_desc) *out_desc = nullptr;
+  if (out_data) *out_data = nullptr;
+  if (out_size) *out_size = 0;
+  if (!fact || !out_desc || !out_data || !out_size) {
+    set_error("Fact handle or CMeta output pointer is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
-  try {
-    auto f = reinterpret_cast<const Fact *>(fact);
-    auto field_opt = f->get_field(field_name);
-    if (!field_opt) {
-      set_error("Field not found");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    std::optional<std::string> converted;
-    if (std::holds_alternative<std::string>(*field_opt) ||
-        std::holds_alternative<DateTimeValue>(*field_opt) ||
-        std::holds_alternative<DateValue>(*field_opt) ||
-        std::holds_alternative<TimeValue>(*field_opt) ||
-        std::holds_alternative<DecimalValue>(*field_opt) ||
-        std::holds_alternative<BigIntValue>(*field_opt) ||
-        std::holds_alternative<MoneyValue>(*field_opt)) {
-      converted = scalar_text(*field_opt);
-    }
-    if (!converted) {
-      set_error("Field is not a string");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    const auto &field = *converted;
-
-    *out_actual_length = field.length();
-    if (buffer_size < field.length() + 1) {
-      set_error("Buffer too small");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    memcpy(buffer, field.c_str(), field.length() + 1);
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (const std::exception &e) {
-    set_error_fmt("Failed to get string field: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
+  auto const *f = reinterpret_cast<Fact const *>(fact);
+  if (!f->is_native_backed() || !f->type_desc->cmeta_desc) {
+    set_error("Fact does not have a native CMeta payload");
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
+  *out_desc = f->type_desc->cmeta_desc;
+  *out_data = f->native_payload;
+  *out_size = f->native_payload_size;
+  last_error[0] = '\0';
+  return RULES_FORGE_OK;
 }
 
-ruleforge_status_t ruleforge_fact_get_field_as_double(ruleforge_fact_t fact, const char *field_name,
-                                                      double *out_value) {
-  if (!fact || !field_name || !out_value) {
-    set_error("Fact handle, field name, or output value pointer is NULL");
+ruleforge_status_t ruleforge_fact_get_field_cmeta(ruleforge_fact_t fact,
+                                                  const char *field_name,
+                                                  const cmeta_data_desc **out_desc,
+                                                  const void **out_data,
+                                                  size_t *out_size) {
+  if (out_desc) *out_desc = nullptr;
+  if (out_data) *out_data = nullptr;
+  if (out_size) *out_size = 0;
+  if (!fact || !field_name || !out_desc || !out_data || !out_size) {
+    set_error("Fact handle, field name, or CMeta output pointer is NULL");
     return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   }
   try {
-    auto f = reinterpret_cast<const Fact *>(fact);
-    auto field_opt = f->get_field(field_name);
-    if (!field_opt) {
-      set_error("Field not found");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto *double_ptr = std::get_if<double>(&(*field_opt));
-    if (double_ptr) {
-      *out_value = *double_ptr;
-    } else {
-      auto *int_ptr = std::get_if<int64_t>(&(*field_opt));
-      if (int_ptr) {
-        *out_value = static_cast<double>(*int_ptr);
-      } else {
-        set_error("Field is not a numeric type");
-        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-      }
-    }
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (const std::exception &e) {
-    set_error_fmt("Failed to get double field: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
-ruleforge_status_t ruleforge_fact_get_field_as_int(ruleforge_fact_t fact, const char *field_name,
-                                                   int64_t *out_value) {
-  if (!fact || !field_name || !out_value) {
-    set_error("Fact handle, field name, or output value pointer is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto f = reinterpret_cast<const Fact *>(fact);
-    auto field_opt = f->get_field(field_name);
-    if (!field_opt) {
-      set_error("Field not found");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    int64_t const *field_ptr = std::get_if<int64_t>(&(*field_opt));
-    int64_t converted = 0;
-    if (!field_ptr) {
-      if (auto const *duration = std::get_if<DurationValue>(&(*field_opt))) {
-        converted = duration->milliseconds;
-        field_ptr = &converted;
-      }
-    }
-    if (!field_ptr) {
-      set_error("Field is not an int");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    *out_value = *field_ptr;
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (const std::exception &e) {
-    set_error_fmt("Failed to get int field: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
-ruleforge_status_t ruleforge_fact_get_field_as_uint64(ruleforge_fact_t fact, const char *field_name,
-                                                      uint64_t *out_value) {
-  if (!fact || !field_name || !out_value) {
-    set_error("Fact handle, field name, or output value pointer is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto const *typed_fact = reinterpret_cast<Fact const *>(fact);
-    auto field = typed_fact->get_field(field_name);
-    auto const *value = field ? std::get_if<uint64_t>(&*field) : nullptr;
-    if (!value) {
-      set_error(field ? "Field is not a uint64" : "Field not found");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    *out_value = *value;
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to get uint64 field: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
-ruleforge_status_t ruleforge_fact_get_field_as_bytes(ruleforge_fact_t fact, const char *field_name,
-                                                     uint8_t *buffer, size_t buffer_size,
-                                                     size_t *out_actual_length) {
-  if (!fact || !field_name || !out_actual_length || (!buffer && buffer_size != 0)) {
-    set_error("Fact handle, field name, byte buffer, or actual length pointer is invalid");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto const *typed_fact = reinterpret_cast<Fact const *>(fact);
-    auto field = typed_fact->get_field(field_name);
-    auto const *value = field ? std::get_if<BytesValue>(&*field) : nullptr;
-    if (!value) {
-      set_error(field ? "Field is not bytes" : "Field not found");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    *out_actual_length = value->bytes.size();
-    if (buffer_size < value->bytes.size()) {
-      set_error("Buffer too small");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    if (!value->bytes.empty())
-      std::memcpy(buffer, value->bytes.data(), value->bytes.size());
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (std::exception const &e) {
-    set_error_fmt("Failed to get bytes field: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
-ruleforge_status_t ruleforge_fact_get_field_as_bool(ruleforge_fact_t fact, const char *field_name,
-                                                    int *out_value) {
-  if (!fact || !field_name || !out_value) {
-    set_error("Fact handle, field name, or output value pointer is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto f = reinterpret_cast<const Fact *>(fact);
-    auto field_opt = f->get_field(field_name);
-    if (!field_opt) {
-      set_error("Field not found");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto *field_ptr = std::get_if<bool>(&(*field_opt));
-    if (!field_ptr) {
-      set_error("Field is not a bool");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    *out_value = *field_ptr ? 1 : 0;
-    last_error[0] = '\0';
-    return RULES_FORGE_OK;
-  } catch (const std::exception &e) {
-    set_error_fmt("Failed to get bool field: ", e.what());
-    return RULES_FORGE_ERROR_GENERIC;
-  }
-}
-
-ruleforge_status_t ruleforge_fact_get_field_as_enum(ruleforge_fact_t fact, char const *field_name,
-                                                    char *name_buffer, size_t buffer_size,
-                                                    size_t *out_actual_length, int64_t *out_value) {
-  if (!fact || !field_name) {
-    set_error("Fact handle or field name is NULL");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  bool const want_name = (name_buffer != nullptr || out_actual_length != nullptr);
-  if (!want_name && !out_value) {
-    set_error("At least one enum output pointer is required");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  if (want_name && (!name_buffer || !out_actual_length)) {
-    set_error("Both name_buffer and out_actual_length are required to read enum name");
-    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-  }
-  try {
-    auto const *typed_fact = reinterpret_cast<Fact const *>(fact);
-    auto field = typed_fact->get_field(field_name);
-    auto const *enum_value = field ? std::get_if<EnumValue>(&*field) : nullptr;
-    if (!enum_value) {
-      set_error("Field is not an enum");
-      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-    }
-    int64_t value = 0;
-    if (out_value) {
-      if (auto const *signed_value = std::get_if<int64_t>(&enum_value->value)) {
-        value = *signed_value;
-      } else {
-        uint64_t const unsigned_value = std::get<uint64_t>(enum_value->value);
-        if (unsigned_value > static_cast<uint64_t>(INT64_MAX)) {
-          set_error("Enum value does not fit in int64");
-          return RULES_FORGE_ERROR_INVALID_ARGUMENT;
+    auto const *f = reinterpret_cast<Fact const *>(fact);
+    if (f->is_native_backed()) {
+      if (auto const *fd = f->type_desc->find_field(field_name)) {
+        if (f->is_field_present(fd->index) &&
+            TypeCatalog::get_field_cmeta_view(*f->type_desc, *fd, f->native_payload,
+                                              *out_desc, *out_data, *out_size)) {
+          last_error[0] = '\0';
+          return RULES_FORGE_OK;
         }
-        value = static_cast<int64_t>(unsigned_value);
       }
     }
-    if (want_name) {
-      if (enum_value->item_name.empty()) {
-        set_error("Enum field has no schema enum name");
-        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-      }
-      *out_actual_length = enum_value->item_name.size();
-      if (buffer_size <= enum_value->item_name.size()) {
-        set_error("Buffer too small");
-        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
-      }
-      std::memcpy(name_buffer, enum_value->item_name.c_str(), enum_value->item_name.size() + 1);
+    auto field_opt = f->get_field(field_name);
+    if (!field_opt) {
+      set_error_fmt("Field not found: ", field_name);
+      return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     }
-    if (out_value) {
-      *out_value = value;
-    }
+    g_tls_cmeta_materializer.clear();
+    TypeCatalog::describe_constraint_value(*field_opt, g_tls_cmeta_materializer,
+                                           *out_desc, *out_data, *out_size);
     last_error[0] = '\0';
     return RULES_FORGE_OK;
   } catch (std::exception const &e) {
-    set_error_fmt("Failed to get enum field: ", e.what());
+    set_error_fmt("Failed to read fact field via CMeta: ", e.what());
     return RULES_FORGE_ERROR_GENERIC;
   }
+}
+
+const char *ruleforge_fact_get_type_name(ruleforge_fact_t fact) {
+  if (!fact) {
+    set_error("Fact handle is NULL");
+    return nullptr;
+  }
+  auto const *f = reinterpret_cast<Fact const *>(fact);
+  last_error[0] = '\0';
+  return f->type.c_str();
 }
 
 // --- Session Observability Functions ---

@@ -4,87 +4,107 @@
 #include "test_helpers.hpp"
 #include "tinytest.hpp"
 
-// Step 1: Manually define the C++ struct.
-struct PersonForTest {
-    std::string name;
-    int64_t age;
+#include <cmeta/data_reflect.h>
+
+// Native POD C/C++ struct reflected via CMeta 0.1.18.
+struct PersonNative {
+    int32_t age;
+    double score;
 };
 
-// Step 2: Manually define the registration function.
-static void register_test_types(FactTypeRegistry& registry) {
-    registry.register_type<PersonForTest>("Person", [](PersonForTest const& p, Fact& fact) {
-        fact.fields["name"] = p.name;
-        fact.fields["age"] = p.age;
-    });
-}
+cmeta_reflect_value(PersonNative, "test.PersonNative",
+    cmeta_field(int32_t, age)
+    cmeta_field(double, score)
+);
 
-// --- The Unit Test ---
 suite("Engine API") {
-    group("Fluent C++ API (Manual Registration)") {
-        it("populates typed facts and executes matching rule") {
-            char const* drl = R"(
-                declare Person
-                    name : String
-                    age : int
-                end
-                rule "Find Adults for API Test"
+    group("CMeta Native Type System and NativeFactStore") {
+        it("registers CMeta struct, inserts native facts zero-serialization, and matches rules") {
+            char const* rfl = R"(
+                rule "Find Qualifying Adults"
                 when
-                    $p : Person(age >= 18)
+                    $p : PersonNative(age >= 18 && score >= 80.0)
                 then
-                    // No action needed, just need the rule to fire.
                 end
             )";
 
-            // 1. Parse the DRL to build the KnowledgeBase.
             ParsingResult result;
-            auto kb = build_knowledge_base(drl, result);
+            auto kb = build_knowledge_base(
+                rfl, result, "cmeta_test.rfl", true, {},
+                {cmeta_reflected_data(PersonNative)});
             check(result.success);
             check(kb != nullptr);
 
-            // 2. Call our registration function to connect the C++ struct to the RFL type.
-            register_test_types(kb->get_fact_type_registry());
+            auto const* td = kb->type_catalog().find_by_name("PersonNative");
+            check(td != nullptr);
+            check(td->is_external_cmeta);
+            check_equal(td->payload_size, sizeof(PersonNative));
 
-            // 3. Create a session from the knowledge base.
             auto session = kb->create_session();
             check(session != nullptr);
 
-            // 4. Use the new, fluent API on the session.
-            session->add_fact_typed(PersonForTest{"John", 30});
-            session->add_fact_typed(PersonForTest{"Amy", 15});
+            PersonNative john{30, 92.5};
+            PersonNative amy{15, 99.0};
+            PersonNative bob{25, 70.0};
 
-            // 5. Assert that the facts were created correctly.
-            check(session->get_fact_count() == 2);
+            Fact* f_john = session->insert_cmeta(td->type_id, &john, sizeof(john));
+            Fact* f_amy = session->insert_cmeta(td->type_id, &amy, sizeof(amy));
+            Fact* f_bob = session->insert_cmeta(td->type_id, &bob, sizeof(bob));
+            check(f_john != nullptr);
+            check(f_amy != nullptr);
+            check(f_bob != nullptr);
+            check(f_john->is_native_backed());
+            check(f_john->fields.empty()); // Zero InternedKeyMap construction on native hot path
 
-            // 6. Fire the rules and assert that the engine logic works with the new facts.
-            int fired_count = session->fire_all_rules();
-            check(fired_count == 1);
+            check_equal(session->get_fact_count(), 3u);
+            check_equal(session->fire_all_rules(), 1);
+
+            // Native in-place update triggers match on Bob
+            PersonNative bob_updated{25, 88.0};
+            session->update_cmeta(f_bob, &bob_updated, sizeof(bob_updated));
+            check_equal(session->fire_all_rules(), 1);
+
+            // Batch insert + retract reclaims NativeFactStore memory
+            PersonNative batch[2] = {{40, 85.0}, {12, 95.0}};
+            auto inserted = session->insert_cmeta_batch(td->type_id, batch, sizeof(PersonNative), 2);
+            check_equal(inserted.size(), 2u);
+            check_equal(session->fire_all_rules(), 1);
+
+            size_t const mem_before = session->memory_used_bytes();
+            session->retract_fact(inserted[0]);
+            session->retract_fact(inserted[1]);
+            check(session->memory_used_bytes() < mem_before);
         }
 
-        it("fails fast when type is not registered") {
-            char const* drl = R"(
-                declare Person
-                    name : String
-                    age : int
+        it("fails fast on unknown type_id, payload size mismatch, and hard memory quota") {
+            char const* rfl = R"(
+                rule "Noop"
+                when
+                    PersonNative(age > 0)
+                then
                 end
             )";
 
             ParsingResult result;
-            auto kb = build_knowledge_base(drl, result);
+            auto kb = build_knowledge_base(
+                rfl, result, "cmeta_limits.rfl", true, {},
+                {cmeta_reflected_data(PersonNative)});
             check(result.success);
+            auto const* td = kb->type_catalog().find_by_name("PersonNative");
+            check(td != nullptr);
 
             auto session = kb->create_session();
-            check(session != nullptr);
+            PersonNative sample{20, 50.0};
 
-            bool caught_exception = false;
-            try {
-                // This type is not registered in the registry, should throw std::runtime_error
-                session->add_fact_typed(PersonForTest{"Stranger", 40});
-            } catch (std::runtime_error const& e) {
-                caught_exception = true;
-                // Verify the error message contains the type name or error description
-                check(std::string(e.what()).find("PersonForTest") != std::string::npos);
-            }
-            check(caught_exception);
+            check_throws_as(session->insert_cmeta(9999, &sample, sizeof(sample)),
+                            std::invalid_argument);
+            check_throws_as(session->insert_cmeta(td->type_id, &sample, sizeof(sample) - 1),
+                            std::invalid_argument);
+
+            // Enforce hard NativeFactStore memory quota
+            session->set_max_memory_bytes(1);
+            check_throws_as(session->insert_cmeta(td->type_id, &sample, sizeof(sample)),
+                            rulesforge::ResourceLimitException);
         }
     }
 }

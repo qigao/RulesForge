@@ -20,11 +20,12 @@ for deployment, typed values, error handling and close/drain ownership.
 and configure it before creating sessions. A configured knowledge base may be
 shared by multiple sessions without further mutation.
 
-Core scalar expressions compile to MIR native programs while rules are loaded.
-RETE matching, aggregate expressions and RHS calculations use these programs;
-they do not reparse scalar expression strings per fact. Typed Toad CALL exports
-remain a separate computation boundary. A Program bundle's `mode` selects Toad
-interpreter or JIT execution and does not select the core scalar backend.
+Core scalar expressions compile to compact register bytecode programs and typed
+predicate tables while rules are loaded (no runtime JIT executable pages).
+PHREAK/RETE matching, aggregate expressions and RHS calculations use these compiled
+programs directly; they do not reparse scalar expression strings per fact. Typed
+Toad CALL exports remain a separate computation boundary. A Program bundle's `mode`
+selects Toad interpreter or JIT execution and does not select the core scalar backend.
 
 `StatefulSession` contains mutable facts and agenda state. Use it for request,
 batch, or explicitly managed stateful evaluation. It is not thread-safe.
@@ -59,7 +60,7 @@ if (ruleforge_kb_create(&kb) != RULES_FORGE_OK) {
 
 const char *rule_files[] = {"rules/main.rfl"};
 const char *search_dirs[] = {"rules"};
-if (ruleforge_kb_load_drl_files(kb, rule_files, 1, search_dirs, 1)
+if (ruleforge_kb_load_rfl_files(kb, rule_files, 1, search_dirs, 1)
     != RULES_FORGE_OK) {
   fprintf(stderr, "%s\n", ruleforge_get_last_error_message());
   ruleforge_kb_destroy(kb);

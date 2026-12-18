@@ -105,23 +105,6 @@ public:
     }
   }
 
-  // Deferred evaluation: queue facts for later processing.
-  virtual void right_activate_deferred(StatefulSession& session,
-                                       Fact* fact,
-                                       PropagationType p_type) {
-    right_activate(session, fact, p_type);
-  }
-
-  // Batch deferred: queue a vector of facts for later processing.
-  virtual void right_activate_batch_deferred(StatefulSession& session,
-                                             std::vector<Fact*>& facts,
-                                             PropagationType p_type) {
-    right_activate_batch(session, facts, p_type);
-  }
-
-  // Flush pending facts queued by deferred activation.
-  // Returns true if any work was done.
-  virtual bool flush_pending(StatefulSession& session) { return false; }
   void add_child(std::shared_ptr<ReteNode> const& child);
   virtual void print_node(std::ostream& os) const = 0;
 
@@ -167,13 +150,6 @@ public:
   void right_activate_batch(StatefulSession& session,
                             std::vector<Fact*>& facts,
                             PropagationType p_type) override;
-  void right_activate_deferred(StatefulSession& session,
-                               Fact* fact,
-                               PropagationType p_type) override;
-  void right_activate_batch_deferred(StatefulSession& session,
-                                     std::vector<Fact*>& facts,
-                                     PropagationType p_type) override;
-  bool flush_pending(StatefulSession& session) override;
   void set_fact_type(std::string const& right_type) { right_fact_type_ = right_type; }
   void set_predicate_tree(ConstraintNode const& tree) {
     if (!predicate_tree_) predicate_tree_ = std::make_unique<ConstraintNode>(tree);
@@ -196,6 +172,8 @@ protected:
   bool pure_single_eq_hash_ = false;
   int32_t left_hash_slot_ = -1;
   int32_t right_hash_slot_ = -1;
+  rulesforge::FieldDescriptor const* left_native_field_ = nullptr;
+  rulesforge::FieldDescriptor const* right_native_field_ = nullptr;
   rulesforge::RetePredicateProgram join_program_;
 
   friend class rulesforge::ReteMirPlan;

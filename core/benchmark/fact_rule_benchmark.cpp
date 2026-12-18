@@ -12,6 +12,7 @@
 #include "runtime/knowledge_base.hpp"
 #include "runtime/stateful_session.hpp"
 #include "execution/rhs_executor.hpp"
+#include <cmeta/data_reflect.h>
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,16 @@
 using Clock = std::chrono::high_resolution_clock;
 using Microseconds = std::chrono::microseconds;
 static constexpr size_t kBenchmarkSamples = 10;
+
+struct BenchNativeTick {
+    int64_t id;
+    int64_t value;
+};
+
+cmeta_reflect_value(BenchNativeTick, "benchmark.BenchNativeTick",
+    cmeta_data_field(int64_t, id, &cmeta_data_int64, &cmeta_type_int64)
+    cmeta_data_field(int64_t, value, &cmeta_data_int64, &cmeta_type_int64)
+);
 
 static std::string generate_rules(int count, std::string const& fact_type = "TestFact") {
     std::ostringstream oss;
@@ -502,6 +513,137 @@ end
                  (long long)percentile(retract_us, 0.99));
 
             check_less(percentile(retract_us, 0.99), 10000);
+        }
+    }
+
+    group("PHREAK & Native CMeta Baselines") {
+        bench("benchmarks native CMeta zero-serialization ingestion") {
+            std::string drl = R"(
+                rule "NativeHot"
+                    when
+                        $t : BenchNativeTick(value > 50)
+                    then
+                end
+            )";
+            ParsingResult parsed;
+            auto kb = build_knowledge_base(
+                drl, parsed, "native_bench.rfl", true, {},
+                {cmeta_reflected_data(BenchNativeTick)});
+            check(parsed.success);
+            auto const* td = kb->type_catalog().find_by_name("BenchNativeTick");
+            check(td != nullptr);
+            uint32_t const tick_tid = td->type_id;
+
+            constexpr int kCount = 1000;
+            std::vector<BenchNativeTick> ticks(kCount);
+            for (int i = 0; i < kCount; ++i) {
+                ticks[i] = BenchNativeTick{static_cast<int64_t>(i), static_cast<int64_t>(i % 110)};
+            }
+
+            benchmark("native CMeta insert+fire 1K", kBenchmarkSamples,
+                      static_cast<double>(kCount)) {
+                auto s = kb->create_session();
+                for (auto const& t : ticks) {
+                    s->insert_cmeta(tick_tid, &t, sizeof(t));
+                }
+                s->fire_all_rules();
+            }
+
+            benchmark("native CMeta insert_batch+fire 1K", kBenchmarkSamples,
+                      static_cast<double>(kCount)) {
+                auto s = kb->create_session();
+                s->insert_cmeta_batch(tick_tid, ticks.data(), sizeof(BenchNativeTick), ticks.size());
+                s->fire_all_rules();
+            }
+        }
+
+        bench("benchmarks PHREAK lazy unlinked join, multi-group, and coalescing") {
+            // 1. Unlinked 3-way join: 500 A + 500 B, 0 C -> ZERO Beta joins
+            std::string drl_unlinked = R"(
+                declare A k: Integer end
+                declare B k: Integer end
+                declare C k: Integer end
+                rule "ThreeWay"
+                    when
+                        $a: A()
+                        $b: B(k == $a.k)
+                        $c: C(k == $a.k)
+                    then
+                end
+            )";
+            ParsingResult parsed;
+            auto kb_unlinked = build_knowledge_base(drl_unlinked, parsed);
+            check(parsed.success);
+
+            constexpr int kHalf = 500;
+            std::vector<std::shared_ptr<Fact>> ab_facts;
+            ab_facts.reserve(kHalf * 2);
+            for (int i = 0; i < kHalf; ++i) {
+                auto a = std::make_shared<Fact>(); a->type = "A"; a->fields["k"] = static_cast<int64_t>(i);
+                auto b = std::make_shared<Fact>(); b->type = "B"; b->fields["k"] = static_cast<int64_t>(i);
+                ab_facts.push_back(std::move(a));
+                ab_facts.push_back(std::move(b));
+            }
+
+            benchmark("PHREAK unlinked 3-way join (500 A + 500 B)", kBenchmarkSamples,
+                      static_cast<double>(kHalf * 2)) {
+                auto s = kb_unlinked->create_session();
+                s->add_facts(ab_facts);
+                s->fire_all_rules();
+            }
+
+            // 2. Multi-group lazy firing: 10 groups with 2-way joins, only MAIN focused
+            std::ostringstream oss;
+            oss << "declare A k: Integer end\ndeclare B k: Integer end\n";
+            oss << "rule \"MainJoin\" when $a: A() $b: B(k == $a.k) then end\n";
+            for (int g = 1; g < 10; ++g) {
+                oss << "rule \"GroupJoin_" << g << "\" agenda-group \"g" << g
+                    << "\" when $a: A() $b: B(k == $a.k) then end\n";
+            }
+            auto kb_groups = build_knowledge_base(oss.str(), parsed);
+            check(parsed.success);
+
+            benchmark("PHREAK 10-group join (1 focused, 1K facts)", kBenchmarkSamples,
+                      static_cast<double>(kHalf * 2)) {
+                auto s = kb_groups->create_session();
+                s->add_facts(ab_facts);
+                s->fire_all_rules();
+            }
+
+            // 3. Transient INSERT + DELETE coalescing before fire_all_rules
+            std::string drl_join = R"(
+                declare A k: Integer end
+                declare B k: Integer end
+                rule "JoinAB"
+                    when
+                        $a: A()
+                        $b: B(k == $a.k)
+                    then
+                end
+            )";
+            auto kb_join = build_knowledge_base(drl_join, parsed);
+            check(parsed.success);
+
+            std::vector<std::shared_ptr<Fact>> a_facts, b_facts;
+            a_facts.reserve(kHalf);
+            b_facts.reserve(kHalf);
+            for (int i = 0; i < kHalf; ++i) {
+                auto a = std::make_shared<Fact>(); a->type = "A"; a->fields["k"] = static_cast<int64_t>(i);
+                auto b = std::make_shared<Fact>(); b->type = "B"; b->fields["k"] = static_cast<int64_t>(i);
+                a_facts.push_back(std::move(a));
+                b_facts.push_back(std::move(b));
+            }
+
+            benchmark("PHREAK transient INSERT+DELETE coalescing (500 pairs)", kBenchmarkSamples,
+                      static_cast<double>(kHalf)) {
+                auto s = kb_join->create_session();
+                s->add_facts(a_facts);
+                s->add_facts(b_facts);
+                for (auto& b : b_facts) {
+                    s->retract_fact(b.get());
+                }
+                s->fire_all_rules();
+            }
         }
     }
 }

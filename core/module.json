@@ -19,7 +19,9 @@
           "src/model/data_bind_fact.cpp",
           "src/rete/compiler/beta_builder.cpp",
           "src/rete/compiler/rete_mir_plan.cpp",
+          "src/rete/compiler/segment_builder.cpp",
           "src/rete/detail/evaluation.cpp",
+          "src/rete/phreak_executor.cpp",
           "src/rete/nodes/base.cpp",
           "src/rete/nodes/join.cpp",
           "src/rete/nodes/query.cpp",
@@ -38,7 +40,8 @@
       "public": {
         "deps": [
           "rfl_parser",
-          "salts"
+          "salts",
+          "cmeta_cmeta"
         ],
         "includeDirs": [
           "include"
@@ -49,8 +52,7 @@
           "cmeta_cstl",
           "data_bind",
           "cmeta_ace",
-          "json_parser",
-          "mir_jit"
+          "json_parser"
         ],
         "includeDirs": [
           "src"
@@ -97,19 +99,6 @@
           }
         }
       ]
-    },
-    "mir_jit": {
-      "provider": {
-        "root": "$vcpkg"
-      },
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/libmir_jit.a"
-        ]
-      }
     }
   }
 }

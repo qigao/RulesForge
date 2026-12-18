@@ -73,9 +73,17 @@ QueryResult QueryEngine::execute(std::string const& query_name,
         }
     };
     if (!input) {
+        session.refresh_query_call_nodes_if_dirty();
+        if (auto const* plan = kb_->network().phreak_plan()) {
+            if (auto it = plan->query_terminal_to_path.find(terminal);
+                it != plan->query_terminal_to_path.end()) {
+                session.evaluate_phreak_path(it->second);
+            }
+        }
         project();
         return QueryResult(std::move(columns), std::move(rows), kb_);
     }
+    session.refresh_query_call_nodes_if_dirty();
 
     // A fresh left token isolates the invocation. Right-side memories remain
     // indexed by the running session across calls.

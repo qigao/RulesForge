@@ -1,4 +1,5 @@
 #include "model/fact.hpp"
+#include "model/type_catalog.hpp"
 #include <charconv>
 #include <stdexcept>
 
@@ -239,7 +240,11 @@ std::optional<ConstraintValue> Fact::get_field(std::vector<PathSegment> const& s
                 if (it != current_map->entries.end()) next = it->second;
             } else {
                 auto it = current_fact->fields.find(seg.name);
-                if (it != current_fact->fields.end()) next = it->second;
+                if (it != current_fact->fields.end()) {
+                    next = it->second;
+                } else if (current_fact->is_native_backed()) {
+                    next = current_fact->read_native_field(seg.name);
+                }
             }
             if (!next) return missing();
             current_value = std::move(next);
@@ -282,14 +287,18 @@ std::optional<ConstraintValue> Fact::get_field(std::vector<PathSegment> const& s
     return std::nullopt;
 }
 
-std::optional<ConstraintValue> Fact::get_field(std::string_view name) const {
-   // logd("Fact::get_field(this={}, id={}, name='{}')", (void*)this, this->id, name);
+std::optional<ConstraintValue> Fact::read_native_field(std::string_view name) const {
+    if (!is_native_backed()) return std::nullopt;
+    auto const* field = type_desc->find_field(name);
+    if (!field || !field->is_native_inline || !is_field_present(field->index)) return std::nullopt;
+    return rulesforge::TypeCatalog::read_field(*field, native_payload);
+}
 
+std::optional<ConstraintValue> Fact::get_field(std::string_view name) const {
     // "this" is the special keyword to refer to the fact's identity (its internal ID).
     if (name == "this") { return this->id; }
 
-    // Fast path: simple field names (no path separators) go straight to map lookup.
-    // This avoids two O(n) string scans for the 99% common case.
+    // Fast path: simple field names (no path separators) go straight to map or native offset lookup.
     bool has_path_sep = false;
     bool has_index = false;
     for (char c : name) {
@@ -297,6 +306,11 @@ std::optional<ConstraintValue> Fact::get_field(std::string_view name) const {
         if (c == '[') { has_index = true; break; }
     }
     if (!has_path_sep && !has_index) {
+        if (is_native_backed()) {
+            if (auto native_val = read_native_field(name)) {
+                return native_val;
+            }
+        }
         auto it = fields.find(name);
         if (it != fields.end()) return it->second;
         return std::nullopt;

@@ -27,10 +27,12 @@ std::shared_ptr<KnowledgeBase> publish_rfl_workspace(
  * @param source_name The name of the source file (e.g., "my_rules.rfl") for error reporting.
  * @return A shared_ptr to the compiled KnowledgeBase, or nullptr on failure.
  */
-std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& input, ParsingResult& result,
-                                                    std::string const& source_name = "string.rfl",
-                                                    bool log_errors = true,
-                                                    std::shared_ptr<rulesforge::ScriptCatalog const> scripts = {});
+std::shared_ptr<KnowledgeBase> build_knowledge_base(
+    std::string const& input, ParsingResult& result,
+    std::string const& source_name = "string.rfl",
+    bool log_errors = true,
+    std::shared_ptr<rulesforge::ScriptCatalog const> scripts = {},
+    std::vector<cmeta_data_desc const*> const& external_cmeta_types = {});
 
 /**
  * @brief Overload that parses a RFL file directly from its path.
@@ -64,9 +66,11 @@ std::shared_ptr<KnowledgeBase> build_knowledge_base(std::string const& file_path
  * @param result Output parameter for success and errors.
  * @return A shared_ptr to the compiled KnowledgeBase, or nullptr on failure.
  */
-std::shared_ptr<KnowledgeBase> build_knowledge_base(std::vector<std::string> const& file_paths,
-                                                    std::vector<std::string> const& base_dirs,
-                                                    ParsingResult& result);
+std::shared_ptr<KnowledgeBase> build_knowledge_base(
+    std::vector<std::string> const& file_paths,
+    std::vector<std::string> const& base_dirs,
+    ParsingResult& result,
+    std::vector<cmeta_data_desc const*> const& external_cmeta_types = {});
 
 /**
  * @brief Parses a RFL CSV decision table, compiles it, and builds a KnowledgeBase.

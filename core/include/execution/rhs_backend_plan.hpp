@@ -6,7 +6,6 @@
 #include <iosfwd>
 #include <memory>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 struct CompiledAction;
@@ -17,11 +16,6 @@ namespace rulesforge {
 class ExpressionDescriptor;
 inline constexpr std::size_t kRhsMaxNestingDepth = 64;
 
-enum class RhsMirStatus : int64_t {
-    Done = 0,
-    HostRequest = 1,
-};
-
 enum class RhsHostRequest : int64_t {
     ExecCommand = 0,
     EvalCondition = 1,
@@ -29,16 +23,20 @@ enum class RhsHostRequest : int64_t {
     LeaveScope = 3,
 };
 
-// Standard-layout execution frame shared between C++ host driver and MIR JIT code.
-struct RhsMirFrame {
-    int64_t continuation = 0;
-    int64_t request = 0;
-    int64_t index = 0;
-    int64_t flag = 0;
+enum class RhsOp : uint8_t {
+    ExecCommand = 0,
+    EvalCondition = 1,
+    JumpIfFalse = 2,
+    Jump = 3,
+    EnterScope = 4,
+    LeaveScope = 5,
+    Return = 6,
 };
-static_assert(std::is_standard_layout_v<RhsMirFrame>);
 
-using RhsMirEntry = int64_t (*)(RhsMirFrame*);
+struct RhsInsn {
+    RhsOp op = RhsOp::Return;
+    uint32_t arg = 0;
+};
 
 struct RhsBackendCoverage {
     std::size_t rule_index = 0;
@@ -61,7 +59,8 @@ struct RhsBackendPlanSummary {
 };
 
 struct RhsCompiledCommandProgram {
-    RhsMirEntry entry = nullptr;
+    bool compiled = false;
+    std::vector<RhsInsn> instructions;
     std::vector<CompiledAction const*> commands;
     std::vector<ExpressionDescriptor const*> conditions;
 };
@@ -85,15 +84,12 @@ public:
 private:
     friend uint64_t write_rhs_wasm_c(std::ostream&, std::vector<ParsedRule> const&);
 
-    struct MirState;
     struct WasmOutput;
 
     RhsBackendPlan();
     static std::unique_ptr<RhsBackendPlan> compile_impl(std::vector<ParsedRule> const& rules,
                                                        WasmOutput* wasm);
 
-    // mir_state_ must outlive command_programs_ (members destroy in reverse order).
-    std::unique_ptr<MirState> mir_state_;
     std::vector<RhsBackendCoverage> coverages_;
     std::vector<std::unique_ptr<RhsCompiledCommandProgram>> command_programs_;
 };

@@ -102,9 +102,18 @@ std::unique_ptr<StatefulSession> KnowledgeBase::create_session() {
 
 AccumulatorRegistry const& KnowledgeBase::get_accumulator_registry() const { return *accumulator_registry_; }
 
-FactTypeRegistry& KnowledgeBase::get_fact_type_registry() { return fact_type_registry_; }
+uint32_t KnowledgeBase::register_cmeta_type(cmeta_data_desc const* desc) {
+    uint32_t const id = type_catalog_.register_cmeta_type(desc);
+    type_catalog_.export_external_declarations(parser_state_.parsed_declarations,
+                                               parser_state_.parsed_enums);
+    return id;
+}
 
-FactTypeRegistry const& KnowledgeBase::get_fact_type_registry() const { return fact_type_registry_; }
+void KnowledgeBase::register_cmeta_function(cmeta_function_desc const* fn_desc,
+                                            rulesforge::CmetaFunctionInvokeFn invoke,
+                                            void* user_data) {
+    type_catalog_.register_cmeta_function(fn_desc, invoke, user_data);
+}
 
 DataBind* KnowledgeBase::find_data_bind_codec(std::string const& type_name) const {
     auto it = data_bind_type_schema_index_.find(type_name);
@@ -157,6 +166,9 @@ std::optional<bool> KnowledgeBase::runtime_predicate(
     switch (predicate.backend) {
         case rulesforge::RuntimePredicateBackend::Native:
             if (!predicate.external_name.empty()) {
+                if (auto const* cmeta_fn = type_catalog_.find_function(predicate.external_name)) {
+                    return type_catalog_.invoke_function_as_predicate(*cmeta_fn, args);
+                }
                 auto id = native_predicate_id(predicate.external_name);
                 if (!id) {
                     return std::nullopt;
@@ -246,6 +258,15 @@ std::optional<bool> KnowledgeBase::run_native_predicate(
 void KnowledgeBase::build(parser_state&& state) {
     logd("KnowledgeBase::build -> Building from rulesforge/parser state with {} rules.", state.parsed_rules.size());
     this->parser_state_ = std::move(state);
+    // Register externally supplied CMeta types first so their dense 1-based TypeIds stay invariant.
+    for (auto const* cmeta_desc : parser_state_.external_cmeta_types) {
+        if (cmeta_desc) {
+            type_catalog_.register_cmeta_type(cmeta_desc);
+        }
+    }
+    // Synthesize native TypeDescriptors for all .schema and RFL declare types.
+    type_catalog_.register_from_declarations(parser_state_.parsed_declarations,
+                                             parser_state_.parsed_enums);
     auto index_data_bind_type = [this](std::string const& type_name,
                                        std::string const& schema_source) {
         for (std::size_t i = 0; i < parser_state_.imported_data_bind_schemas.size(); ++i) {
@@ -409,7 +430,7 @@ void KnowledgeBase::compile_network() {
         }
     }
 
-    compiled_network_->compile_mir_predicates();
+    compiled_network_->compile_mir_predicates(&type_catalog_);
 
     logd("KnowledgeBase::compile_network -> Done. Total nodes: {}, mem_slots: alpha={} hj={} cpj={} bc={} acc={} t={} qt={} ev={} un={} win={}",
          compiled_network_->all_nodes.size(),

@@ -2,6 +2,7 @@
 #define COMPILED_NETWORK_HPP
 
 #include "rete/compiler/rete_mir_plan.hpp"
+#include "rete/compiler/segment_builder.hpp"
 #include "rete/nodes.hpp"
 #include "expression_descriptor.hpp"
 #include <algorithm>
@@ -126,15 +127,19 @@ struct CompiledNetwork {
   std::vector<rulesforge::FactTypeLayout> fact_layouts;
   std::unordered_map<std::string, uint32_t> fact_type_to_layout;
   std::unique_ptr<rulesforge::ReteMirPlan> mir_plan_;
+  std::unique_ptr<rulesforge::PhreakPlan> phreak_plan_;
 
   rulesforge::FactTypeLayout const *layout_for_type(std::string const &type) const noexcept {
     auto it = fact_type_to_layout.find(type);
     return it != fact_type_to_layout.end() ? &fact_layouts[it->second] : nullptr;
   }
 
+  rulesforge::PhreakPlan const *phreak_plan() const noexcept { return phreak_plan_.get(); }
+
   CompiledNetwork() = default;
 
   ~CompiledNetwork() {
+    phreak_plan_.reset();
     alpha_cache_.clear();
     beta_cache_.clear();
     queries.clear();
@@ -146,8 +151,9 @@ struct CompiledNetwork {
     mir_plan_.reset();
   }
 
-  void compile_mir_predicates() {
-    mir_plan_ = rulesforge::ReteMirPlan::compile(*this);
+  void compile_mir_predicates(rulesforge::TypeCatalog const *type_catalog = nullptr) {
+    mir_plan_ = rulesforge::ReteMirPlan::compile(*this, type_catalog);
+    phreak_plan_ = rulesforge::PhreakPlan::build(*this);
   }
 
   CompiledNetwork(CompiledNetwork const &) = delete;

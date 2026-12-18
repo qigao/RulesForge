@@ -209,17 +209,16 @@ dynamic values in the corresponding positions.
 RHS actions check the actual values written to declared named enum slots.
 This includes nested collections and values resolved at runtime. A type,
 backing range, or storage mismatch fails the RHS and invokes its transaction
-rollback. The session validation mode selects the policy for host fact
-admission.
+rollback. Host fact admission always enforces mandatory strict schema/CMeta
+validation.
 
 For host-created facts, supply an `EnumValue` for a named enum field. Use a
 `uint64_t` value for `uint64` backing and `int64_t` for every other backing
-type. Warn and Strict fact admission check the canonical type name, storage
-alternative, and numeric range against the declaration. These checks also
-apply to declared named enum elements of lists and sets and to map keys and
-values, including nested collections. Missing fields, `nil`, and empty
-collections are valid. C callers can read enum fields with
-`ruleforge_fact_get_field_as_enum`.
+type. Fact admission checks the canonical type name, storage alternative, and
+numeric range against the declaration. These checks also apply to declared
+named enum elements of lists and sets and to map keys and values, including
+nested collections. Missing fields, `nil`, and empty collections are valid. C
+callers can inspect enum fields through `ruleforge_fact_get_field_cmeta`.
 
 ## 3. Rule Definition
 
@@ -559,7 +558,8 @@ The native scalar executor provides arithmetic `+ - * /`, scalar comparisons
 - unary: `floor ceil abs round sqrt sin cos tan acos asin atan log exp`
 - binary: `min max pow fmod`
 
-Core scalar expressions compile to MIR native code during loading. They support
+Core scalar expressions compile to compact register bytecode programs during
+loading (no runtime JIT executable pages). They support
 short-circuit `&& ||` and unary `!` at the scalar compiler boundary, with the
 existing RFL/RHS grammar determining how those forms enter a rule. Binary
 arithmetic is left-associative and respects precedence. Signed integer `+ - *`

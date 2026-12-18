@@ -3,11 +3,11 @@
 #include "scalar_lexer.hpp"
 #include "execution/scalar_function.hpp"
 #include "text/scalar_text.hpp"
-#include <mir.h>
-#include <mir-gen.h>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace rulesforge {
 namespace {
@@ -338,68 +339,50 @@ public:
     }
 };
 
-enum Kind : int64_t { Integer, Unsigned, Number, Boolean, Other };
-enum Status : int64_t { Ok, Missing, HostRequest, WrongType, DivideByZero, Overflow, NonFinite };
-struct Slot {
-    int64_t kind = Other;
+enum Kind : uint8_t { Integer, Unsigned, Number, Boolean, Other };
+struct EvalSlot {
+    Kind kind = Other;
     int64_t integer = 0;
-    double number = 0;
+    double number = 0.0;
     ConstraintValue const* original = nullptr;
 };
-// Only this standard-layout prefix is visible to generated code.
-struct Frame {
-    std::array<Slot, Descriptor::max_operations> slots{};
-    void* state;
-    int64_t continuation = 0;
-    int64_t request = 0;
-};
-static_assert(std::is_standard_layout_v<Slot> && std::is_standard_layout_v<Frame>);
-struct State {
-    std::vector<Descriptor::Variable> const& variables;
-    std::array<std::optional<ConstraintValue>, Descriptor::max_variables> values{};
-    std::array<Slot, Descriptor::max_variables> cached{};
-};
-void pack_numeric(Slot& slot, int64_t value) {
-    slot.kind = Integer; slot.integer = value; slot.number = static_cast<double>(value);
-}
-void pack_numeric(Slot& slot, uint64_t value) {
-    slot.kind = Unsigned; slot.integer = std::bit_cast<int64_t>(value);
+
+void pack_numeric(EvalSlot& slot, int64_t value) noexcept {
+    slot.kind = Integer;
+    slot.integer = value;
     slot.number = static_cast<double>(value);
 }
-void pack_numeric(Slot& slot, double value) {
-    if (!std::isfinite(value)) throw std::domain_error("Non-finite scalar input");
-    slot.kind = Number; slot.number = value;
+void pack_numeric(EvalSlot& slot, uint64_t value) noexcept {
+    slot.kind = Unsigned;
+    slot.integer = std::bit_cast<int64_t>(value);
+    slot.number = static_cast<double>(value);
 }
-Slot pack(ConstraintValue const& value) {
-    Slot slot;
+void pack_numeric(EvalSlot& slot, double value) {
+    if (!std::isfinite(value)) throw std::domain_error("Non-finite scalar input");
+    slot.kind = Number;
+    slot.number = value;
+}
+EvalSlot pack(ConstraintValue const& value) {
+    EvalSlot slot;
     slot.original = &value;
     if (auto v = std::get_if<int64_t>(&value)) pack_numeric(slot, *v);
     else if (auto v = std::get_if<uint64_t>(&value)) pack_numeric(slot, *v);
     else if (auto v = std::get_if<double>(&value)) pack_numeric(slot, *v);
     else if (auto v = std::get_if<DurationValue>(&value)) pack_numeric(slot, v->milliseconds);
-    else if (auto v = std::get_if<bool>(&value)) { slot.kind = Boolean; slot.integer = *v; }
+    else if (auto v = std::get_if<bool>(&value)) { slot.kind = Boolean; slot.integer = *v ? 1 : 0; }
     return slot;
 }
-ConstraintValue unpack(Slot const& slot) {
+ConstraintValue unpack(EvalSlot const& slot) {
     if (slot.original) return *slot.original;
     switch (slot.kind) {
         case Integer: return slot.integer;
         case Unsigned: return std::bit_cast<uint64_t>(slot.integer);
         case Number: return slot.number;
         case Boolean: return slot.integer != 0;
-        default: throw std::logic_error("Invalid MIR scalar output");
+        default: throw std::logic_error("Invalid scalar bytecode output");
     }
 }
-// The only variable helper callable from native code reads an already packed
-// value. All allocations, resolver callbacks and exceptions stay in C++ frames.
-int64_t load_cached(Frame* frame, int64_t output, int64_t ordinal) noexcept {
-    auto& state = *static_cast<State*>(frame->state);
-    if (!state.values[ordinal]) return Missing;
-    frame->slots[output] = state.cached[ordinal];
-    return Ok;
-}
-int64_t truth(Frame* frame, int64_t index) noexcept {
-    auto const& slot = frame->slots[index];
+bool slot_truth(EvalSlot const& slot) {
     if (slot.kind == Integer || slot.kind == Unsigned || slot.kind == Boolean)
         return slot.integer != 0;
     if (slot.kind == Number) return std::fpclassify(slot.number) != FP_ZERO;
@@ -413,11 +396,11 @@ bool ordered(CompareOp operation, int order) {
         case CompareOp::GE: return order >= 0;
         case CompareOp::LT: return order < 0;
         case CompareOp::LE: return order <= 0;
-        default: throw std::logic_error("Invalid MIR comparison operation");
+        default: throw std::logic_error("Invalid scalar comparison operation");
     }
 }
-int numeric_order(Slot const& left, Slot const& right) {
-    auto integer_double = [](Slot const& integer, double number) {
+int numeric_order(EvalSlot const& left, EvalSlot const& right) noexcept {
+    auto integer_double = [](EvalSlot const& integer, double number) noexcept {
         if (integer.kind == Integer) {
             constexpr double lower = -9223372036854775808.0, upper = 9223372036854775808.0;
             if (number < lower) return 1;
@@ -446,10 +429,7 @@ int numeric_order(Slot const& left, Slot const& right) {
     auto a = std::bit_cast<uint64_t>(left.integer), b = std::bit_cast<uint64_t>(right.integer);
     return a < b ? -1 : a > b ? 1 : 0;
 }
-int64_t compare(Frame* frame, int64_t output, int64_t operation, int64_t a, int64_t b) {
-    auto const& left = frame->slots[a];
-    auto const& right = frame->slots[b];
-    auto op = static_cast<CompareOp>(operation);
+EvalSlot eval_compare(CompareOp op, EvalSlot const& left, EvalSlot const& right) {
     bool result;
     if (left.kind <= Number && right.kind <= Number) {
         result = ordered(op, numeric_order(left, right));
@@ -470,254 +450,143 @@ int64_t compare(Frame* frame, int64_t output, int64_t operation, int64_t a, int6
             } else result = false;
         }
     }
-    frame->slots[output] = Slot{Boolean, result};
-    return Ok;
+    return EvalSlot{Boolean, result ? 1 : 0, 0.0, nullptr};
 }
-int64_t function(Frame* frame, int64_t output, int64_t operation, int64_t a, int64_t b) {
-    auto op = static_cast<ScalarFunction>(operation);
-    auto const& left = frame->slots[a];
-    auto const& right = frame->slots[b];
-    if (left.kind > Number || (scalar_function_arity(op) == 2 && right.kind > Number))
-        return WrongType;
-    std::array<double, 2> args{left.number, right.number};
-    frame->slots[output] = Slot{Number, 0,
-        apply_scalar_function(op, std::span<double const>(args.data(), scalar_function_arity(op)))};
-    return Ok;
-}
-int64_t finite(double value) noexcept { return std::isfinite(value); }
 
-struct MirOwner {
-    MIR_context_t context = MIR_init();
-    bool generator = false;
-    MirOwner() { if (!context) throw std::bad_alloc(); }
-    ~MirOwner() {
-        if (generator) MIR_gen_finish(context);
-        MIR_finish(context);
-    }
-    MirOwner(MirOwner const&) = delete;
-    MirOwner& operator=(MirOwner const&) = delete;
+enum class BytecodeOp : uint8_t {
+    LoadLiteral,
+    LoadVariable,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+    Plus,
+    Not,
+    TestAndJumpIfFalse,
+    TestAndJumpIfTrue,
+    SetBoolFromSlot,
+    Compare,
+    CallFunction,
 };
-class Generator {
-    MIR_context_t ctx_;
-    MIR_item_t function_;
-    MIR_reg_t frame_, status_, flag_, integer_, number_;
-    MIR_label_t wrong_type_, divide_, overflow_, nonfinite_;
-    struct Helper { MIR_item_t prototype, symbol; };
-    Helper load_, truth_, finite_;
-    std::vector<MIR_label_t> continuations_;
-    Syntax const& syntax_;
-    MIR_op_t reg(MIR_reg_t value) { return MIR_new_reg_op(ctx_, value); }
-    MIR_op_t imm(int64_t value) { return MIR_new_int_op(ctx_, value); }
-    MIR_op_t real(double value) { return MIR_new_double_op(ctx_, value); }
-    MIR_op_t ref(MIR_item_t value) { return MIR_new_ref_op(ctx_, value); }
-    MIR_op_t label(MIR_label_t value) { return MIR_new_label_op(ctx_, value); }
-    MIR_op_t memory(size_t slot, size_t member, MIR_type_t type) {
-        auto offset = offsetof(Frame, slots) + slot * sizeof(Slot) + member;
-        return MIR_new_mem_op(ctx_, type, offset, frame_, 0, 1);
+
+struct BytecodeInsn {
+    BytecodeOp op = BytecodeOp::LoadLiteral;
+    uint8_t subop = 0;
+    uint16_t dst = 0;
+    uint16_t a = 0;
+    uint16_t b = 0;
+};
+static_assert(sizeof(BytecodeInsn) == 8);
+
+struct ScalarBytecodeProgram {
+    std::vector<BytecodeInsn> instructions;
+    std::vector<EvalSlot> literals;
+    uint16_t root_slot = 0;
+    uint16_t slot_count = 0;
+    bool compiled = false;
+
+    void compile(Syntax const& syntax) {
+        instructions.clear();
+        literals.clear();
+        instructions.reserve(syntax.nodes.size() + 4);
+        slot_count = static_cast<uint16_t>(syntax.nodes.size());
+        root_slot = static_cast<uint16_t>(syntax.root);
+        emit_node(syntax, syntax.root);
+        compiled = true;
     }
-    MIR_op_t kind(size_t slot) { return memory(slot, offsetof(Slot, kind), MIR_T_I64); }
-    MIR_op_t integer(size_t slot) { return memory(slot, offsetof(Slot, integer), MIR_T_I64); }
-    MIR_op_t number(size_t slot) { return memory(slot, offsetof(Slot, number), MIR_T_D); }
-    MIR_op_t original(size_t slot) { return memory(slot, offsetof(Slot, original), MIR_T_P); }
-    MIR_op_t continuation() {
-        return MIR_new_mem_op(ctx_, MIR_T_I64, offsetof(Frame, continuation), frame_, 0, 1);
-    }
-    MIR_op_t request() {
-        return MIR_new_mem_op(ctx_, MIR_T_I64, offsetof(Frame, request), frame_, 0, 1);
-    }
-    template<class... Operands>
-    void emit(MIR_insn_code_t code, Operands... operands) {
-        std::array<MIR_op_t, sizeof...(operands)> args{operands...};
-        MIR_append_insn(ctx_, function_, MIR_new_insn_arr(ctx_, code, args.size(), args.data()));
-    }
-    void mark(MIR_label_t point) { MIR_append_insn(ctx_, function_, point); }
-    void jump(MIR_label_t point) { emit(MIR_JMP, label(point)); }
-    Helper helper(char const* name, void* address, size_t integer_args, bool double_arg = false) {
-        auto result = MIR_T_I64;
-        std::array<MIR_var_t, 5> args{};
-        static char const* names[] = {"frame", "output", "op", "left", "right"};
-        size_t count = double_arg ? 1 : integer_args + 1;
-        for (size_t i = 0; i < count; ++i) {
-            args[i].type = double_arg ? MIR_T_D : i == 0 ? MIR_T_P : MIR_T_I64;
-            args[i].name = names[i];
+
+private:
+    void emit_node(Syntax const& syntax, size_t index) {
+        auto const& node = syntax.nodes[index];
+        uint16_t const dst = static_cast<uint16_t>(index);
+        switch (node.operation) {
+            case Operation::Literal: {
+                uint16_t const lit_idx = static_cast<uint16_t>(literals.size());
+                literals.push_back(pack(node.literal));
+                instructions.push_back({BytecodeOp::LoadLiteral, 0, dst, lit_idx, 0});
+                return;
+            }
+            case Operation::Variable:
+                instructions.push_back({BytecodeOp::LoadVariable, 0, dst,
+                                        static_cast<uint16_t>(node.argument), 0});
+                return;
+            case Operation::And:
+            case Operation::Or: {
+                emit_node(syntax, node.left);
+                size_t const branch_pc = instructions.size();
+                instructions.push_back({
+                    node.operation == Operation::And
+                        ? BytecodeOp::TestAndJumpIfFalse
+                        : BytecodeOp::TestAndJumpIfTrue,
+                    0, dst, static_cast<uint16_t>(node.left), 0});
+                emit_node(syntax, node.right);
+                instructions.push_back({BytecodeOp::SetBoolFromSlot, 0, dst,
+                                        static_cast<uint16_t>(node.right), 0});
+                instructions[branch_pc].b = static_cast<uint16_t>(instructions.size());
+                return;
+            }
+            case Operation::Not:
+                emit_node(syntax, node.left);
+                instructions.push_back({BytecodeOp::Not, 0, dst,
+                                        static_cast<uint16_t>(node.left), 0});
+                return;
+            case Operation::Neg:
+                emit_node(syntax, node.left);
+                instructions.push_back({BytecodeOp::Neg, 0, dst,
+                                        static_cast<uint16_t>(node.left), 0});
+                return;
+            case Operation::Plus:
+                emit_node(syntax, node.left);
+                instructions.push_back({BytecodeOp::Plus, 0, dst,
+                                        static_cast<uint16_t>(node.left), 0});
+                return;
+            case Operation::Add:
+            case Operation::Sub:
+            case Operation::Mul:
+            case Operation::Div:
+            case Operation::Compare:
+            case Operation::Function: {
+                emit_node(syntax, node.left);
+                if (node.right != node.left) emit_node(syntax, node.right);
+                BytecodeOp op = BytecodeOp::Add;
+                uint8_t subop = 0;
+                switch (node.operation) {
+                    case Operation::Add: op = BytecodeOp::Add; break;
+                    case Operation::Sub: op = BytecodeOp::Sub; break;
+                    case Operation::Mul: op = BytecodeOp::Mul; break;
+                    case Operation::Div: op = BytecodeOp::Div; break;
+                    case Operation::Compare:
+                        op = BytecodeOp::Compare;
+                        subop = static_cast<uint8_t>(node.argument);
+                        break;
+                    case Operation::Function:
+                        op = BytecodeOp::CallFunction;
+                        subop = static_cast<uint8_t>(node.argument);
+                        break;
+                    default: break;
+                }
+                instructions.push_back({op, subop, dst,
+                                        static_cast<uint16_t>(node.left),
+                                        static_cast<uint16_t>(node.right)});
+                return;
+            }
+            case Operation::EnumMember:
+                throw std::logic_error("Scalar expression has unresolved enum members");
         }
-        auto prototype_name = std::string(name) + "_prototype";
-        auto prototype = MIR_new_proto_arr(ctx_, prototype_name.c_str(), 1, &result, count, args.data());
-        auto symbol = MIR_new_import(ctx_, name);
-        MIR_load_external(ctx_, name, address);
-        return {prototype, symbol};
     }
-    template<class... Operands>
-    void call(Helper helper, MIR_reg_t output, Operands... operands) {
-        emit(MIR_CALL, ref(helper.prototype), ref(helper.symbol), reg(output), operands...);
-    }
-    void host_request(size_t index) {
-        auto resume = MIR_new_label(ctx_);
-        emit(MIR_MOV, continuation(), imm(continuations_.size()));
-        emit(MIR_MOV, request(), imm(index));
-        emit(MIR_RET, imm(HostRequest));
-        continuations_.push_back(resume);
-        mark(resume);
-    }
-    void numeric_check(size_t index) { emit(MIR_BGT, label(wrong_type_), kind(index), imm(Number)); }
-    void finite_check() {
-        call(finite_, flag_, reg(number_));
-        emit(MIR_BF, label(nonfinite_), reg(flag_));
-    }
-    void store_number(size_t output) {
-        emit(MIR_MOV, kind(output), imm(Number));
-        emit(MIR_DMOV, number(output), reg(number_));
-        emit(MIR_MOV, original(output), imm(0));
-    }
-    void store_integer(size_t output) {
-        emit(MIR_MOV, kind(output), imm(Integer));
-        emit(MIR_MOV, integer(output), reg(integer_));
-        emit(MIR_I2D, reg(number_), reg(integer_));
-        emit(MIR_DMOV, number(output), reg(number_));
-        emit(MIR_MOV, original(output), imm(0));
-    }
-    void emit_node(size_t index) {
-        auto const& node = syntax_.nodes[index];
-        if (node.operation == Operation::Literal) {
-            auto slot = pack(node.literal);
-            emit(MIR_MOV, kind(index), imm(slot.kind));
-            emit(MIR_MOV, integer(index), imm(slot.integer));
-            emit(MIR_DMOV, number(index), real(slot.number));
-            emit(MIR_MOV, original(index), MIR_new_uint_op(ctx_, reinterpret_cast<uintptr_t>(&node.literal)));
-            return;
-        }
-        if (node.operation == Operation::Variable) {
-            auto ready = MIR_new_label(ctx_);
-            call(load_, status_, reg(frame_), imm(index), imm(node.argument));
-            emit(MIR_BF, label(ready), reg(status_));
-            host_request(index);
-            mark(ready);
-            return;
-        }
-        emit_node(node.left);
-        if (node.operation == Operation::And || node.operation == Operation::Or) {
-            auto done = MIR_new_label(ctx_);
-            call(truth_, flag_, reg(frame_), imm(node.left));
-            emit(MIR_MOV, kind(index), imm(Boolean));
-            emit(MIR_MOV, original(index), imm(0));
-            emit(MIR_MOV, integer(index), reg(flag_));
-            emit(node.operation == Operation::And ? MIR_BF : MIR_BT, label(done), reg(flag_));
-            emit_node(node.right);
-            call(truth_, flag_, reg(frame_), imm(node.right));
-            emit(MIR_MOV, integer(index), reg(flag_));
-            mark(done);
-            return;
-        }
-        if (node.operation == Operation::Not) {
-            call(truth_, flag_, reg(frame_), imm(node.left));
-            emit(MIR_EQ, reg(flag_), reg(flag_), imm(0));
-            emit(MIR_MOV, kind(index), imm(Boolean));
-            emit(MIR_MOV, integer(index), reg(flag_));
-            emit(MIR_MOV, original(index), imm(0));
-            return;
-        }
-        if (node.operation == Operation::Neg || node.operation == Operation::Plus) {
-            numeric_check(node.left);
-            auto floating = MIR_new_label(ctx_), done = MIR_new_label(ctx_);
-            emit(MIR_BNE, label(floating), kind(node.left), imm(Integer));
-            if (node.operation == Operation::Neg) {
-                emit(MIR_SUBO, reg(integer_), imm(0), integer(node.left));
-                emit(MIR_BO, label(overflow_));
-            } else emit(MIR_MOV, reg(integer_), integer(node.left));
-            store_integer(index);
-            jump(done);
-            mark(floating);
-            emit(node.operation == Operation::Neg ? MIR_DNEG : MIR_DMOV, reg(number_), number(node.left));
-            store_number(index);
-            mark(done);
-            return;
-        }
-        if (node.right != node.left) emit_node(node.right);
-        if (node.operation == Operation::Compare || node.operation == Operation::Function) {
-            host_request(index);
-            return;
-        }
-        numeric_check(node.left);
-        numeric_check(node.right);
-        auto floating = MIR_new_label(ctx_), done = MIR_new_label(ctx_);
-        if (node.operation != Operation::Div) {
-            emit(MIR_BNE, label(floating), kind(node.left), imm(Integer));
-            emit(MIR_BNE, label(floating), kind(node.right), imm(Integer));
-            auto opcode = node.operation == Operation::Add ? MIR_ADDO :
-                          node.operation == Operation::Sub ? MIR_SUBO : MIR_MULO;
-            emit(opcode, reg(integer_), integer(node.left), integer(node.right));
-            emit(MIR_BO, label(overflow_));
-            store_integer(index);
-            jump(done);
-        }
-        mark(floating);
-        if (node.operation == Operation::Div)
-            emit(MIR_DBEQ, label(divide_), number(node.right), real(0));
-        auto opcode = node.operation == Operation::Add ? MIR_DADD :
-                      node.operation == Operation::Sub ? MIR_DSUB :
-                      node.operation == Operation::Mul ? MIR_DMUL : MIR_DDIV;
-        emit(opcode, reg(number_), number(node.left), number(node.right));
-        finite_check();
-        store_number(index);
-        mark(done);
-    }
-public:
-    Generator(MirOwner& owner, Syntax const& syntax) : ctx_(owner.context), syntax_(syntax) {
-        auto module = MIR_new_module(ctx_, "rulesforge_scalar");
-        load_ = helper("rf_scalar_cached", reinterpret_cast<void*>(load_cached), 2);
-        truth_ = helper("rf_scalar_truth", reinterpret_cast<void*>(truth), 1);
-        finite_ = helper("rf_scalar_finite", reinterpret_cast<void*>(finite), 0, true);
-        auto result = MIR_T_I64;
-        MIR_var_t argument{};
-        argument.type = MIR_T_P; argument.name = "frame";
-        function_ = MIR_new_func_arr(ctx_, "evaluate", 1, &result, 1, &argument);
-        frame_ = MIR_reg(ctx_, "frame", function_->u.func);
-        status_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "status");
-        flag_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "flag");
-        integer_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_I64, "integer");
-        number_ = MIR_new_func_reg(ctx_, function_->u.func, MIR_T_D, "number");
-        wrong_type_ = MIR_new_label(ctx_);
-        divide_ = MIR_new_label(ctx_); overflow_ = MIR_new_label(ctx_);
-        nonfinite_ = MIR_new_label(ctx_);
-        auto dispatch = MIR_new_label(ctx_), start = MIR_new_label(ctx_);
-        continuations_.push_back(start);
-        jump(dispatch);
-        mark(start);
-        emit_node(syntax.root);
-        emit(MIR_RET, imm(Ok));
-        mark(wrong_type_); emit(MIR_RET, imm(WrongType));
-        mark(divide_); emit(MIR_RET, imm(DivideByZero));
-        mark(overflow_); emit(MIR_RET, imm(Overflow));
-        mark(nonfinite_); emit(MIR_RET, imm(NonFinite));
-        mark(dispatch);
-        std::vector<MIR_op_t> destinations{continuation()};
-        for (auto target : continuations_) destinations.push_back(label(target));
-        MIR_append_insn(ctx_, function_,
-            MIR_new_insn_arr(ctx_, MIR_SWITCH, destinations.size(), destinations.data()));
-        MIR_finish_func(ctx_);
-        MIR_finish_module(ctx_);
-        MIR_load_module(ctx_, module);
-        MIR_gen_init(ctx_);
-        owner.generator = true;
-        MIR_link(ctx_, MIR_set_gen_interface, nullptr);
-    }
-    void* generate() { return MIR_gen(ctx_, function_); }
 };
 } // namespace
 
 struct ExpressionDescriptor::Impl {
     Syntax syntax;
-    std::optional<MirOwner> owner;
-    using Entry = int64_t (*)(Frame*);
-    Entry entry = nullptr;
+    ScalarBytecodeProgram bytecode;
     explicit Impl(Syntax parsed)
         : syntax(std::move(parsed)) {
         if (syntax.enum_members.empty()) generate();
     }
     void generate() {
-        Generator generator(owner.emplace(), syntax);
-        entry = reinterpret_cast<Entry>(generator.generate());
-        if (!entry) throw std::runtime_error("MIR failed to generate scalar expression");
+        bytecode.compile(syntax);
     }
 };
 ExpressionDescriptor::ExpressionDescriptor(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -874,45 +743,143 @@ bool ExpressionDescriptor::structurally_equal(ExpressionDescriptor const& other)
 }
 
 std::optional<ConstraintValue> ExpressionDescriptor::evaluate(Resolver resolver, void* context) const {
-    if (!impl_->entry) throw std::logic_error("Scalar expression has unresolved enum members");
-    if (!resolver && !impl_->syntax.variables.empty())
+    auto const& bc = impl_->bytecode;
+    if (!bc.compiled) throw std::logic_error("Scalar expression has unresolved enum members");
+    auto const& variables = impl_->syntax.variables;
+    if (!resolver && !variables.empty())
         throw std::invalid_argument("Scalar expression requires a variable resolver");
-    State state{impl_->syntax.variables};
-    Frame frame{};
-    frame.state = &state;
-    for (;;) switch (impl_->entry(&frame)) {
-        case Ok: return unpack(frame.slots[impl_->syntax.root]);
-        case Missing: return std::nullopt;
-        case HostRequest: {
-            auto const index = static_cast<size_t>(frame.request);
-            auto const& node = impl_->syntax.nodes[index];
-            switch (node.operation) {
-                case Operation::Variable: {
-                    auto& value = state.values[node.argument];
-                    value = resolver(context, state.variables[node.argument]);
-                    if (!value) return std::nullopt;
-                    auto packed = pack(*value);
-                    state.cached[node.argument] = packed;
-                    frame.slots[index] = packed;
-                    break;
-                }
-                case Operation::Compare:
-                    compare(&frame, index, node.argument, node.left, node.right);
-                    break;
-                case Operation::Function:
-                    if (function(&frame, index, node.argument, node.left, node.right) == WrongType)
-                        throw std::invalid_argument("Scalar function requires numeric operands");
-                    break;
-                default: throw std::logic_error("Invalid MIR host request");
-            }
-            break;
-        }
-        case WrongType: throw std::invalid_argument("Scalar arithmetic requires numeric operands");
-        case DivideByZero: throw std::domain_error("Scalar division by zero");
-        case Overflow: throw std::overflow_error("Scalar integer arithmetic overflow");
-        case NonFinite: throw std::domain_error("Non-finite scalar arithmetic result");
-        default: throw std::logic_error("Invalid MIR scalar status");
+
+    EvalSlot slots[max_operations];
+    uint64_t loaded_mask = 0;
+    EvalSlot cached_vars[max_variables];
+    std::array<std::optional<ConstraintValue>, 8> inline_values;
+    std::vector<std::optional<ConstraintValue>> heap_values;
+    if (variables.size() > inline_values.size()) {
+        heap_values.resize(variables.size());
     }
+    auto value_slot = [&](size_t ordinal) -> std::optional<ConstraintValue>& {
+        return variables.size() <= inline_values.size() ? inline_values[ordinal] : heap_values[ordinal];
+    };
+
+    auto const* code = bc.instructions.data();
+    size_t const code_size = bc.instructions.size();
+    auto const* lits = bc.literals.data();
+
+    for (size_t pc = 0; pc < code_size; ) {
+        auto const insn = code[pc++];
+        switch (insn.op) {
+            case BytecodeOp::LoadLiteral:
+                slots[insn.dst] = lits[insn.a];
+                break;
+            case BytecodeOp::LoadVariable: {
+                uint64_t const bit = uint64_t{1} << insn.a;
+                if ((loaded_mask & bit) != 0) {
+                    slots[insn.dst] = cached_vars[insn.a];
+                } else {
+                    auto& holder = value_slot(insn.a);
+                    holder = resolver(context, variables[insn.a]);
+                    if (!holder) return std::nullopt;
+                    auto packed = pack(*holder);
+                    cached_vars[insn.a] = packed;
+                    loaded_mask |= bit;
+                    slots[insn.dst] = packed;
+                }
+                break;
+            }
+            case BytecodeOp::TestAndJumpIfFalse: {
+                bool const flag = slot_truth(slots[insn.a]);
+                slots[insn.dst] = EvalSlot{Boolean, flag ? 1 : 0, 0.0, nullptr};
+                if (!flag) pc = insn.b;
+                break;
+            }
+            case BytecodeOp::TestAndJumpIfTrue: {
+                bool const flag = slot_truth(slots[insn.a]);
+                slots[insn.dst] = EvalSlot{Boolean, flag ? 1 : 0, 0.0, nullptr};
+                if (flag) pc = insn.b;
+                break;
+            }
+            case BytecodeOp::SetBoolFromSlot:
+                slots[insn.dst] = EvalSlot{Boolean, slot_truth(slots[insn.a]) ? 1 : 0, 0.0, nullptr};
+                break;
+            case BytecodeOp::Not:
+                slots[insn.dst] = EvalSlot{Boolean, slot_truth(slots[insn.a]) ? 0 : 1, 0.0, nullptr};
+                break;
+            case BytecodeOp::Neg:
+            case BytecodeOp::Plus: {
+                auto const& src = slots[insn.a];
+                if (src.kind > Number)
+                    throw std::invalid_argument("Scalar arithmetic requires numeric operands");
+                if (src.kind == Integer) {
+                    int64_t val = src.integer;
+                    if (insn.op == BytecodeOp::Neg) {
+                        if (__builtin_sub_overflow(int64_t{0}, src.integer, &val))
+                            throw std::overflow_error("Scalar integer arithmetic overflow");
+                    }
+                    slots[insn.dst] = EvalSlot{Integer, val, static_cast<double>(val), nullptr};
+                } else {
+                    double const val = insn.op == BytecodeOp::Neg ? -src.number : src.number;
+                    slots[insn.dst] = EvalSlot{Number, 0, val, nullptr};
+                }
+                break;
+            }
+            case BytecodeOp::Add:
+            case BytecodeOp::Sub:
+            case BytecodeOp::Mul:
+            case BytecodeOp::Div: {
+                auto const& left = slots[insn.a];
+                auto const& right = slots[insn.b];
+                if (left.kind > Number || right.kind > Number)
+                    throw std::invalid_argument("Scalar arithmetic requires numeric operands");
+                if (insn.op != BytecodeOp::Div && left.kind == Integer && right.kind == Integer) {
+                    int64_t res = 0;
+                    bool overflowed = false;
+                    if (insn.op == BytecodeOp::Add)
+                        overflowed = __builtin_add_overflow(left.integer, right.integer, &res);
+                    else if (insn.op == BytecodeOp::Sub)
+                        overflowed = __builtin_sub_overflow(left.integer, right.integer, &res);
+                    else
+                        overflowed = __builtin_mul_overflow(left.integer, right.integer, &res);
+                    if (overflowed)
+                        throw std::overflow_error("Scalar integer arithmetic overflow");
+                    slots[insn.dst] = EvalSlot{Integer, res, static_cast<double>(res), nullptr};
+                } else {
+                    double res = 0.0;
+                    if (insn.op == BytecodeOp::Div) {
+                        if (right.number == 0.0)
+                            throw std::domain_error("Scalar division by zero");
+                        res = left.number / right.number;
+                    } else if (insn.op == BytecodeOp::Add) {
+                        res = left.number + right.number;
+                    } else if (insn.op == BytecodeOp::Sub) {
+                        res = left.number - right.number;
+                    } else {
+                        res = left.number * right.number;
+                    }
+                    if (!std::isfinite(res))
+                        throw std::domain_error("Non-finite scalar arithmetic result");
+                    slots[insn.dst] = EvalSlot{Number, 0, res, nullptr};
+                }
+                break;
+            }
+            case BytecodeOp::Compare:
+                slots[insn.dst] = eval_compare(static_cast<CompareOp>(insn.subop),
+                                               slots[insn.a], slots[insn.b]);
+                break;
+            case BytecodeOp::CallFunction: {
+                auto const fn = static_cast<ScalarFunction>(insn.subop);
+                auto const arity = scalar_function_arity(fn);
+                auto const& left = slots[insn.a];
+                auto const& right = slots[insn.b];
+                if (left.kind > Number || (arity == 2 && right.kind > Number))
+                    throw std::invalid_argument("Scalar function requires numeric operands");
+                std::array<double, 2> args{left.number, right.number};
+                double const res = apply_scalar_function(fn, std::span<double const>(args.data(), arity));
+                slots[insn.dst] = EvalSlot{Number, 0, res, nullptr};
+                break;
+            }
+        }
+    }
+    return unpack(slots[bc.root_slot]);
 }
 bool ExpressionDescriptor::truthy(ConstraintValue const& value) {
     if (auto v = std::get_if<bool>(&value)) return *v;

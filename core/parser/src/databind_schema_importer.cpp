@@ -107,6 +107,7 @@ ParsedField convert_field(DataBindSchemaField const& field,
 
   if (collection_kind == "list" || collection_kind == "array") {
     out.type = FT_List;
+    out.cmeta_kind = CMETA_DATA_SEQUENCE;
     std::string inner_type = copy_string(field.inner_type);
     if (!inner_type.empty()) {
       out.type_params.push_back(make_type_parameter(inner_type, enum_names));
@@ -115,6 +116,7 @@ ParsedField convert_field(DataBindSchemaField const& field,
   }
   if (collection_kind == "set") {
     out.type = FT_Set;
+    out.cmeta_kind = CMETA_DATA_SET;
     std::string inner_type = copy_string(field.inner_type);
     if (!inner_type.empty()) {
       out.type_params.push_back(make_type_parameter(inner_type, enum_names));
@@ -123,6 +125,7 @@ ParsedField convert_field(DataBindSchemaField const& field,
   }
   if (collection_kind == "map") {
     out.type = FT_Map;
+    out.cmeta_kind = CMETA_DATA_MAP;
     std::string key_type = copy_string(field.key_type);
     std::string value_type = copy_string(field.value_type);
     if (!key_type.empty()) {
@@ -136,13 +139,18 @@ ParsedField convert_field(DataBindSchemaField const& field,
 
   if (field.is_enum) {
     out.type = FT_Enum;
+    out.cmeta_kind = CMETA_DATA_ENUM;
     if (!type.empty()) out.type_params.emplace_back(FT_Enum, type);
     return out;
   }
 
-  out.type = schema_type_to_field_type(type);
+  auto const spec = infer_scalar_field_spec(type);
+  out.type = spec.field_type;
+  out.cmeta_kind = spec.cmeta_kind;
+  out.bit_width = spec.bit_width;
   if (out.type == FT_Unknown || out.type == FT_Object) {
     out.type = FT_Object;
+    out.cmeta_kind = CMETA_DATA_STRUCT;
     if (!type.empty()) {
       out.type_params.emplace_back(FT_Object, type);
     }

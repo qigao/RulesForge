@@ -35,7 +35,8 @@
       },
       "private": {
         "deps": [
-          "RulesForge"
+          "RulesForge",
+          "cmeta_cmeta"
         ]
       }
     }

@@ -3,6 +3,7 @@
 #include "rules_forge.h"
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -50,21 +51,49 @@ struct Query {
   }
 };
 inline double number(ruleforge_fact_t fact, char const *field) {
-  double value = 0;
-  require(ruleforge_fact_get_field_as_double(fact, field, &value));
-  return value;
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || !data) throw std::runtime_error("Missing numeric field");
+  if (desc->kind == CMETA_DATA_FLOAT) {
+    if (size == 4) { float v = 0; std::memcpy(&v, data, 4); return v; }
+    double v = 0; std::memcpy(&v, data, 8); return v;
+  }
+  if (desc->kind == CMETA_DATA_SINT) {
+    if (size == 4) { int32_t v = 0; std::memcpy(&v, data, 4); return static_cast<double>(v); }
+    int64_t v = 0; std::memcpy(&v, data, 8); return static_cast<double>(v);
+  }
+  throw std::runtime_error("Expected numeric field");
+}
+inline int64_t integer(ruleforge_fact_t fact, char const *field) {
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || desc->kind != CMETA_DATA_SINT || !data) throw std::runtime_error("Expected int field");
+  if (size == 4) { int32_t v = 0; std::memcpy(&v, data, 4); return v; }
+  int64_t v = 0; std::memcpy(&v, data, 8); return v;
 }
 inline bool boolean(ruleforge_fact_t fact, char const *field) {
-  int value = 0;
-  require(ruleforge_fact_get_field_as_bool(fact, field, &value));
-  return value != 0;
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
+  size_t size = 0;
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || desc->kind != CMETA_DATA_BOOL || !data) throw std::runtime_error("Expected bool field");
+  bool v = false; std::memcpy(&v, data, sizeof(bool)); return v;
 }
 inline std::string text(ruleforge_fact_t fact, char const *field) {
-  // Example identifiers and actions are bounded well below this buffer size.
-  std::array<char, 128> buffer{};
+  cmeta_data_desc const *desc = nullptr;
+  void const *data = nullptr;
   size_t size = 0;
-  require(ruleforge_fact_get_field_as_string(fact, field, buffer.data(), buffer.size(), &size));
-  return {buffer.data(), size};
+  require(ruleforge_fact_get_field_cmeta(fact, field, &desc, &data, &size));
+  if (!desc || desc->kind != CMETA_DATA_STRING || !data) throw std::runtime_error("Expected string field");
+  unsigned char const *bytes = nullptr;
+  size_t len = 0;
+  if (cmeta_data_buffer_read(desc, data, 128, &bytes, &len) != CMETA_OK)
+    throw std::runtime_error("Failed to read CMeta string field");
+  return {bytes ? reinterpret_cast<char const *>(bytes) : "", len};
 }
 struct Evaluation {
   std::string action;
@@ -83,8 +112,8 @@ struct Session {
   ruleforge_fact_t insert(char const *type, std::string const &json) {
     ruleforge_fact_t *facts = nullptr;
     int count = 0;
-    require(ruleforge_session_add_facts(handle, type, RULES_FORGE_FORMAT_JSON, json.data(),
-                                        json.size(), nullptr, 0, &facts, &count));
+    require(ruleforge_session_insert_encoded(handle, type, RULES_FORGE_FORMAT_JSON, json.data(),
+                                             json.size(), nullptr, 0, &facts, &count));
     ruleforge_fact_t value = (facts && count > 0) ? facts[0] : nullptr;
     ruleforge_fact_array_free(facts);
     return value;
@@ -123,7 +152,7 @@ struct Session {
       if (text(row, "ticket") != ticket) continue;
       ++matches;
       value.action = text(row, "action");
-      require(ruleforge_fact_get_field_as_int(row, "count", &value.count));
+      value.count = integer(row, "count");
       value.mean = number(row, "meanRisk");
       value.peak = number(row, "peakRisk");
       value.cost = number(row, "expectedCost");

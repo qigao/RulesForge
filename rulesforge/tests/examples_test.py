@@ -29,7 +29,7 @@ class DemoTests(unittest.TestCase):
                                         text=True, timeout=15)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("--rfl", result.stdout)
-                self.assertIn("--validation", result.stdout)
+                self.assertIn("--trace", result.stdout)
                 self.assertNotIn("Version:", result.stdout)
                 self.assertEqual(result.stderr, "")
 
@@ -49,7 +49,6 @@ class DemoTests(unittest.TestCase):
 
     def test_missing_value_and_invalid_choice_fail_before_initialization(self):
         for options, diagnostic in ((["--rfl"], "requires a value"),
-                                    (["--validation", "invalid"], "validation"),
                                     (["--trace=invalid"], "cannot take a value")):
             with self.subTest(options=options):
                 result = subprocess.run([args.demo, *options], capture_output=True,
@@ -65,7 +64,7 @@ class DemoTests(unittest.TestCase):
         rules = str(args.root / "examples/payments/payments.rfl")
         facts = str(args.root / "examples/payments/payments_test_data.json")
         variants = [
-            [f"--rfl={rules}", f"--json={facts}", "--map=testOrders:Order", "--validation=strict"],
+            [f"--rfl={rules}", f"--json={facts}", "--map=testOrders:Order"],
             [rules, facts, "-m", "testOrders:Order"],
             ["-r", rules, facts, "-m", "testOrders:Order"],
             ["-m", "testOrders:Order", "--", rules, facts],

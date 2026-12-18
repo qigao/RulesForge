@@ -248,7 +248,7 @@ end
 
 所有 limits 都是必需的正值。示例数值是该场景的配置，不是生产容量建议。具体限额
 和可用类型见 [Script Programs](SCRIPT_PROGRAM.md)。`mode` 只选择 Toad
-interpreter/JIT；core RFL 标量表达式仍走其自身的 MIR 执行契约。
+interpreter/JIT；core RFL 标量表达式走内嵌无 JIT 字节码 VM 执行契约。
 
 设计 CALL 签名时，还要区分 DataBind 输入能力与当前脚本桥支持的形状：
 
