@@ -157,6 +157,80 @@ struct ThrowOnceBeforeFireListener final : IEngineListener {
 };
 
 suite("Engine Session") {
+    it("holds an aggregate export unless the completed policy run has one scoped permit") {
+        // Executable example for docs/architecture/decision-safeguards.md.
+        // The host supplies one trusted scope key binding the exact report and recipient.
+        ParsingResult parsed;
+        auto kb = build_knowledge_base(R"(
+            declare Report scope: String now: long identifiers: boolean review: boolean end
+            declare Grant scope: String expires: long end
+            declare StopOrder scope: String end
+            declare Finding reason: String end
+            rule "active grant" salience 10
+            when
+                $r: Report(identifiers == false && review == false)
+                Grant(scope == $r.scope && expires > $r.now)
+            then insert Finding { reason = "CANDIDATE" } end
+            rule "stop order"
+            when $r: Report() StopOrder(scope == $r.scope)
+            then insert Finding { reason = "STOP_ORDER" } end
+            rule "direct identifiers"
+            when Report(identifiers == true)
+            then insert Finding { reason = "IDENTIFIERS" } end
+            rule "needs review"
+            when Report(review == true)
+            then insert Finding { reason = "REVIEW" } end
+            query Findings() returns ($f: Finding) $f: Finding() end
+        )", parsed);
+        if (!parsed.success) throw_parse_failure(parsed);
+        check_not_null(kb.get());
+        auto evaluate = [&](int grants, char const* scope, int64_t expires, bool stop,
+                            bool identifiers, std::optional<bool> review, int budget) {
+            auto session = kb->create_session();
+            auto* report = session->create_fact("Report");
+            report->fields["scope"] = std::string("report-1");
+            report->fields["now"] = int64_t{10};
+            report->fields["identifiers"] = identifiers;
+            if (review) report->fields["review"] = *review;
+            session->add_fact(report);
+            for (int i = 0; i < grants; ++i) {
+                auto* grant = session->create_fact("Grant");
+                grant->fields["scope"] = std::string(scope);
+                grant->fields["expires"] = expires;
+                session->add_fact(grant);
+            }
+            if (stop) {
+                auto* order = session->create_fact("StopOrder");
+                order->fields["scope"] = std::string("report-1");
+                session->add_fact(order);
+            }
+            if (session->fire_all_rules(budget) == budget) return std::string("HOLD");
+            auto rows = session->execute_query("Findings");
+            if (!rows.success()) throw std::runtime_error(rows.error_message());
+            bool needs_review = false;
+            size_t candidates = 0;
+            for (auto row : rows) {
+                auto reason = row.getFieldAs<std::string>("$f", "reason").value();
+                if (reason == "STOP_ORDER" || reason == "IDENTIFIERS") return std::string("BLOCK");
+                if (reason == "REVIEW") needs_review = true;
+                else if (reason == "CANDIDATE") ++candidates;
+                else throw std::runtime_error("Unknown finding");
+            }
+            if (needs_review) return std::string("REVIEW");
+            return std::string(candidates == 1 ? "ELIGIBLE" : "HOLD");
+        };
+        check_equal(evaluate(1, "report-1", 11, false, false, false, 8), "ELIGIBLE");
+        check_equal(evaluate(0, "report-1", 11, false, false, false, 8), "HOLD");
+        check_equal(evaluate(2, "report-1", 11, false, false, false, 8), "HOLD");
+        check_equal(evaluate(1, "report-2", 11, false, false, false, 8), "HOLD");
+        check_equal(evaluate(1, "report-1", 10, false, false, false, 8), "HOLD");
+        check_equal(evaluate(1, "report-1", 11, false, false, std::nullopt, 8), "HOLD");
+        check_equal(evaluate(1, "report-1", 11, false, false, true, 8), "REVIEW");
+        check_equal(evaluate(1, "report-1", 11, false, true, true, 8), "BLOCK");
+        check_equal(evaluate(1, "report-1", 11, true, false, false, 8), "BLOCK");
+        check_equal(evaluate(1, "report-1", 11, true, false, false, 1), "HOLD");
+    }
+
     it("keeps independent rule matches across cancellation new facts and reset") {
         constexpr int rule_count = 32;
         constexpr int fact_count = 32;

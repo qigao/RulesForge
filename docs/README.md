@@ -1,6 +1,6 @@
 # RulesForge Documentation
 
-RulesForge 0.1.0 is an embedded RETE rule engine. Rules consume typed facts and
+RulesForge is an embedded PHREAK/RETE rule engine. Rules consume typed facts and
 produce changes inside a session. Programs additionally bind Toad RHS
 computations; external I/O remains owned by the host.
 
@@ -18,6 +18,7 @@ computations; external I/O remains owned by the host.
 | Browse sample rule packs | [Examples](../examples/README.md) |
 | Choose and run seven domain scenarios | [Scenario guide](SCENARIOS.md) |
 | Understand mock persistence, replay and delivery | [Scenario host contract](SCENARIOS.md#ownership-and-mock-apis) |
+| Design legal and ethical safeguards around rule decisions | [Decision safeguards proposal and executable example](architecture/decision-safeguards.md) |
 | Understand candidate optimization and solver boundaries | [Optimization and solvers](SCENARIOS.md#optimization-and-solvers) |
 | Bind Toad computations and reload complete generations | [Script Programs](./SCRIPT_PROGRAM.md) |
 | Run a complex RulesForge + Toad scenario | [Windowed maintenance](../examples/maintenance/README.md) |
@@ -34,5 +35,5 @@ this C ABI and the installed `RulesForge` shared library. The C++ headers under
 `core/include` are internal implementation interfaces and are not
 installed.
 
-Documents describe the current implementation, not a compatibility promise
-beyond the public headers and exported library ABI.
+The public headers and exported library ABI define compatibility. Design
+proposals describe additional controls that require explicit integration.
