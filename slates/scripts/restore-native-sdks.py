@@ -1,5 +1,6 @@
 """Restore explicitly selected published SDKs for the Slate build."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -16,11 +17,79 @@ def run(*args):
     return subprocess.check_output(list(map(str, args)), text=True).strip()
 
 
-def version(name):
-    value = os.environ[name]
+def version(name, values=os.environ):
+    value = values[name]
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?', value):
         raise ValueError(f'{name} must be an exact release version without v')
     return value
+
+
+def selected_versions(root, http_example):
+    versions = {repo: version(key) for repo, key in VERSIONS.items()}
+    if http_example:
+        path = root / 'examples/http/.env.example'
+        pins = {}
+        for line in path.read_text(encoding='utf-8-sig').splitlines():
+            if not line or line.startswith('#'):
+                continue
+            key, _, value = line.partition('=')
+            if key not in HTTP_VERSIONS.values() or key in pins:
+                raise ValueError(f'Unexpected or duplicate HTTP SDK selector: {key}')
+            pins[key] = value
+        for repo, key in HTTP_VERSIONS.items():
+            pinned = version(key, pins)
+            versions[repo] = version(key) if key in os.environ else pinned
+    return versions
+
+
+def qualify_toad_dependencies(manifest, versions):
+    # Toad records CHttp as a producer dependency. Only the HTTP host imports its SDK.
+    requirements = TOAD_DEPENDENCIES
+    if 'chttp' in versions:
+        requirements += (('CHttp', 'chttp'),)
+    else:
+        version('CHttp', manifest['dependencies'])
+    qualify_dependencies('ToadScript', manifest, versions, requirements)
+
+
+def qualify_dependencies(repo, manifest, versions, requirements):
+    conflicts = []
+    for key, dependency in requirements:
+        required = manifest['dependencies'][key]
+        selected = versions[dependency]
+        if required != selected:
+            conflicts.append(f'{key} {required} (selected {selected})')
+    if conflicts:
+        raise ValueError(f'{repo} {versions[repo]} requires ' + ', '.join(conflicts))
+
+
+def qualify_wasm_dependencies(manifest, producer, versions):
+    selected = {key: versions[key] for key in TURBOWASM_DEPENDENCIES}
+    if manifest['dependencies'] != selected or producer['dependencies'] != selected:
+        raise ValueError('TurboWasm manifest and producer must match the selected dependency set')
+
+
+@contextmanager
+def sdk_root(archive, target, receipt, payload, transport):
+    """Publish a new SDK and its receipt only after all checks in the caller succeed."""
+    if target.exists():
+        if json.loads((target / 'receipt.json').read_text()) != receipt:
+            raise ValueError('SDK receipt mismatch; choose a fresh destination: ' + str(target))
+        yield target
+        return
+
+    with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+        staging = Path(temporary) / 'sdk'
+        if archive.suffix == '.zip':
+            transport.safe_extract(archive, staging)
+        else:
+            staging.mkdir()
+            with tarfile.open(archive) as package:
+                package.extractall(staging, filter='data')
+        selected_root = staging / payload
+        yield selected_root
+        (selected_root / 'receipt.json').write_text(json.dumps(receipt) + '\n')
+        selected_root.rename(target)
 
 
 def main():
@@ -28,6 +97,7 @@ def main():
     parser.add_argument('--rid', required=True, choices=PROFILES)
     parser.add_argument('--host-rid', choices=HOST_RIDS)
     parser.add_argument('--profile', choices=SDK_PROFILES)
+    parser.add_argument('--http-example', action='store_true')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     profile = args.profile or PROFILES[args.rid][0]
@@ -37,7 +107,7 @@ def main():
     host_rid = args.host_rid or args.rid
     if host_rid not in HOST_RIDS:
         raise ValueError('Cross builds require --host-rid for the generator host')
-    versions = {repo: version(key) for repo, key in VERSIONS.items()}
+    versions = selected_versions(root, args.http_example)
     slate_version = version('SLATE_VERSION')
     infra = Path(os.environ['VCPKG_CACHE_REPOSITORY_ROOT']).resolve()
     if run('git', '-C', infra, 'rev-parse', 'HEAD') != run(
@@ -53,6 +123,8 @@ def main():
     archives = destination / 'archives'
     archives.mkdir(parents=True, exist_ok=True)
     environment = {key: versions[repo] for repo, key in VERSIONS.items()}
+    if args.http_example:
+        environment.update({key: versions[repo] for repo, key in HTTP_VERSIONS.items()})
     environment.update(VCPKG_TARGET_TRIPLET=triplet,
                        VCPKG_CACHE_REPOSITORY_ROOT=infra.as_posix())
     if args.rid == 'android-arm64-v8a':
@@ -130,15 +202,11 @@ def main():
             manifest = json.loads(metadata.read_text(encoding='utf-8-sig'))
             producer, = [s for s in manifest['sdks'] if s['profile'] == selected_profile]
             item = asset(repo, name)
-            # TODO(P2-upstream-sync): Restore exact CMeta/SaltsUtils equality for chttp/turbodb
-            # once downstream releases matching CMeta 0.1.18 + SaltsUtils 0.1.19 are published.
-            required_deps = SLATE_SDK_DEPENDENCIES[repo]
+            qualify_dependencies(repo, manifest, versions, SLATE_SDK_DEPENDENCIES[repo])
             if (manifest['schema'] != 1 or manifest['version'] != versions[repo]
                     or manifest['tag'] != release(repo)['tag_name']
                     or producer['file'] != name or producer['sizeBytes'] != item['size']
-                    or 'sha256:' + producer['sha256'] != item['digest']
-                    or any(manifest['dependencies'][key] != versions[dependency]
-                           for key, dependency in required_deps)):
+                    or 'sha256:' + producer['sha256'] != item['digest']):
                 raise ValueError(f'{repo} manifest does not qualify the selected SDK/dependency set')
         elif repo == 'turbowasm':
             metadata, _ = download(repo, 'release-manifest.json',
@@ -146,15 +214,12 @@ def main():
             manifest = json.loads(metadata.read_text(encoding='utf-8-sig'))
             producer, = [s for s in manifest['sdks'] if s['profile'] == selected_profile]
             item = asset(repo, name)
-            # TODO(P2-upstream-sync): Restore exact dependency equality for turbowasm
-            # once a TurboWasm release matching CMeta 0.1.18 + SaltsUtils 0.1.19 is published.
+            qualify_wasm_dependencies(manifest, producer, versions)
             if (manifest['schema'] != 1 or manifest['repository'] != 'qigao/turbowasm'
                     or manifest['version'] != versions[repo]
                     or manifest['tag'] != release(repo)['tag_name']
                     or manifest['slate_version'] != slate_version
                     or manifest['cache_version'] != versions['vcpkg-cache']
-                    or manifest['dependencies']['salts-base'] != versions['salts-base']
-                    or producer['dependencies'] != manifest['dependencies']
                     or producer['cache_version'] != manifest['cache_version']
                     or producer['version'] != manifest['version']
                     or producer['source'] != manifest['commit']
@@ -171,38 +236,20 @@ def main():
         target = destination / f'{repo}-{versions[repo]}-{selected_profile}'
         receipt = dict(repository=repo, version=versions[repo], profile=selected_profile,
                        sha256=item['digest'][7:])
-        if target.exists():
-            if json.loads((target / 'receipt.json').read_text()) != receipt:
-                raise ValueError('SDK receipt mismatch; choose a fresh destination: ' + str(target))
-        else:
-            with tempfile.TemporaryDirectory(dir=destination) as temporary:
-                staging = Path(temporary) / 'sdk'
-                if archive.suffix == '.zip':
-                    transport.safe_extract(archive, staging)
-                else:
-                    staging.mkdir()
-                    with tarfile.open(archive) as package:
-                        package.extractall(staging, filter='data')
-                selected_root = staging / payload
-                (selected_root / 'receipt.json').write_text(json.dumps(receipt) + '\n')
-                selected_root.rename(target)
-        if not (target / required_file).is_file():
-            raise ValueError('Incomplete SDK: ' + str(target / required_file))
-        if repo == 'TurboScript':
-            manifest = json.loads((target / 'toad-sdk-manifest.json').read_text(encoding='utf-8-sig'))
-            producer = json.loads(run('gh', 'api',
-                f'repos/qigao/{repo}/actions/runs/{manifest["producer_run"]}'))
-            # TODO(P2-upstream-sync): Restore exact CMeta/SaltsUtils/CNet/CHttp equality for TurboScript
-            # once a Toad release matching CMeta 0.1.18 + SaltsUtils 0.1.19 is published.
-            if (manifest['schema'] != 1 or manifest['version'] != versions[repo]
-                    or manifest['profile'] != selected_profile or manifest['rid'] != args.rid
-                    or producer['conclusion'] != 'success'
-                    or producer['head_sha'] != manifest['commit']
-                    or any(manifest['dependencies'][key] != versions[dependency]
-                           for key, dependency in (
-                               ('SaltsBase', 'salts-base'),
-                               ('vcpkg_cache', 'vcpkg-cache')))):
-                raise ValueError('Toad manifest does not qualify the selected SDK/dependency set')
+        with sdk_root(archive, target, receipt, payload, transport) as candidate:
+            if not (candidate / required_file).is_file():
+                raise ValueError('Incomplete SDK: ' + str(candidate / required_file))
+            if repo == 'ToadScript':
+                manifest = json.loads((candidate / 'toad-sdk-manifest.json').read_text(encoding='utf-8-sig'))
+                qualify_toad_dependencies(manifest, versions)
+                if (manifest['schema'] != 1 or manifest['version'] != versions[repo]
+                        or manifest['profile'] != selected_profile or manifest['rid'] != args.rid
+                        or manifest['dependencies']['slate'] != slate_version):
+                    raise ValueError('Toad manifest does not qualify the selected SDK/dependency set')
+                producer = json.loads(run('gh', 'api',
+                    f'repos/qigao/{repo}/actions/runs/{manifest["producer_run"]}'))
+                if producer['conclusion'] != 'success' or producer['head_sha'] != manifest['commit']:
+                    raise ValueError('Toad producer CI does not qualify the selected SDK')
         environment[prefix + '_ROOT'] = target.as_posix()
         print(f'Restored {repo} {versions[repo]} ({selected_profile})', file=sys.stderr)
 
@@ -213,12 +260,13 @@ def main():
                     'linux-clang-x64': 'linux-x64', 'linux-clang-arm64': 'linux-arm64',
                     'macos-clang-arm64': 'macos-arm64'}.get(profile, profile)
     sdk('salts-cnet', 'SALTS_CORE', 'share/slate/cnet/pkg.json', cnet_profile)
-    sdk('TurboScript', 'TOAD', 'share/Toad/module.json', profile,
-        archive_name=f'toad-{versions["TurboScript"]}-{profile}.tar.gz', payload=args.rid)
-    sdk('chttp', 'CHTTP', 'share/slate/chttp_app/pkg.json', profile)
-    sdk('turbodb', 'TURBODB', 'share/slate/turbo_orm/pkg.json', profile)
-    sdk('turbowasm', 'TURBOWASM', 'share/slate/turbowasm/pkg.json', profile,
-        archive_name=f'TurboWasm-{versions["turbowasm"]}-{profile}.zip')
+    sdk('ToadScript', 'TOAD', 'share/Toad/module.json', profile,
+        archive_name=f'toad-{versions["ToadScript"]}-{profile}.tar.gz', payload=args.rid)
+    if args.http_example:
+        sdk('chttp', 'CHTTP', 'share/slate/chttp_app/pkg.json', profile)
+        sdk('turbodb', 'TURBODB', 'share/slate/turbo_orm/pkg.json', profile)
+        sdk('turbowasm', 'TURBOWASM', 'share/slate/turbowasm/pkg.json', profile,
+            archive_name=f'TurboWasm-{versions["turbowasm"]}-{profile}.zip')
     if host_rid != args.rid:
         host_profile, host_triplet = PROFILES[host_rid]
         sdk('salts-base', 'SALTS_BASE_HOST', 'share/slate/salts/pkg.json',
@@ -258,21 +306,23 @@ def main():
             'bin/re2c.exe' if host_rid.startswith('windows') else 'bin/re2c', 'RE2C_ROOT', True)
     package('vcpkg-cache', 'Qigao.Lemon.Binary', '1.0.0', 'tools/' + host_rid,
             'bin/lemon.exe' if host_rid.startswith('windows') else 'bin/lemon', 'LEMON_ROOT', True)
-    output = root / 'build/native-sdk-environment.json'
+    output = root / 'build' / ('http-sdk-environment.json' if args.http_example else 'native-sdk-environment.json')
     output.write_text(json.dumps(environment, indent=2) + '\n')
     print(json.dumps(environment))
 
 
 VERSIONS = {'vcpkg-cache': 'VCPKG_CACHE_VERSION', 'salts-base': 'SALTS_BASE_VERSION',
             'cmeta': 'CMETA_VERSION', 'salts-utils': 'SALTS_UTILS_VERSION',
-            'salts-cnet': 'SALTS_CORE_VERSION', 'TurboScript': 'TOAD_VERSION',
-            'chttp': 'CHTTP_VERSION', 'turbodb': 'TURBODB_VERSION',
-            'turbowasm': 'TURBOWASM_VERSION'}
+            'salts-cnet': 'SALTS_CORE_VERSION', 'ToadScript': 'TOAD_VERSION'}
+HTTP_VERSIONS = {'chttp': 'CHTTP_VERSION', 'turbodb': 'TURBODB_VERSION',
+                 'turbowasm': 'TURBOWASM_VERSION'}
 SLATE_SDK_DEPS = (('SaltsBase', 'salts-base'), ('CMeta', 'cmeta'),
                   ('vcpkg-cache', 'vcpkg-cache'))
-# TODO(P2-upstream-sync): Restore CMeta/SaltsUtils strict match for chttp/turbodb after their 0.1.18/0.1.19 release.
-SLATE_SDK_DOWNSTREAM_DEPS = (('SaltsBase', 'salts-base'), ('vcpkg-cache', 'vcpkg-cache'),
-                             ('SaltsCNet', 'salts-cnet'))
+SLATE_SDK_DOWNSTREAM_DEPS = SLATE_SDK_DEPS + (('SaltsUtils', 'salts-utils'),
+                                              ('SaltsCNet', 'salts-cnet'))
+TOAD_DEPENDENCIES = (('SaltsBase', 'salts-base'), ('CMeta', 'cmeta'),
+                     ('SaltsUtils', 'salts-utils'), ('CNet', 'salts-cnet'),
+                     ('vcpkg_cache', 'vcpkg-cache'))
 SLATE_SDK_DEPENDENCIES = {'salts-utils': SLATE_SDK_DEPS, 'chttp': SLATE_SDK_DOWNSTREAM_DEPS,
                           'turbodb': SLATE_SDK_DOWNSTREAM_DEPS}
 TURBOWASM_DEPENDENCIES = ('chttp', 'cmeta', 'salts-base', 'salts-cnet', 'salts-utils', 'turbodb')

@@ -36,14 +36,14 @@ the rule and is rethrown to the caller. [WebAssembly JS API](https://www.w3.org/
 
 The preview takes a matched `Order` and returns an updated copy with `total` set
 to `40`. JavaScript owns browser host callbacks, values and the pending update.
-RulesForge Program scripts use ToadScript. Toad 0.1.6 publishes a separate numeric AOT
-Wasm example. The native RulesForge HTTP host runs ToadScript through the installed
-provider. [RHS compilation design](architecture/mir-jit-execution.md#浏览器-rhs-预编译) · [Toad browser Wasm supplement](https://github.com/qigao/ToadScript/releases/tag/v0.1.6)
+Native RulesForge Programs execute ToadScript through the installed provider.
+The browser preview handles RHS requests in JavaScript.
+[RHS compilation design](architecture/mir-jit-execution.md#浏览器-rhs-预编译)
 
 ## Deployment
 
 Use the same exact SDK restoration entry as the rest of RulesForge, selecting
-Toad 0.1.6 through `TOAD_VERSION` and its qualified `TOAD_ROOT`. Base, CMeta,
+Toad 0.1.7 through `TOAD_VERSION` and its qualified `TOAD_ROOT`. Base, CMeta,
 Utils, CNet, CHttp and cache versions must match the Toad manifest. Slate imports the published SDK metadata. Windows uses `toad_script.dll`.
 
 Install the `rulesforge_toad` target with Slate. A deployment
@@ -85,16 +85,21 @@ filename differs by platform):
 
 ### ToadScript
 
-Use synchronous `function` declarations for `CALL` exports. When upgrading an
-existing bundle, migrate its Toad source to the 0.1.6 syntax, including
+Use synchronous `function` declarations for `CALL` exports. For bundles
+predating Toad 0.1.6, migrate the declaration and expression syntax, including
 `function`, `null`, `!=`, `else if` and `map{...}`.
 [Toad 0.1.6 upgrade notes](https://github.com/qigao/ToadScript/releases/tag/v0.1.6)
 
-Toad CALL exports execute through the released Toad MIR-JIT backend
-(`TOAD_SCRIPT_EXEC_JIT`) over the module/instance ABI. Each call gets a fresh
-instance and does not retain script globals between calls. There is no bundle
-`mode` switch or interpreter fallback. Core RFL scalar expressions and RHS
-control flow compile to their own MIR-JIT programs and retain RFL semantics.
+The provider creates a fresh Toad instance for each CALL. Script globals do
+not persist across calls. The bundle schema rejects a `mode` field. Core RFL
+scalar expressions run on the embedded bytecode VM independently of Toad.
+
+The provider uses the [Toad 0.1.7 AST interpreter](https://github.com/qigao/ToadScript/releases/tag/v0.1.7).
+Rebuild the host and plugins together against one qualified SDK set.
+When migrating, integer arithmetic can retain INT64. For a `double` field,
+produce a NUMBER explicitly, for example by initializing a counter with
+`0.0`. The [tariff example](../examples/service_entitlements/calculations.toad)
+keeps bounded integer cents until the final conversion to `double`.
 
 ### Program limits
 
@@ -103,7 +108,7 @@ Every limit is required and positive. The deployment has at most 64 modules,
 bundle/rules/signature/script text. Materialized signature shapes have a combined 65,536-node limit and a depth
 limit of 32, including repeated expansion of named types. Values and copied RHS results
 are bounded; the accumulated copied result budget applies to the entire RHS, including
-results subsequently leaving a lexical scope. No automatic retry or JIT fallback
+results subsequently leaving a lexical scope. No automatic retry or backend switch
 occurs. Memory byte accounting is a boundary budget, not a hard process RSS cap.
 
 The signature schema uses DataBind syntax:
@@ -269,11 +274,10 @@ capacity is reached. Destroy streams before closing their owner session.
 
 The [scenario guide](SCENARIOS.md) links seven independent domain examples. Each
 contains schema-bound mock responses, RFL policy, a pure Toad computation module,
-an executable, generated interpreter/JIT bundles and formal tests. They share
+an executable, a generated bundle and formal tests. They share
 only the C API host adapter and mock persistence/delivery protocol.
 
-Every business suite includes an explicit JIT case using the released runtime.
-That qualification covers the asserted computations. These examples create
+The business suites check computations through the released provider. These examples create
 stateful Program sessions, including the cold-chain length window. The
 The Slate test `script_program_test` exercises Toad calls from a Continuous Program
 session with event-time windows.

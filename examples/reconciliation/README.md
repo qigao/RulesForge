@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/reconciliation_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/reconciliation/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -43,6 +43,6 @@ computation. The [scenario host contract](../../docs/SCENARIOS.md#ownership-and-
 defines ownership, capacity, atomic mock commits, idempotency and explicit delivery.
 Mock persistence has no disk/crash durability and performs no real external actions.
 
-Formal tests cover: All four classifications, tolerance-aware floating comparison, conflicting external records, invalid scale failure, and released Toad JIT.
+Formal tests cover: All four classifications, tolerance-aware floating comparison, conflicting external records, invalid scale failure, and results from the Toad provider.
 
 This demonstrates bounded in-memory reconciliation, not database change capture or distributed deduplication. Source business keys, decision IDs and transport event IDs have different meanings. No identity conversion is substituted when a model is invalid.

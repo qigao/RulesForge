@@ -13,6 +13,7 @@ function price(units, baseCents, includedUnits, unitCents, creditCents) {
     if (excess < 0) { excess = 0; };
     amount = baseCents + excess * unitCents - creditCents;
     if (amount < 0) { amount = 0; };
-    return map {amountCents:amount};
+    // Price.amountCents is double. Convert once after the bounded integer calculation.
+    return map {amountCents:amount * 1.0};
 };
 export("price");

@@ -4,6 +4,7 @@ param(
   [string]$Rid,
   [string]$HostRid,
   [string]$Profile,
+  [switch]$HttpExample,
   [switch]$Local
 )
 
@@ -12,10 +13,10 @@ $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if ($Local) {
   $localFields = @(
     'SLATE_VERSION', 'VCPKG_CACHE_VERSION', 'SALTS_BASE_VERSION', 'CMETA_VERSION',
-    'SALTS_UTILS_VERSION', 'SALTS_CORE_VERSION', 'TOAD_VERSION', 'CHTTP_VERSION',
-    'TURBODB_VERSION', 'TURBOWASM_VERSION',
+    'SALTS_UTILS_VERSION', 'SALTS_CORE_VERSION', 'TOAD_VERSION',
     'VCPKG_CACHE_REPOSITORY_ROOT', 'LLVM_MINGW_ROOT', 'ANDROID_NDK_TOOLCHAIN_DIR'
   )
+  if ($HttpExample) { $localFields += @('CHTTP_VERSION', 'TURBODB_VERSION', 'TURBOWASM_VERSION') }
   foreach ($line in Get-Content -LiteralPath (Join-Path $repositoryRoot '.env')) {
     if ($line -match '^([^#=]+)=(.*)$' -and $localFields -contains $Matches[1]) {
       [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
@@ -28,6 +29,7 @@ if ($Local) {
 $arguments = @((Join-Path $PSScriptRoot 'restore-native-sdks.py'), '--rid', $Rid)
 if ($HostRid) { $arguments += @('--host-rid', $HostRid) }
 if ($Profile) { $arguments += @('--profile', $Profile) }
+if ($HttpExample) { $arguments += '--http-example' }
 $restoredJson = & python @arguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $restored = ($restoredJson -join [Environment]::NewLine) | ConvertFrom-Json -AsHashtable

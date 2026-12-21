@@ -25,9 +25,6 @@ jobs:
       CMETA_VERSION: ${{ steps.version.outputs.CMETA_VERSION }}
       SALTS_UTILS_VERSION: ${{ steps.version.outputs.SALTS_UTILS_VERSION }}
       SALTS_CORE_VERSION: ${{ steps.version.outputs.SALTS_CORE_VERSION }}
-      CHTTP_VERSION: ${{ steps.version.outputs.CHTTP_VERSION }}
-      TURBODB_VERSION: ${{ steps.version.outputs.TURBODB_VERSION }}
-      TURBOWASM_VERSION: ${{ steps.version.outputs.TURBOWASM_VERSION }}
       TOAD_VERSION: ${{ steps.version.outputs.TOAD_VERSION }}
     steps:
       - uses: actions/checkout@v4
@@ -66,9 +63,6 @@ jobs:
       CMETA_VERSION: ${{ needs.metadata.outputs.CMETA_VERSION }}
       SALTS_UTILS_VERSION: ${{ needs.metadata.outputs.SALTS_UTILS_VERSION }}
       SALTS_CORE_VERSION: ${{ needs.metadata.outputs.SALTS_CORE_VERSION }}
-      CHTTP_VERSION: ${{ needs.metadata.outputs.CHTTP_VERSION }}
-      TURBODB_VERSION: ${{ needs.metadata.outputs.TURBODB_VERSION }}
-      TURBOWASM_VERSION: ${{ needs.metadata.outputs.TURBOWASM_VERSION }}
       TOAD_VERSION: ${{ needs.metadata.outputs.TOAD_VERSION }}
       SLATE_PLATFORM: ${{ matrix.platform }}
       SLATE_COMPILER: ${{ matrix.compiler }}
@@ -175,8 +169,7 @@ jobs:
             native_tests='${{ matrix.native }}';
             dependencies=@{vcpkg_cache=$env:VCPKG_CACHE_VERSION; SaltsBase=$env:SALTS_BASE_VERSION;
               CMeta=$env:CMETA_VERSION; SaltsUtils=$env:SALTS_UTILS_VERSION;
-              CNet=$env:SALTS_CORE_VERSION; Toad=$env:TOAD_VERSION; CHttp=$env:CHTTP_VERSION;
-              TurboDB=$env:TURBODB_VERSION; TurboWasm=$env:TURBOWASM_VERSION; Slate=$env:SLATE_VERSION}} |
+              CNet=$env:SALTS_CORE_VERSION; Toad=$env:TOAD_VERSION; Slate=$env:SLATE_VERSION}} |
             ConvertTo-Json -Depth 5 | Set-Content "$prefix/rulesforge-sdk-manifest.json" -Encoding utf8
           New-Item -ItemType Directory -Path "stage/$env:RID", dist -Force | Out-Null
           Copy-Item -Path "$prefix/*" -Destination "stage/$env:RID" -Recurse

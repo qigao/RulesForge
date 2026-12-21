@@ -1,4 +1,5 @@
 #include "script/script_provider.hpp"
+#include <toad/types.h> // Complete toad_value_t before script.h declares C functions returning it.
 #include <toad/script.h>
 
 #include <algorithm>
@@ -151,7 +152,7 @@ int create_instance(ToadSession &s, size_t binding, toad_script_instance_t **ins
   auto &e = s.exports.at(binding);
   toad_script_instance_options_t options;
   toad_script_instance_options_init(&options);
-  options.mode = TOAD_SCRIPT_EXEC_JIT;
+  options.mode = TOAD_SCRIPT_EXEC_INTERPRETER;
   options.max_retained_bytes = s.limits.retained_bytes;
   options.max_stack_bytes = s.limits.stack_bytes;
   options.max_recursion = s.limits.recursion;

@@ -10,8 +10,7 @@ import subprocess
 
 SDK_VERSIONS = (
     "SLATE_VERSION", "VCPKG_CACHE_VERSION", "SALTS_BASE_VERSION", "CMETA_VERSION",
-    "SALTS_UTILS_VERSION", "SALTS_CORE_VERSION", "CHTTP_VERSION", "TURBODB_VERSION",
-    "TURBOWASM_VERSION", "TOAD_VERSION",
+    "SALTS_UTILS_VERSION", "SALTS_CORE_VERSION", "TOAD_VERSION",
 )
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hh", ".hpp", ".py", ".js", ".mjs", ".ps1"}

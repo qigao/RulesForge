@@ -8,7 +8,7 @@ schema、RFL 规则、Toad 计算模块、宿主适配器，以及可选的 CMet
 文件名为 `libRulesForge.dll`，导入库为 `libRulesForge.dll.a`。文件名按 SDK 的
 编译器/profile 选择，应用不手工拼接或重命名导入库。
 
-本文依据当前 checkout 的公开头文件、可运行示例和已选用的 Toad 0.1.6 发布 SDK。
+本文依据当前 checkout 的公开头文件、可运行示例和已选用的 Toad 0.1.7 发布 SDK。
 消费 SDK 时，应核对其源提交、公开头文件、provider 和上游版本是否与需要的能力
 一致；项目版本字符串不能代替这项匹配。
 
@@ -247,13 +247,14 @@ end
 引用、字面量或前一次计算结果；整体 Fact/Token 指针不进入计算边界。
 
 所有 limits 都是必需的正值。示例数值是该场景的配置，不是生产容量建议。具体限额
-和可用类型见 [Script Programs](SCRIPT_PROGRAM.md)。`mode` 只选择 Toad
-interpreter/JIT；core RFL 标量表达式走内嵌无 JIT 字节码 VM 执行契约。
+和可用类型见 [Script Programs](SCRIPT_PROGRAM.md)。bundle 会拒绝 `mode` 字段。
+Toad 提供器执行 CALL，RFL 标量表达式由内嵌字节码 VM 执行。
 
 设计 CALL 签名时，还要区分 DataBind 输入能力与当前脚本桥支持的形状：
 
 - 使用明确的标量或命名 message；结果记录的字段集合和类型必须完全匹配。
-- 脚本算术产生的 NUMBER 声明为 `double`，不隐式转换为 `int64` 或 Money。
+- 整数运算可能保留 INT64。返回 `double` 时应显式产生 NUMBER，例如以 `0.0` 初始化计数器。
+  绑定层不会把 INT64 隐式转成 NUMBER，也不会把 NUMBER 隐式转成 `int64` 或 Money。
   大整数、Decimal/Money 的精确传输不等于任意精度计算；算法需要明确数值域。
 - 当前桥的 `uint64` 限于 INT64_MAX。可空字段、嵌套记录和列表按已支持形状处理；
   optional/default、enum、时间、bytes、set、任意 map 等签名形式以 Program 文档
@@ -580,7 +581,7 @@ RHS 失败回滚当前规则，先前已提交的规则仍保留。回滚失败�
 |---|---|
 | schema | 必需字段、错误类型、嵌套形状、数值范围和所有权 |
 | 规则 | 匹配/不匹配、关联隔离、重复激活、边界条件和原因码 |
-| 计算 | 正常值、非法域、溢出/非有限、返回字段与类型、解释器/JIT |
+| 计算 | 正常值、非法域、溢出/非有限、返回字段与类型、脚本运行限额 |
 | 阶段和窗口 | ready、检查点、退出窗口、其他对象的隔离 |
 | 宿主 | 结果缺失、稳定 ID、原子存储失败、重复与冲突、投递确认 |
 | 原生模块 | 导出/签名准入、缺失和重复模块、并发、数值失败与 leases |
@@ -628,7 +629,7 @@ Release 完整构建及 79/79 CTest、新增 47 个 TinyTest case；详见
 | firing 成功但业务结果不完整 | 查询完整性、输入 join 键、缺少事实、门槛和 firing 预算；fired 数不代表业务成功 |
 | 计算值丢精度 | 区分 RFL 整数语义与 Toad NUMBER；限定数值域或选择明确的原生算法契约 |
 | reload 后旧会话未变化 | 旧 session 固定原 generation，创建新 session 才使用新包 |
-| 启用 JIT 后脚本错误 | 错误直接传播，修复脚本/配置；不自动回到解释器 |
+| CALL 执行失败 | 读取脚本诊断，核对绑定、限额及运行库版本 |
 
 更多可运行业务见 [七类场景](SCENARIOS.md)，规则语法见 [RFL 参考](dsl.md)，
 生产环境配置见 [部署指南](DEPLOYMENT.md)。

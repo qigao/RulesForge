@@ -14,6 +14,13 @@ suite("Service entitlement and plan selection") {
         check_equal(repository.get("quote-1").target.view(), std::string_view("basic"));
         check_equal(repository.get("quote-1").metric, 1200.0);
     }
+    it("returns a zero price when the credit exceeds the entire charge") {
+        auto input = service_entitlements::input;
+        input[2].json = R"({"id":"basic","region":"CN","baseCents":1000,"includedUnits":300,"unitCents":20,"creditCents":1001,"rank":1,"offered":true})";
+        auto repository = run_fixture(input);
+        check_equal(repository.get("quote-1").target.view(), std::string_view("basic"));
+        check_equal(repository.get("quote-1").metric, 0.0);
+    }
     it("does not grant a plan to an inactive customer") {
         auto input = service_entitlements::input;
         input[0].json = R"({"id":"customer-1","region":"CN","active":false})";

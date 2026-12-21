@@ -2,7 +2,8 @@
   "version": "0.2.0",
   "include": [
     "slates/platforms.json",
-    "slates/tools.json"
+    "slates/tools.json",
+    "examples/http/preset.json"
   ],
   "env": [
     "VCPKG_INSTALLED_DIR",
@@ -16,8 +17,6 @@
     "CMETA_HOST_ROOT",
     "SALTS_UTILS_HOST_ROOT",
     "TOAD_ROOT",
-    "TURBOWASM_ROOT",
-    "CHTTP_ROOT",
     "LEMON_ROOT",
     "RE2C_ROOT",
     "TURBOSCRIPT_MSVC_SALTS_BASE_ROOT",

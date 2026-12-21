@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/service_entitlements_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/service_entitlements/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -43,6 +43,6 @@ computation. The [scenario host contract](../../docs/SCENARIOS.md#ownership-and-
 defines ownership, capacity, atomic mock commits, idempotency and explicit delivery.
 Mock persistence has no disk/crash durability and performs no real external actions.
 
-Formal tests cover: Regional/enabled eligibility, usage-driven plan changes, account denial, invalid usage and tariff bounds, and released Toad JIT.
+Formal tests cover: Regional/enabled eligibility, usage-driven plan changes, account denial, invalid usage and tariff bounds, and results from the Toad provider.
 
 This models integer-cent quotes, not tax accounting, settlement or arbitrary-precision money. Usage is validated before eligibility, including for inactive customers. Other currencies, rounding rules and tariff bounds require an explicit model change.

@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/release_gate_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/release_gate/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -43,6 +43,6 @@ computation. The [scenario host contract](../../docs/SCENARIOS.md#ownership-and-
 defines ownership, capacity, atomic mock commits, idempotency and explicit delivery.
 Mock persistence has no disk/crash durability and performs no real external actions.
 
-Formal tests cover: Positive admission, hard-gate precedence, freeze versus approval, malformed evidence rejection, and released Toad JIT.
+Formal tests cover: Positive admission, hard-gate precedence, freeze versus approval, malformed evidence rejection, and results from the Toad provider.
 
 The risk formula and thresholds are illustrative. The mock action API records the result without deploying software or changing permissions. Partial evidence cannot qualify for APPROVE; the host treats a scenario with no decision as an error.

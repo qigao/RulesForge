@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/cold_chain_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/cold_chain/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -43,6 +43,6 @@ computation. The [scenario host contract](../../docs/SCENARIOS.md#ownership-and-
 defines ownership, capacity, atomic mock commits, idempotency and explicit delivery.
 Mock persistence has no disk/crash durability and performs no real external actions.
 
-Formal tests cover: Window eviction, isolation from another shipment, explicit warmup, rejected nonpositive intervals, and released Toad JIT.
+Formal tests cover: Window eviction, isolation from another shipment, explicit warmup, rejected nonpositive intervals, and results from the Toad provider.
 
 This is an arrival-ordered length window on a stateful Program, not a ContinuousSession event-time example. The partition is explicitly cargo-1. CONTINUE means this recent-window policy passed; historical thermal damage is not erased, and the example does not assess product fitness.

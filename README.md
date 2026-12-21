@@ -21,27 +21,26 @@ The SDK restore selects the release set declared in `.env.example`.
 | SDK | Release |
 | --- | --- |
 | SaltsBase | [0.1.17](https://github.com/qigao/salts-base/releases/tag/v0.1.17) |
-| CMeta | [0.1.18](https://github.com/qigao/cmeta/releases/tag/v0.1.18) |
-| SaltsUtils | [0.1.19](https://github.com/qigao/salts-utils/releases/tag/v0.1.19) |
-| SaltsCNet | [0.1.31](https://github.com/qigao/salts-cnet/releases/tag/v0.1.31) |
-| CHttp | [0.2.8](https://github.com/qigao/chttp/releases/tag/v0.2.8) *(pending CMeta 0.1.18 rebuild; `web_editor` temporarily excluded from `slate.json`)* |
-| Toad | [0.1.6](https://github.com/qigao/ToadScript/releases/tag/v0.1.6) |
-| TurboDB | [0.1.15](https://github.com/qigao/turbodb/releases/tag/v0.1.15) |
-| TurboWasm | [0.5.1](https://github.com/qigao/turbowasm/releases/tag/v0.5.1) |
+| CMeta | [0.1.15](https://github.com/qigao/cmeta/releases/tag/v0.1.15) |
+| SaltsUtils | [0.1.16](https://github.com/qigao/salts-utils/releases/tag/v0.1.16) |
+| SaltsCNet | [0.1.29](https://github.com/qigao/salts-cnet/releases/tag/v0.1.29) |
+| Toad | [0.1.7](https://github.com/qigao/ToadScript/releases/tag/v0.1.7) |
 | vcpkg-cache | [0.1.9](https://github.com/qigao/vcpkg-cache/releases/tag/v0.1.9) |
 
 SaltsBase supplies system services and parsers. CMeta provides reflection,
-CSTL and ACE. SaltsUtils supplies DataBind. CHttp serves
-the HTTP API over SaltsCNet. ToadScript executes bound `CALL`
-computations. TurboWasm executes compiled RHS modules in the HTTP host, and
-its published SDK requires the selected TurboDB release.
+CSTL and ACE. SaltsUtils supplies DataBind. ToadScript executes bound `CALL`
+computations. The [HTTP example](examples/http/README.md) owns the Studio
+server, CHttp, TurboWasm and its TurboDB dependency. The native SDK and
+ordinary tests build without those three SDKs.
 
 ## Upstream dependency versions
 
 Restoration verifies release asset sizes and SHA-256 digests. The SaltsBase,
-CMeta, SaltsUtils, CHttp, TurboDB, TurboWasm and Toad manifests qualify the
-selected dependencies and platform SDKs. The restore checks the producing CI
-runs for Toad and TurboWasm.
+CMeta, SaltsUtils and Toad manifests qualify the selected dependencies and
+platform SDKs. The restore checks the producing CI run for Toad. Rebuild the
+host and plugins together for [Toad's AST interpreter](docs/SCRIPT_PROGRAM.md#toadscript).
+Use `-HttpExample` and the `http` preset only for the example server.
+
 The shared vcpkg-cache `resolve-release` helper writes a URL/SHA-256 lock to
 `build/dependencies`. Its `locked` command restores the selected triplet.
 Lemon and re2c use the versioned host-tool packages from that release.

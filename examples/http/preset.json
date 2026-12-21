@@ -1,0 +1,9 @@
+{
+  "env": ["CHTTP_ROOT", "TURBOWASM_ROOT"],
+  "presets": {
+    "http": {
+      "inherits": "tests",
+      "config": "http"
+    }
+  }
+}

@@ -148,7 +148,7 @@ double window_price(ruleforge_continuous_result_t result) {
 } // namespace
 
 suite("Toad script Program C API") {
-  it("runs an iterative calculation in the admitted Toad export") {
+  it("enforces the loop limit of the pinned Toad generation") {
     Fixture f;
     write("pricing.toad", R"(
 function calculate(amount) {
@@ -163,7 +163,18 @@ function calculate(amount) {
 export("calculate");
 )");
     f.create();
-    check_equal(f.run(f.session()), 40.0);
+    auto original = f.session();
+    auto limited = f.bundle;
+    limited.replace(limited.find("\"loops\":10000"), std::strlen("\"loops\":10000"), "\"loops\":2");
+    write("bundle.json", limited);
+    f.reload();
+    auto current = f.session();
+    auto fact = f.add_order(current);
+    int fired = 0;
+    check_equal(ruleforge_session_fire_all_rules(current, 10, &fired), RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_contains(ruleforge_get_last_error_message(), "pricing.calculate");
+    check_equal(read_double_field(fact, "total"), 0.0);
+    check_equal(f.run(original), 40.0);
   }
   it("runs Toad on an event-time window and replays the pinned scripts on backpressure") {
     Fixture f;
@@ -308,7 +319,8 @@ export("calculate");
   }
   it("does not retain script globals between computations") {
     Fixture f;
-    write("pricing.toad", "count=0;function calculate(amount){count=count+1;return map "
+    // Price.total requires a NUMBER even when the counter is mathematically integral.
+    write("pricing.toad", "count=0.0;function calculate(amount){count=count+1.0;return map "
                          "{total:count};};export(\"calculate\");");
     f.create();
     auto s = f.session();
@@ -390,12 +402,14 @@ export("calculate");
   }
   it("rejects unknown configuration fields before publication") {
     Fixture f;
-    auto text = f.bundle;
-    text.insert(text.find('{') + 1, "\"unknown_setting\":true,");
-    write("bundle.json", text);
-    check_equal(ruleforge_program_create((directory / "bundle.json").string().c_str(), &f.program),
-                RULES_FORGE_ERROR_COMPILATION_FAILED);
-    check_null(f.program);
+    for (auto field : {"\"unknown_setting\":true,", "\"mode\":\"jit\",", "\"mode\":\"interpreter\","}) {
+      auto text = f.bundle;
+      text.insert(text.find('{') + 1, field);
+      write("bundle.json", text);
+      check_equal(ruleforge_program_create((directory / "bundle.json").string().c_str(), &f.program),
+                  RULES_FORGE_ERROR_COMPILATION_FAILED);
+      check_null(f.program);
+    }
   }
   it("rejects exponentially expanded signature schemas within a bounded budget") {
     Fixture f;

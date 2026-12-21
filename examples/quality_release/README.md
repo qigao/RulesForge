@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/quality_release_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/quality_release/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -45,6 +45,6 @@ Mock persistence has no disk/crash durability and performs no real external acti
 
 Formal tests cover stable release, calibration gates, dispersion versus hard-limit
 failures, invalid-model propagation without persistence/delivery, rejected
-schema-invalid input, persistence failure after computation, and released Toad JIT.
+schema-invalid input, persistence failure after computation, and results from the Toad provider.
 
 This is a six-sample demonstration policy, not a qualified process capability model. Missing required evidence is not a release. Decisions are immutable snapshots; a new assessment must use a new decision ID.

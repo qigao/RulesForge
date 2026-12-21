@@ -147,7 +147,7 @@ C ABI and the released Toad SDK, with exact state/value assertions:
 | Malformed nested waveform | DataBind rejects the input before inserting a candidate fact |
 | Two owner threads | Independent windows yield MONITOR and STOP in separate sessions |
 | Conservative generation | Old session keeps MONITOR and its three observations; new session sees STOP at cost 35; a third pinned generation is rejected |
-| JIT native call chain | Same three-event INSPECT decision and exact cost through C++ scalar Functions |
+| Native call chain | Same three-event INSPECT decision and exact cost through C++ scalar Functions |
 | Invalid native candidates | Missing/duplicate paths, partial Function/interface admission, unknown fields, wrong shapes, omitted capabilities, absolute paths and capacity overflow fail; old session stays usable |
 | Native arithmetic underflow | Native HOST_ERROR rolls back pending/processed state and inserts no observation |
 
@@ -175,8 +175,7 @@ A four-member window does not bound all retained session facts or outputs. A
 long-running deployment must separately define retention and result-consumption
 ownership; it cannot treat this finite example as an unbounded event service.
 
-The example bundle selects the interpreter; the formal suite also runs the
-calculation chain in JIT mode on LLVM-MinGW x64 Release. Other platforms,
+The example and formal suite use the same Toad provider. Other platforms,
 sanitizers, latency/throughput and production model quality
 are separate qualification tasks. See the [Script Program guide](../../docs/SCRIPT_PROGRAM.md)
 for quotas, owner-thread requirements, failure semantics and deployment.

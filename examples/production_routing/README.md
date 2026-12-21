@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/production_routing_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/production_routing/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -43,6 +43,6 @@ computation. The [scenario host contract](../../docs/SCENARIOS.md#ownership-and-
 defines ownership, capacity, atomic mock commits, idempotency and explicit delivery.
 Mock persistence has no disk/crash durability and performs no real external actions.
 
-Formal tests cover: Qualified minimum-cost selection, material gating, event-driven successor readiness, zero-speed failure, and released Toad JIT.
+Formal tests cover: Qualified minimum-cost selection, material gating, event-driven successor readiness, zero-speed failure, and results from the Toad provider.
 
 Assignments are proposals per request. They do not reserve resources or optimize overlapping jobs across a scheduling horizon. Persisted WAIT decisions remain historical; later requests use new IDs. The sample is not a durable workflow runtime.

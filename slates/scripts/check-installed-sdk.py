@@ -79,6 +79,8 @@ def check_sdk(prefix: Path, platform: str, source_root: Path) -> None:
     plugin_prefix = "" if windows else "lib"
     installed_file(prefix, prefix / "plugins" / f"{plugin_prefix}rulesforge_toad{suffix}")
     installed_file(prefix, runtime.parent / f"{plugin_prefix}toad_script{suffix}")
+    for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
+        installed_file(prefix, prefix / "share/Toad" / name)
     worker = "rulesforge_stream_worker.exe" if windows else "rulesforge_stream_worker"
     installed_file(prefix, prefix / "bin" / worker)
 

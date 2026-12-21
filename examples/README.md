@@ -5,6 +5,9 @@ SDK application developers should start with the
 below are source-tree references; their support classes are not installed SDK
 targets. Downstream clients use the `RulesForge` Slate target and the public C ABI.
 
+For the Studio server and REST API, follow the [HTTP example](http/README.md).
+It has its own SDK selectors and uses the `http` preset.
+
 Run commands from the repository root after restoring the selected SDKs and
 loading their environment as described in the [root README](../README.md#upstream-dependency-versions).
 The commands use the `tests` preset. Direct executable paths below use the
@@ -154,7 +157,7 @@ slate test --preset tests --label scenario
 
 Each command must succeed before continuing. This label selects execution only;
 the complete build graph remains enabled. Each demo accepts a bundle path and
-uses its generated `bundle.json` (running exclusively on MIR-JIT).
+uses its generated `bundle.json` with the [Toad provider](../docs/SCRIPT_PROGRAM.md#toadscript).
 
 The domain scenarios under `quality_release/`, `energy_dispatch/`, `cold_chain/`,
 `production_routing/`, `release_gate/`, `reconciliation/` and `service_entitlements/`

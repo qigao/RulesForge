@@ -1,6 +1,7 @@
 {
   "targets": {
     "web_editor_test": {
+      "when": {"config": "http"},
       "kind": "executable",
       "sources": {
         "files": [

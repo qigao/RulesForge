@@ -4,6 +4,9 @@ RulesForge is an embedded library. Its CHttp host can serve the editor API and
 execute a deployed rule pack over HTTP. The hosting process owns isolation,
 scheduling, durable state, and delivery to external systems.
 
+The [HTTP example](../examples/http/README.md) owns the server. Use its
+`http` preset to build it separately from the native SDK.
+
 ## Build and Package
 
 The supported installed surface is:
@@ -36,7 +39,7 @@ Use `SHA256SUMS` to verify every downloaded archive.
 
 ## Upgrade to 0.2.0
 
-RulesForge 0.2.0 simplifies the public C ABI around native CMeta 0.1.18 reflection
+RulesForge 0.2.0 simplifies the public C ABI around native CMeta reflection
 and removes `mir-jit` as well as legacy per-type getter and untyped validation modes.
 Rebuild native clients against the 0.2.0 `rules_forge.h` header and link the matching
 native library and provider.
@@ -66,7 +69,7 @@ when rolling back.
 | `ruleforge_fact_get_enum_name` | `ruleforge_fact_get_field_as_enum` with a name buffer |
 
 Import `share/slate/RulesForge/pkg.json` for native consumers. Use the current
-RFL syntax and ToadScript 0.1.6 declaration syntax when migrating rule packs.
+RFL syntax and [ToadScript declarations](SCRIPT_PROGRAM.md#toadscript) when migrating rule packs.
 To migrate a bundle from the retired QuickJS provider, convert its modules to
 ToadScript, keep the RFL binding names and signatures, and select the installed
 `rulesforge_toad` provider in `bundle.json`.
@@ -99,8 +102,9 @@ ToadScript. [TurboWasm 0.5.1 SDK](https://github.com/qigao/turbowasm/releases/ta
 
 ### Run the ToadScript pricing bundle
 
-Restore the SDKs for your profile using the repository [build instructions](../README.md#build).
-This example uses Toad 0.1.6. Put a Wasm-capable `clang` and `wasm-ld` on
+Restore the [HTTP example SDKs](../examples/http/README.md#run-on-windows) with
+`-HttpExample` in the same shell.
+This example uses Toad 0.1.7. Put a Wasm-capable `clang` and `wasm-ld` on
 `PATH`. The compiler builds the RHS module for `wasm32-unknown-unknown`.
 [LLVM WebAssembly linker guide](https://lld.llvm.org/WebAssembly.html)
 
@@ -114,16 +118,16 @@ directory.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $build = Join-Path $PWD 'out/wasm-toad'
-slate build --preset tests --build-dir $build --target script_program_test
-slate test --preset tests --build-dir $build --filter script_program_demo.example
+slate build --preset http --build-dir $build --target script_program_test
+slate test --preset http --build-dir $build --filter script_program_demo.example
 
 $pack = Join-Path $build 'rulesforge-tests/program-fixture'
 $bundle = Join-Path $pack 'bundle.json'
 $generated = Join-Path $pack 'pricing.c'
 $wasm = Join-Path $pack 'pricing.wasm'
-slate run --preset tests --build-dir $build --target rhs_wasm_compile -- $bundle $generated
+slate run --preset http --build-dir $build --target rhs_wasm_compile -- $bundle $generated
 slate exec rhs-wasm-clang -- $generated -o $wasm
-slate run --preset tests --build-dir $build --target rulesforge_web_editor -- --program $bundle --rhs-wasm $wasm
+slate run --preset http --build-dir $build --target rulesforge_web_editor -- --program $bundle --rhs-wasm $wasm
 ```
 
 The server checks the module's RHS control-flow fingerprint against the Program
@@ -167,9 +171,9 @@ Supply both server paths to register the execution route. With just one path or
 an incompatible artifact, server startup fails. The server exposes its editor
 routes when started without a deployed execution bundle.
 
-`slate test --preset tests --filter web_editor_test` stages the pricing fixture
+`slate test --preset http --filter web_editor_test` stages the pricing fixture
 under `<build-dir>/web-editor-tests/wasm`. The checked-in Wasm is generated from
-the test suite's own bundle through the same MIR-to-Wasm build. The HTTP suite
+the test suite's own bundle through the same C-to-Wasm build. The HTTP suite
 also compiles fresh drafts and uses the Wasm compiler on `PATH`.
 
 ### Try a draft in RulesForge Studio
@@ -178,7 +182,7 @@ Start the editor server with a Wasm-capable `clang` and `wasm-ld` on its
 `PATH`.
 
 ```text
-slate run --preset release --target rulesforge_web_editor
+slate run --preset http --target rulesforge_web_editor
 ```
 
 Open `http://127.0.0.1:8080/`, edit an RFL file or decision table, and click
@@ -198,7 +202,7 @@ scalars, arrays for lists, and objects for string-keyed maps. The response uses
 the same `fired` and `facts` fields as deployed execution.
 
 The editor sends its current buffers, including unsaved files. Each request
-publishes a private KnowledgeBase and builds its RHS through MIR, C and
+publishes a private KnowledgeBase and compiles its RHS plan to C and then
 WebAssembly. The CHttp worker owns the compiler process, temporary output
 file, stateful session and TurboWasm instance. Reading the Wasm takes ownership
 of the bytes and releases the compiler output file before firing rules.
@@ -294,7 +298,8 @@ delivery. See [production adapter boundaries](SCENARIOS.md#failure-and-productio
 - run the existing formal C API tests, including their C translation units;
 - after `slate install`, run `slate exec check-installed-sdk -- <prefix> --platform <slate-platform>`.
   The release workflow checks the installed public header, Slate package identity
-  and paths, native library, scripting providers, Toad runtime, and stream worker
+  and paths, native library, scripting providers, Toad runtime, its notices
+  under `share/Toad`, and stream worker
   before archiving the SDK;
 - run every shipped example command;
 - validate rule packs and representative payloads in CI;

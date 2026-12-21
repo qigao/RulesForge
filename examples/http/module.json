@@ -3,7 +3,16 @@
         "tests/module.json"
     ],
     "targets": {
+        "chttp_app": {
+            "when": {"config": "http"},
+            "provider": {"path": "${envPath:CHTTP_ROOT}/share/slate/chttp_app/pkg.json"}
+        },
+        "chttp_client": {
+            "when": {"config": "http"},
+            "provider": {"path": "${envPath:CHTTP_ROOT}/share/slate/chttp_client/pkg.json"}
+        },
         "turbowasm_core": {
+            "when": {"config": "http"},
             "provider": {
                 "root": "${envPath:TURBOWASM_ROOT}"
             },
@@ -22,6 +31,7 @@
             }
         },
         "rulesforge_web_editor_service": {
+            "when": {"config": "http"},
             "kind": "static",
             "sources": {
                 "files": [
@@ -58,6 +68,7 @@
             }
         },
         "rulesforge_web_editor": {
+            "when": {"config": "http"},
             "kind": "executable",
             "sources": {
                 "files": [

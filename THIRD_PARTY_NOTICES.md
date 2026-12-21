@@ -7,7 +7,7 @@ The components below retain their upstream license terms.
 | --- | --- | --- | --- |
 | SQLite Lemon parser generator | Released vcpkg-cache host SDK | Public-domain dedication | The generator is restored externally, not vendored. |
 | MIR | Released vcpkg-cache mir-jit / MIR::MIR | MIT | External static JIT dependency; preserve the package copyright and license. No local modifications. |
-| Toad 0.1.6 | Released `toad_script` SDK | Apache-2.0 (first-party code) | External runtime dependency for the Toad provider. Preserve its SDK LICENSE, NOTICE and THIRD_PARTY_NOTICES, including the terms of its dependencies. |
+| Toad 0.1.7 | Released `toad_script` SDK | Apache-2.0 (first-party code) | External runtime dependency for the Toad provider. Preserve its SDK LICENSE, NOTICE and THIRD_PARTY_NOTICES, including the terms of its dependencies. |
 
 Dependencies provided through Salts, SaltsUtils, DataBind, vcpkg, or another
 package manager are not relicensed by RulesForge and remain governed by their

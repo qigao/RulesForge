@@ -74,6 +74,7 @@
           "when": {
             "config": [
               "release",
+              "http",
               "benchmark",
               "asan-ubsan",
               "tsan"

@@ -24,7 +24,7 @@ The executable also accepts a deployed bundle path:
 ./out/tests/windows-x64/llvm-mingw-x64/bin/energy_dispatch_demo.exe ./out/tests/windows-x64/llvm-mingw-x64/examples/energy_dispatch/bundle/bundle.json
 ```
 
-All Toad computations run exclusively on the released Toad MIR-JIT backend; there is no interpreter fallback.
+The [Toad provider](../../docs/SCRIPT_PROGRAM.md#toadscript) executes the bundled computations.
 
 ## Expected decisions
 
@@ -44,8 +44,8 @@ defines ownership, capacity, atomic mock commits, idempotency and explicit deliv
 Mock persistence has no disk/crash durability and performs no real external actions.
 
 An independent C++ enumeration checks the feasible-set minimum. Formal tests also
-cover tightened-grid and infeasible cases, invalid physical inputs, and released
-Toad JIT.
+cover tightened-grid and infeasible cases, invalid physical inputs, and results from
+the Toad provider.
 
 The optimum is exact over these 27 discrete plans. Periods are one hour, battery efficiency is 1, and initial/final SOC are 4/at least 2 kWh. This is not a continuous-control optimum or a production dispatch controller. Requests produce proposals; the action API remains a mock.
 

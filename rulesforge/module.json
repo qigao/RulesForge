@@ -93,7 +93,22 @@
           }
         }
       ],
-      "install": {}
+      "install": {
+        "assets": [
+          {
+            "from": "${envPath:TOAD_ROOT}/share/Toad/LICENSE",
+            "to": "share/Toad"
+          },
+          {
+            "from": "${envPath:TOAD_ROOT}/share/Toad/NOTICE",
+            "to": "share/Toad"
+          },
+          {
+            "from": "${envPath:TOAD_ROOT}/share/Toad/THIRD_PARTY_NOTICES.md",
+            "to": "share/Toad"
+          }
+        ]
+      }
     },
     "rulesforge_stream_worker": {
       "kind": "executable",

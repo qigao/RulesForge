@@ -21,6 +21,7 @@ class InstalledSdk(TestCase):
             "lib/libRulesForge.dll.a", "bin/libRulesForge.dll",
             "plugins/rulesforge_toad.dll",
             "bin/toad_script.dll", "bin/rulesforge_stream_worker.exe",
+            "share/Toad/LICENSE", "share/Toad/NOTICE", "share/Toad/THIRD_PARTY_NOTICES.md",
         )
         for name in files:
             path = self.prefix / name
@@ -53,8 +54,8 @@ class InstalledSdk(TestCase):
     def test_accepts_complete_installed_sdk(self):
         SDK.check_sdk(self.prefix, "windows-x64", ROOT)
 
-    def test_rejects_missing_runtime_or_public_header(self):
-        for path in (self.prefix / "bin/toad_script.dll", self.header):
+    def test_rejects_missing_runtime_notice_or_public_header(self):
+        for path in (self.prefix / "bin/toad_script.dll", self.prefix / "share/Toad/NOTICE", self.header):
             with self.subTest(path=path):
                 original = path.read_bytes()
                 path.unlink()

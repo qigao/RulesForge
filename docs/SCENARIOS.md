@@ -2,7 +2,7 @@
 
 Seven examples combine RulesForge matching with typed Toad computations through
 the installed C ABI. Each has an executable, a schema, RFL rules, a script module,
-interpreter/JIT bundles, mock API input and formal regression tests.
+a generated bundle, mock API input and formal regression tests.
 
 To build your own application using the RulesForge DLL, begin with the
 [development guide](DEVELOPMENT_GUIDE.md). The source-tree scenario host and mock
@@ -57,10 +57,8 @@ To run the energy executable directly with its generated bundle:
 Each demo test stages a deployment bundle under
 `out/tests/windows-x64/llvm-mingw-x64/examples/<domain>/bundle/`: schema, RFL, script,
 provider and `bundle.json`. Provider dependencies follow the
-[Program deployment contract](SCRIPT_PROGRAM.md). Toad CALL exports run exclusively
-on the released Toad MIR-JIT backend (`TOAD_SCRIPT_EXEC_JIT`), and core RFL scalar
-expressions and RHS control flow run on RulesForge MIR-JIT. There is no interpreter
-fallback.
+[Program deployment contract](SCRIPT_PROGRAM.md). The installed Toad provider
+executes CALL exports. RulesForge runs core scalar expressions on its bytecode VM.
 
 ## Ownership and Mock APIs
 
