@@ -178,5 +178,14 @@ backpressure without a hidden DataBind thread or event loop.
 - A finished stream cannot be fed or finished again.
 - Destroying a session with an active stream is rejected.
 - Input memory only needs to remain valid for the duration of the call.
-- Returned fact handles are borrowed from the session or result owner.
+- Native inserts and updates copy the bytes referenced by synthesized string
+  and byte slots. The fact store charges these bytes to the session quota.
+  A continuous push also retains its own copy for replay.
+- Update and retract only live facts from the target session. A foreign handle
+  or incorrect update size returns `RULES_FORGE_ERROR_INVALID_ARGUMENT` before
+  mutation. Discard the handle and all views after retraction or session reset.
+- Continuous results own their output snapshots, including field presence and
+  variable-length data. You can read them after closing the session. Destroy
+  the result to release the snapshots and their retained type catalog. Keep
+  external CMeta descriptors alive until all dependent results are destroyed.
 - Use `ruleforge_get_last_error_message()` immediately after a failed call.

@@ -182,6 +182,46 @@ std::unique_ptr<StatefulSession> staged_plan_session(double margin) {
 }
 
 suite("Agenda selection after each RHS commit") {
+    it("settles no-loop and exclusive group matches before a firing budget ends") {
+        for (auto const* rules : {
+                R"(rule "inc" no-loop when $i: Item(value < 10) Switch()
+                   then update $i { value = $i.value + 1 } end)",
+                R"(rule "win" salience 50 activation-group "g" when Item(value > 0) Switch() then end
+                   rule "lose" salience 10 activation-group "g" when Item(value > 1) Switch() then end)"}) {
+            ParsingResult parsed;
+            auto kb = build_knowledge_base(
+                std::string("declare Item value: long end declare Switch end\n") + rules, parsed);
+            check_true(parsed.success);
+            check_not_null(kb.get());
+            for (int limit : {1, 10}) {
+                auto session = kb->create_session();
+                check_true(session->phreak_runtime().enabled());
+                auto item = std::make_shared<Fact>();
+                item->type = "Item";
+                item->fields["value"] = int64_t{2};
+                session->add_fact(item);
+                session->add_fact(session->create_fact("Switch"));
+                check_equal(session->fire_all_rules(limit), 1);
+                check_equal(session->fire_all_rules(10), 0);
+                session->update_fact(item.get(), [](Fact& f) { f.fields["value"] = int64_t{4}; });
+                check_equal(session->fire_all_rules(10), 1);
+            }
+        }
+    }
+
+    it("releases the last retained shared owner when retracting a borrowed fact") {
+        auto session = create_test_session();
+        auto facts = create_test_facts(1);
+        std::weak_ptr<Fact> weak = facts.front();
+        auto* borrowed = facts.front().get();
+        session->add_fact(facts.front());
+        facts.clear();
+        check_false(weak.expired());
+        session->retract_fact(borrowed);
+        check_true(weak.expired());
+        check_equal(session->get_fact_count(), 0u);
+    }
+
     it("cancels an accepted activation when higher priority qualification rejects its plan") {
         auto session = staged_plan_session(-10);
         session->fire_all_rules(20);

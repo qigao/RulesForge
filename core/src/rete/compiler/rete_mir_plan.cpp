@@ -201,6 +201,20 @@ inline bool read_native_into_slot(FieldDescriptor const& fd,
     }
 }
 
+// An RHS update can populate only some dynamic slots. Unchanged fields still
+// live in the native payload, including when a later host update clears the map.
+inline bool read_direct_slot(Fact const& fact, FactSlot const* slots, int32_t slot_id,
+                             FieldDescriptor const* native_field,
+                             std::optional<ConstraintValue>& scratch, FactSlot& out) noexcept {
+    if (slots && !fact.fields.empty() &&
+        slots[slot_id].kind != static_cast<int64_t>(ReteSlotKind::Missing)) {
+        out = slots[slot_id];
+        return true;
+    }
+    return native_field && fact.is_native_backed() &&
+           read_native_into_slot(*native_field, fact, scratch, out);
+}
+
 inline bool load_field(CompiledFieldRef const& ref,
                        Fact const* cur_fact,
                        FactSlot const* cur_slots,
@@ -221,18 +235,9 @@ inline bool load_field(CompiledFieldRef const& ref,
 
     switch (ref.source) {
         case FieldSource::DirectSlot:
-            if (ref.native_field != nullptr && target_fact->is_native_backed() &&
-                target_fact->fields.empty()) {
-                return read_native_into_slot(
-                    *ref.native_field, *target_fact, scratch_slot, out);
-            }
-            if (target_slots != nullptr) {
-                out = target_slots[ref.slot_id];
-                return out.kind != static_cast<int64_t>(ReteSlotKind::Missing);
-            }
-            if (ref.native_field != nullptr && target_fact->is_native_backed()) {
-                return read_native_into_slot(
-                    *ref.native_field, *target_fact, scratch_slot, out);
+            if (target_slots || (ref.native_field && target_fact->is_native_backed())) {
+                return read_direct_slot(*target_fact, target_slots, ref.slot_id,
+                                        ref.native_field, scratch_slot, out);
             }
             [[fallthrough]];
         case FieldSource::SimpleKey: {
@@ -316,22 +321,8 @@ inline InlineF64Status eval_inline_f64(CompiledInlineF64Expr const& expr,
                     slots = slot_store ? slot_store->find(target) : nullptr;
                 }
                 FactSlot s{};
-                if (insn.native_field != nullptr && target->is_native_backed() &&
-                    target->fields.empty()) {
-                    std::optional<ConstraintValue> unused_scratch;
-                    if (!read_native_into_slot(*insn.native_field, *target,
-                                               unused_scratch, s)) {
-                        return InlineF64Status::Missing;
-                    }
-                } else if (slots != nullptr) {
-                    s = slots[insn.slot_id];
-                } else if (insn.native_field != nullptr && target->is_native_backed()) {
-                    std::optional<ConstraintValue> unused_scratch;
-                    if (!read_native_into_slot(*insn.native_field, *target,
-                                               unused_scratch, s)) {
-                        return InlineF64Status::Missing;
-                    }
-                } else {
+                std::optional<ConstraintValue> scratch;
+                if (!read_direct_slot(*target, slots, insn.slot_id, insn.native_field, scratch, s)) {
                     return InlineF64Status::Missing;
                 }
                 switch (static_cast<ReteSlotKind>(s.kind)) {
@@ -1396,17 +1387,7 @@ void eval_alpha_group(CompiledAlphaRouter const& router,
     }
 
     auto read_indexed_slot = [&](int32_t slot_id, FieldDescriptor const* nf, FactSlot& out) noexcept -> bool {
-        if (nf != nullptr && fact.is_native_backed() && fact.fields.empty()) {
-            return read_native_into_slot(*nf, fact, scratch.slots[0], out);
-        }
-        if (slots != nullptr) {
-            out = slots[slot_id];
-            return out.kind != static_cast<int64_t>(ReteSlotKind::Missing);
-        }
-        if (nf != nullptr && fact.is_native_backed()) {
-            return read_native_into_slot(*nf, fact, scratch.slots[0], out);
-        }
-        return false;
+        return read_direct_slot(fact, slots, slot_id, nf, scratch.slots[0], out);
     };
 
     if (slots != nullptr || fact.is_native_backed()) {

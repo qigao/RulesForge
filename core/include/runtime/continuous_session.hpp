@@ -40,15 +40,18 @@ struct EventEnvelope {
   std::shared_ptr<Fact> fact;
   // Native CMeta event payload (used when type_id != 0 for zero-serialization ingestion)
   uint32_t cmeta_type_id = 0;
-  std::vector<uint8_t> cmeta_payload;
+  size_t cmeta_payload_size = 0;
+  std::shared_ptr<void const> cmeta_payload;
 };
 
 struct ContinuousOutput {
   std::int64_t fact_id = 0;
   std::string fact_type;
   rulesforge::InternedKeyMap<ConstraintValue> fields;
+  std::shared_ptr<KnowledgeBase const> type_owner;
   TypeDescriptor const *type_desc = nullptr;
-  std::vector<uint8_t> native_payload;
+  uint64_t present_mask = 0;
+  std::shared_ptr<void> native_payload;
 };
 
 enum class ContinuousStepStatus {

@@ -24,8 +24,8 @@ Core scalar expressions compile to compact register bytecode programs and typed
 predicate tables while rules are loaded (no runtime JIT executable pages).
 PHREAK/RETE matching, aggregate expressions and RHS calculations use these compiled
 programs directly; they do not reparse scalar expression strings per fact. Typed
-Toad CALL exports remain a separate computation boundary. A Program bundle's `mode`
-selects Toad interpreter or JIT execution and does not select the core scalar backend.
+Toad CALL exports run through the installed provider. Program bundles reject
+a `mode` field. See [ToadScript execution](SCRIPT_PROGRAM.md#toadscript).
 
 `StatefulSession` contains mutable facts and agenda state. Use it for request,
 batch, or explicitly managed stateful evaluation. It is not thread-safe.
@@ -92,8 +92,7 @@ That omits duplicate detection, lateness checks, retention limits, result
 backpressure, and recovery semantics.
 
 For concrete application patterns, see the [seven runnable scenarios](SCENARIOS.md).
-They use stateful Programs with typed Toad CALL results. Their explicit
-interpreter/JIT bundle mode selects script execution. Their mock APIs demonstrate
+They use stateful Programs with typed Toad CALL results. Their mock APIs demonstrate
 input and output ownership; production transports and durable storage belong to
 the embedding application. The cold-chain scenario is an arrival-ordered length
 window, not a continuous event-time or lateness example.
@@ -135,6 +134,12 @@ if (ruleforge_session_fire_all_rules(session, 10000, &fired)
   fprintf(stderr, "%s\n", ruleforge_get_last_error_message());
 }
 ```
+
+The budget counts fired rules. Before a budget stop or `halt` returns, the
+engine evaluates delayed matches affected by `no-loop`, `lock-on-active` or a
+winning `activation-group` while the current restrictions still apply. This
+does not execute additional actions. Resuming without new input cannot revive
+a match suppressed by the previous call.
 
 Named RFL queries return a result handle. Facts borrowed from that result remain
 valid only while their owner remains alive; follow the ownership comments in

@@ -166,6 +166,37 @@ suite("Continuous Session") {
   }
 
   group("event processing") {
+    it("replays the original native string after the caller reuses its buffer") {
+      ParsingResult parsed;
+      auto kb = build_knowledge_base(R"(
+        declare Event label: String end
+        declare Alert value: int end
+        rule "first" when Event(label == "one") from entry-point "events"
+        then insert Alert { value = 1 } end
+        rule "overflow" when Event(label == "two") from entry-point "events"
+        then insert Alert { value = 2 } insert Alert { value = 3 } end
+        query Alerts() returns ($a: Alert) $a : Alert() end
+      )", parsed);
+      check_true(parsed.success);
+      check_not_null(kb.get());
+      auto const* td = kb->type_catalog().find_by_name("Event");
+      check_not_null(td);
+      auto limits = config({"Alert"});
+      limits.max_pending_results = 1;
+      ContinuousSession session(kb, limits);
+      char text[] = "one";
+      NativeStringSlot input{text, 3};
+      auto first = session.push_cmeta(td->type_id, &input, sizeof(input), "one", "events", 1);
+      session.acknowledge(first.batch_id);
+      text[0] = 't';
+      text[1] = 'w';
+      text[2] = 'o';
+      check_throws_as(session.push_cmeta(td->type_id, &input, sizeof(input), "two", "events", 2),
+                      std::length_error);
+      check_equal(session.metrics().replay_recoveries, 1u);
+      check_equal(session.execute_query("Alerts").size(), 1u);
+    }
+
     it("pushes one event and captures immutable output") {
       ContinuousSession session(build_continuous_kb(), config({"Alert"}));
       auto result = session.push(event("event-1", 100, 7));

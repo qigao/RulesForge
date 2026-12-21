@@ -539,6 +539,9 @@ std::vector<Fact*> StatefulSession::insert_cmeta_batch(uint32_t type_id,
         throw std::invalid_argument("insert_cmeta_batch: element_size mismatch for type '" +
                                     desc->name + "'");
     }
+    if (element_size > std::numeric_limits<size_t>::max() / count) {
+        throw std::invalid_argument("insert_cmeta_batch: native array length overflow");
+    }
     result.reserve(count);
     auto const* base = static_cast<uint8_t const*>(native_array);
     try {
@@ -558,15 +561,25 @@ std::vector<Fact*> StatefulSession::insert_cmeta_batch(uint32_t type_id,
 }
 
 void StatefulSession::update_cmeta(Fact* fact, void const* native_data, size_t size) {
-    if (!fact || !working_memory_.contains(fact->id)) {
-        throw std::invalid_argument("update_cmeta: fact is NULL or not in working memory");
+    if (!fact || working_memory_.get(fact->id) != fact) {
+        throw std::invalid_argument("update_cmeta: fact does not belong to this session");
     }
     ensure_consistent_for_mutation("updating native CMeta fact");
     if (!fact->is_native_backed()) {
         throw std::invalid_argument("update_cmeta: target fact is not native-backed");
     }
+    if (!native_data || size != fact->native_payload_size) {
+        throw std::invalid_argument("Invalid native update payload for type '" + fact->type + "'");
+    }
+    // Trivial copies validate and allocate before writing. A non-trivial
+    // CMeta provider may fail after it has already reset the old value.
+    if (fact->type_desc->has_trivial_lifecycle) {
+        fact_store_.update_native_payload(*fact, native_data, size);
+    } else {
+        MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+        fact_store_.update_native_payload(*fact, native_data, size);
+    }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
-    fact_store_.update_native_payload(*fact, native_data, size);
     auto const* slots = sync_fact_slots(*fact);
     auto alpha_it = kb_->network().alpha_entry_points.find(fact->type);
     if (alpha_it != kb_->network().alpha_entry_points.end()) {
@@ -716,6 +729,7 @@ void StatefulSession::retract_from(std::string const& stream_name, Fact* fact) {
     ensure_consistent_for_mutation("retracting facts");
     auto* existing = working_memory_.get(fact->id);
     if (!existing) return;
+    if (existing != fact) throw std::invalid_argument("Cannot retract another session's event");
     auto entry_point = require_entry_point_route(stream_name, existing->type);
     working_memory_.remove(existing->id);
     facts_retracted_total_++;
@@ -726,16 +740,18 @@ void StatefulSession::retract_from(std::string const& stream_name, Fact* fact) {
     flush_phreak_deletes_if_needed(true);
     fact_event_times_ms_.erase(existing);
     net_mem_.fact_slots.erase(existing);
-    release_retained_fact(existing->id);
-    if (existing->is_store_owned()) {
-        fact_store_.release_fact(existing);
-    }
+    release_retracted_fact(existing);
 }
 
 void StatefulSession::retract_facts(std::vector<Fact*> const& facts) {
     if (facts.empty()) return;
     ensure_consistent_for_mutation("retracting facts");
 
+    for (auto* fact : facts) {
+        if (fact && working_memory_.get(fact->id) != fact) {
+            throw std::invalid_argument("Cannot retract a fact that does not belong to this session");
+        }
+    }
     std::map<std::string, std::vector<Fact*>> facts_by_type;
     for (auto* fact : facts) {
         if (!fact) continue;
@@ -761,10 +777,10 @@ void StatefulSession::retract_facts(std::vector<Fact*> const& facts) {
     mark_wm_mutated();
     flush_phreak_deletes_if_needed(true);
 
-    for (auto* fact : facts) {
-        if (fact) {
+    for (auto const& [type, type_facts] : facts_by_type) {
+        for (auto* fact : type_facts) {
             net_mem_.fact_slots.erase(fact);
-            release_retained_fact(fact->id);
+            if (!in_rhs_transaction_) release_retracted_fact(fact);
         }
     }
 }
@@ -902,6 +918,14 @@ int StatefulSession::fire_all_rules_impl(int max_rules) {
         rules_fired_total_++;
     }
 
+    // A budget or halt may leave delayed matches from this cycle unevaluated.
+    // Apply the current restrictions before dropping them, without firing more RHS actions.
+    if ((halt_requested_ || (max_rules >= 0 && total_fired_count >= max_rules)) &&
+        agenda_.has_cycle_restrictions()) {
+        MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
+        refresh_query_call_nodes_if_dirty();
+        phreak_runtime_.flush_restricted_paths(*this, agenda_);
+    }
     return total_fired_count;
 }
 
@@ -987,9 +1011,8 @@ void StatefulSession::retract_fact(Fact* fact) {
     if (!fact) return;
     ensure_consistent_for_mutation("retracting facts");
     auto* fact_to_retract = working_memory_.get(fact->id);
-    if (!fact_to_retract) {
-        logw("Attempted to retract fact ID {} which is not in working memory.", fact->id);
-        return;
+    if (fact_to_retract != fact) {
+        throw std::invalid_argument("Cannot retract a fact that does not belong to this session");
     }
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
 
@@ -1021,14 +1044,14 @@ void StatefulSession::retract_fact(Fact* fact) {
     cleanup_cached_wmes_for_fact(fact_to_retract->id);
 
     net_mem_.fact_slots.erase(fact_to_retract);
-    release_retained_fact(fact_to_retract->id);
-    if (fact_to_retract->is_store_owned()) {
-        fact_store_.release_fact(fact_to_retract);
-    }
+    release_retracted_fact(fact_to_retract);
 }
 
 void StatefulSession::update_fact(Fact* fact, std::function<void(Fact&)> modifier) {
-    if (!fact || !working_memory_.contains(fact->id)) return;
+    if (!fact) return;
+    if (working_memory_.get(fact->id) != fact) {
+        throw std::invalid_argument("Cannot update a fact that does not belong to this session");
+    }
     ensure_consistent_for_mutation("updating facts");
     MutationFailureScope failure{is_consistent_, in_rhs_transaction_};
     modifier(*fact);
@@ -1330,10 +1353,7 @@ void StatefulSession::end_rhs_transaction(bool commit) {
             cleanup_cached_wmes_for_fact(fact->id);
 
             net_mem_.fact_slots.erase(fact);
-            release_retained_fact(fact->id);
-            if (fact->is_store_owned()) {
-                fact_store_.release_fact(fact);
-            }
+            release_retracted_fact(fact);
         }
 
         return;
@@ -1523,6 +1543,15 @@ void StatefulSession::retain_shared_fact(std::shared_ptr<Fact> const& fact) {
         return;
     }
     retained_overflow_[fact->id] = fact;
+}
+
+void StatefulSession::release_retracted_fact(Fact* fact) {
+    // Either call may end the fact's lifetime.
+    if (fact->is_store_owned()) {
+        fact_store_.release_fact(fact);
+    } else {
+        release_retained_fact(fact->id);
+    }
 }
 
 void StatefulSession::release_retained_fact(int64_t fact_id) {

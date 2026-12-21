@@ -2215,6 +2215,104 @@ end
     }
 
     group("Native CMeta Types, Functions & Quotas") {
+        it("rejects foreign handles and invalid sizes without mutating either session") {
+            check_equal(ruleforge_init(), RULES_FORGE_OK);
+            ruleforge_knowledge_base_t kb = nullptr;
+            check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_load_rfl(kb, R"(
+                declare Item value: long end
+                rule "check" when Item(value > 0) then end
+            )"), RULES_FORGE_OK);
+            uint32_t id = 0;
+            check_equal(ruleforge_kb_find_type_id(kb, "Item", &id), RULES_FORGE_OK);
+            ruleforge_stateful_session_t first = nullptr, second = nullptr;
+            check_equal(ruleforge_session_create(kb, &first), RULES_FORGE_OK);
+            check_equal(ruleforge_session_create(kb, &second), RULES_FORGE_OK);
+            ruleforge_fact_t a = nullptr, b = nullptr;
+            int64_t value = 2;
+            check_equal(ruleforge_session_insert_cmeta(first, id, &value, sizeof(value), &a), RULES_FORGE_OK);
+            value = 3;
+            check_equal(ruleforge_session_insert_cmeta(second, id, &value, sizeof(value), &b), RULES_FORGE_OK);
+            value = 12;
+            check_equal(ruleforge_session_update_cmeta(first, b, &value, sizeof(value)),
+                        RULES_FORGE_ERROR_INVALID_ARGUMENT);
+            check_equal(ruleforge_session_retract(first, b), RULES_FORGE_ERROR_INVALID_ARGUMENT);
+            check_equal(ruleforge_session_get_fact_count(first), 1);
+            check_equal(ruleforge_session_get_fact_count(second), 1);
+            int64_t read = 0;
+            check_equal(read_field_sint(b, "value", read), RULES_FORGE_OK);
+            check_equal(read, int64_t{3});
+            check_equal(ruleforge_session_update_cmeta(first, a, &value, sizeof(value) - 1),
+                        RULES_FORGE_ERROR_INVALID_ARGUMENT);
+            check_equal(ruleforge_session_update_cmeta(first, a, &value, sizeof(value)), RULES_FORGE_OK);
+            check_equal(read_field_sint(a, "value", read), RULES_FORGE_OK);
+            check_equal(read, value);
+            check_equal(ruleforge_session_destroy(second), RULES_FORGE_OK);
+            check_equal(ruleforge_session_destroy(first), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_destroy(kb), RULES_FORGE_OK);
+            check_equal(ruleforge_cleanup(), RULES_FORGE_OK);
+        }
+
+        it("matches untouched native fields after a partial RHS update") {
+            check_equal(ruleforge_init(), RULES_FORGE_OK);
+            ruleforge_knowledge_base_t kb = nullptr;
+            check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_load_rfl(kb, R"(
+                declare Item a: long b: long end
+                rule "change" when $i: Item(a == 1) then update $i { a = 2 } end
+                rule "observe" when Item(a == 2 && b == 7) then end
+            )"), RULES_FORGE_OK);
+            uint32_t id = 0;
+            check_equal(ruleforge_kb_find_type_id(kb, "Item", &id), RULES_FORGE_OK);
+            ruleforge_stateful_session_t session = nullptr;
+            check_equal(ruleforge_session_create(kb, &session), RULES_FORGE_OK);
+            int64_t item[] = {1, 7};
+            check_equal(ruleforge_session_insert_cmeta(session, id, item, sizeof(item), nullptr),
+                        RULES_FORGE_OK);
+            int fired = 0;
+            check_equal(ruleforge_session_fire_all_rules(session, 10, &fired), RULES_FORGE_OK);
+            check_equal(fired, 2);
+            check_equal(ruleforge_session_destroy(session), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_destroy(kb), RULES_FORGE_OK);
+            check_equal(ruleforge_cleanup(), RULES_FORGE_OK);
+        }
+
+        it("preserves absent fields and owned strings in results after closing the session and KB") {
+            check_equal(ruleforge_init(), RULES_FORGE_OK);
+            ruleforge_knowledge_base_t kb = nullptr;
+            check_equal(ruleforge_kb_create(&kb), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_load_rfl(kb, R"(
+                declare Item value: long end
+                declare Alert label: String missing: long end
+                rule "emit" when Item() from entry-point "items"
+                then insert Alert { label = "saved" } end
+            )"), RULES_FORGE_OK);
+            uint32_t id = 0;
+            check_equal(ruleforge_kb_find_type_id(kb, "Item", &id), RULES_FORGE_OK);
+            ruleforge_continuous_config_t cfg{};
+            check_equal(ruleforge_continuous_config_init(&cfg), RULES_FORGE_OK);
+            char const* outputs[] = {"Alert"};
+            cfg.output_fact_types = outputs;
+            cfg.output_fact_type_count = 1;
+            ruleforge_continuous_session_t session = nullptr;
+            check_equal(ruleforge_continuous_session_create(kb, &cfg, &session), RULES_FORGE_OK);
+            int64_t item = 1;
+            ruleforge_continuous_result_t result = nullptr;
+            check_equal(ruleforge_continuous_push_cmeta(session, id, &item, sizeof(item),
+                                                       "test", "items", 10, &result), RULES_FORGE_OK);
+            check_equal(ruleforge_continuous_session_destroy(session), RULES_FORGE_OK);
+            check_equal(ruleforge_kb_destroy(kb), RULES_FORGE_OK);
+            ruleforge_fact_t fact = nullptr;
+            check_equal(ruleforge_continuous_result_get_output(result, 0, &fact), RULES_FORGE_OK);
+            std::string label;
+            check_equal(read_field_string(fact, "label", label), RULES_FORGE_OK);
+            check_equal(label, "saved");
+            int64_t missing = 0;
+            check_equal(read_field_sint(fact, "missing", missing), RULES_FORGE_ERROR_INVALID_ARGUMENT);
+            check_equal(ruleforge_continuous_result_destroy(result), RULES_FORGE_OK);
+            check_equal(ruleforge_cleanup(), RULES_FORGE_OK);
+        }
+
         it("registers CMeta structs and functions, inserts/updates/retracts zero-copy facts") {
             check_equal(ruleforge_init(), RULES_FORGE_OK);
             ruleforge_knowledge_base_t kb = nullptr;

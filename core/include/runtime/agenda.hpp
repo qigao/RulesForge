@@ -316,10 +316,13 @@ public:
     return fired_activation_groups_.count(group_name) > 0;
   }
 
-  void clear_activation_groups() {
-    activation_group_map_.clear();
-    fired_activation_groups_.clear();
+  bool has_cycle_restrictions() const noexcept {
+    return !no_loop_blocked_.empty() || !lock_on_active_blocked_.empty() ||
+           !fired_activation_groups_.empty();
   }
+
+  // The membership index follows live activations, including those left by a firing limit.
+  void clear_activation_groups() { fired_activation_groups_.clear(); }
 
   void remove_activations_with_fact_id(int64_t fact_id) {
     if (active_count_ == 0) {

@@ -158,7 +158,7 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_program_destroy(ruleforge_program
 // --- Knowledge Base (Types, Functions, and Rules) ---
 RULES_FORGE_C_API ruleforge_status_t ruleforge_kb_create(ruleforge_knowledge_base_t *out_kb);
 
-// Registers an immutable CMeta struct descriptor (must outlive the KnowledgeBase and its sessions).
+// The immutable descriptor must outlive the KnowledgeBase, sessions and any results using it.
 // Returns a dense 1-based type_id in *out_type_id (optional).
 // Registered types are visible to subsequent ruleforge_kb_load_rfl* compilations.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_kb_register_cmeta_type(
@@ -206,6 +206,8 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_session_set_max_memory_bytes(
     ruleforge_stateful_session_t session, size_t max_bytes);
 
 // --- Native CMeta Fact Operations (Zero-Serialization) ---
+// Input memory, including synthesized string/bytes buffers, is borrowed only for the call.
+// Successful inserts return session-owned facts when an output pointer is provided.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_session_insert_cmeta(
     ruleforge_stateful_session_t session, uint32_t type_id,
     const void *native_data, size_t size, ruleforge_fact_t *out_fact);
@@ -218,11 +220,14 @@ RULES_FORGE_C_API ruleforge_status_t ruleforge_session_insert_cmeta_batch(
     ruleforge_fact_t *out_facts);
 
 // Updates a live native-backed fact in place and propagates MODIFY through the network.
+// A foreign fact or incorrect payload size returns RULES_FORGE_ERROR_INVALID_ARGUMENT
+// without modifying either session.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_session_update_cmeta(
     ruleforge_stateful_session_t session, ruleforge_fact_t fact,
     const void *native_data, size_t size);
 
 // Retracts a live fact from working memory and reclaims its NativeFactStore slot.
+// The fact must belong to this session. Success invalidates all borrowed views of it.
 RULES_FORGE_C_API ruleforge_status_t ruleforge_session_retract(
     ruleforge_stateful_session_t session, ruleforge_fact_t fact);
 

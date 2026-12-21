@@ -127,7 +127,7 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
         out.kind = HashKeyLookup::Kind::Int64;
         return out;
     }
-    if (left_hash_slot_ >= 0) {
+    if (left_hash_slot_ >= 0 && !(left_native_field_ && fact->is_native_backed())) {
         if (auto const* slots = session.fact_slots_for(fact)) {
             auto const& s = slots[left_hash_slot_];
             if (s.kind == static_cast<int64_t>(ReteSlotKind::Missing)) return out;
@@ -163,7 +163,7 @@ BetaConditionNode::HashKeyLookup BetaConditionNode::lookup_hash_key(
         out.kind = HashKeyLookup::Kind::Int64;
         return out;
     }
-    if (right_hash_slot_ >= 0) {
+    if (right_hash_slot_ >= 0 && !(right_native_field_ && fact->is_native_backed())) {
         if (auto const* slots = session.fact_slots_for(fact)) {
             auto const& s = slots[right_hash_slot_];
             if (s.kind == static_cast<int64_t>(ReteSlotKind::Missing)) return out;

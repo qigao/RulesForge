@@ -880,11 +880,12 @@ publish_continuous_result(std::unique_ptr<ruleforge_continuous_result_handle_s> 
     fact.id = output.fact_id;
     fact.type = output.fact_type;
     fact.fields = output.fields;
-    if (output.type_desc && !output.native_payload.empty()) {
+    if (output.native_payload) {
       fact.type_id = output.type_desc->type_id;
       fact.type_desc = output.type_desc;
-      fact.native_payload = output.native_payload.data();
-      fact.native_payload_size = output.native_payload.size();
+      fact.present_mask = output.present_mask;
+      fact.native_payload = output.native_payload.get();
+      fact.native_payload_size = output.type_desc->payload_size;
       fact.flags = FACT_FLAG_NATIVE_BACKED;
     }
     handle->output_facts.push_back(std::move(fact));
@@ -2169,6 +2170,9 @@ ruleforge_status_t ruleforge_session_update_cmeta(
     session_wrapper->session->update_cmeta(reinterpret_cast<Fact *>(fact), native_data, size);
     last_error[0] = '\0';
     return RULES_FORGE_OK;
+  } catch (ResourceLimitException const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_RESOURCE_LIMIT;
   } catch (SessionInconsistentException const &e) {
     return map_session_inconsistent(e);
   } catch (std::invalid_argument const &e) {
@@ -2195,6 +2199,9 @@ ruleforge_status_t ruleforge_session_retract(
     return RULES_FORGE_OK;
   } catch (SessionInconsistentException const &e) {
     return map_session_inconsistent(e);
+  } catch (std::invalid_argument const &e) {
+    set_error(e.what());
+    return RULES_FORGE_ERROR_INVALID_ARGUMENT;
   } catch (std::exception const &e) {
     set_error_fmt("Failed to retract fact: ", e.what());
     return RULES_FORGE_ERROR_GENERIC;

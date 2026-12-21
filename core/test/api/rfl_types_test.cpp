@@ -6,7 +6,7 @@
 
 #include <cmeta/data_reflect.h>
 
-// Native POD C/C++ struct reflected via CMeta 0.1.18.
+// Native POD C/C++ struct reflected via CMeta.
 struct PersonNative {
     int32_t age;
     double score;
@@ -19,6 +19,51 @@ cmeta_reflect_value(PersonNative, "test.PersonNative",
 
 suite("Engine API") {
     group("CMeta Native Type System and NativeFactStore") {
+        it("owns synthesized string and byte buffers across insert, update and batch retraction") {
+            ParsingResult result;
+            auto kb = build_knowledge_base(R"(
+                declare Packet label: String raw: bytes end
+                rule "one" when Packet(label == "one") then end
+            )", result);
+            check_true(result.success);
+            check_not_null(kb.get());
+            auto const* td = kb->type_catalog().find_by_name("Packet");
+            check_not_null(td);
+            auto session = kb->create_session();
+            struct Packet {
+                rulesforge::NativeStringSlot label;
+                rulesforge::NativeBytesSlot raw;
+            };
+            char label[] = "one";
+            uint8_t bytes[] = {1, 0, 2};
+            Packet packet{{label, 3}, {bytes, 3}};
+            auto* fact = session->insert_cmeta(td->type_id, &packet, sizeof(packet));
+            label[0] = 'd';
+            bytes[2] = 4;
+            auto stored_label = fact->get_field("label");
+            auto stored_bytes = fact->get_field("raw");
+            check_equal(std::get<std::string>(stored_label.value()), "one");
+            check_equal(std::get<BytesValue>(stored_bytes.value()).bytes.at(2), 2);
+            check_equal(session->fire_all_rules(), 1);
+            auto invalid = packet;
+            invalid.label.data = nullptr;
+            check_throws_as(session->update_cmeta(fact, &invalid, sizeof(invalid)), std::invalid_argument);
+            check_true(session->is_consistent());
+            session->update_cmeta(fact, &packet, sizeof(packet));
+            stored_label = fact->get_field("label");
+            check_equal(std::get<std::string>(stored_label.value()), "dne");
+            auto batch = session->insert_cmeta_batch(td->type_id, &packet, sizeof(packet), 1);
+            label[0] = 'g';
+            bytes[2] = 6;
+            session->retract_fact(fact);
+            stored_label = batch.front()->get_field("label");
+            stored_bytes = batch.front()->get_field("raw");
+            check_equal(std::get<std::string>(stored_label.value()), "dne");
+            check_equal(std::get<BytesValue>(stored_bytes.value()).bytes.at(2), 4);
+            session->retract_facts(batch);
+            check_equal(session->get_fact_count(), 0u);
+        }
+
         it("registers CMeta struct, inserts native facts zero-serialization, and matches rules") {
             char const* rfl = R"(
                 rule "Find Qualifying Adults"

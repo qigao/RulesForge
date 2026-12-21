@@ -319,6 +319,7 @@ private:
                           ConstraintValue &value) const override;
   void retain_shared_fact(std::shared_ptr<Fact> const &fact);
   void release_retained_fact(int64_t fact_id);
+  void release_retracted_fact(Fact *fact);
   void ensure_consistent_for_mutation(char const *operation) const;
   void validate_fact_for_insert(Fact const &fact) const;
   void prime_network_state();

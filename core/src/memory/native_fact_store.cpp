@@ -22,7 +22,82 @@ size_t safe_pool_alignment(size_t desired) noexcept {
   return std::min(p2, max_align);
 }
 
+// Synthesized string and bytes slots are views. Keep their backing bytes in one
+// allocation whose lifetime follows the fact (or the replay/result snapshot).
+size_t buffer_size(TypeDescriptor const &desc, void const *source) {
+  if (!source || desc.is_external_cmeta) return 0;
+  size_t total = 0;
+  for (auto const &field : desc.fields) {
+    if (!field.is_synthesized_string && !field.is_synthesized_bytes) continue;
+    auto const *ptr = static_cast<uint8_t const *>(source) + field.byte_offset;
+    auto measure = [&](auto slot) {
+      std::memcpy(&slot, ptr, sizeof(slot));
+      if (slot.size && !slot.data) throw std::invalid_argument("Missing data for " + field.name);
+      if (slot.size > std::numeric_limits<size_t>::max() - total) {
+        throw std::invalid_argument("Native buffer size overflow");
+      }
+      total += slot.size;
+    };
+    if (field.is_synthesized_string) measure(NativeStringSlot{});
+    else measure(NativeBytesSlot{});
+  }
+  return total;
+}
+
+void copy_trivial(TypeDescriptor const &desc, void *target, void const *source,
+                  std::vector<uint8_t> &buffers) {
+  std::memmove(target, source, desc.payload_size);
+  if (desc.is_external_cmeta) return;
+  size_t offset = 0;
+  for (auto const &field : desc.fields) {
+    if (!field.is_synthesized_string && !field.is_synthesized_bytes) continue;
+    auto *ptr = static_cast<uint8_t *>(target) + field.byte_offset;
+    auto copy = [&](auto slot) {
+      std::memcpy(&slot, ptr, sizeof(slot));
+      if (slot.size) {
+        auto *data = buffers.data() + offset;
+        std::memcpy(data, slot.data, slot.size);
+        slot.data = reinterpret_cast<decltype(slot.data)>(data);
+        offset += slot.size;
+      } else {
+        slot.data = nullptr;
+      }
+      std::memcpy(ptr, &slot, sizeof(slot));
+    };
+    if (field.is_synthesized_string) copy(NativeStringSlot{});
+    else copy(NativeBytesSlot{});
+  }
+}
+
+void init_cmeta(TypeDescriptor const &desc, void *target, void const *source) {
+  if (cmeta_data_value_init_zero(desc.cmeta_desc, target) != CMETA_OK) {
+    throw std::runtime_error("Failed to initialize CMeta native fact '" + desc.name + "'");
+  }
+  if (source && cmeta_data_value_copy(desc.cmeta_desc, target, source) != CMETA_OK) {
+    (void)cmeta_data_value_restore_zero(desc.cmeta_desc, target);
+    throw std::runtime_error("Failed to copy CMeta native fact '" + desc.name + "'");
+  }
+}
+
 } // namespace
+
+std::shared_ptr<void> snapshot_native_payload(TypeDescriptor const &desc, void const *source) {
+  auto const alignment = std::align_val_t(std::max(desc.payload_align, alignof(std::max_align_t)));
+  std::vector<uint8_t> buffers(buffer_size(desc, source));
+  void *payload = ::operator new(desc.payload_size, alignment);
+  try {
+    if (desc.has_trivial_lifecycle) copy_trivial(desc, payload, source, buffers);
+    else init_cmeta(desc, payload, source);
+  } catch (...) {
+    ::operator delete(payload, alignment);
+    throw;
+  }
+  auto *cleanup = desc.has_trivial_lifecycle ? nullptr : desc.cmeta_desc;
+  return {payload, [alignment, cleanup, buffers = std::move(buffers)](void *ptr) {
+    if (cleanup) (void)cmeta_data_value_restore_zero(cleanup, ptr);
+    ::operator delete(ptr, alignment);
+  }};
+}
 
 void *StringArena::alloc_raw(size_t len, size_t align, size_t &total_bytes_used,
                              size_t &peak_bytes_used, size_t hard_limit) {
@@ -163,7 +238,13 @@ Fact *NativeFactStore::create_native_fact(TypeDescriptor const &desc,
   }
 
   TypePool &tp = get_or_create_pool(desc);
-  check_quota(tp.slot_stride);
+  size_t const bytes = buffer_size(desc, native_data);
+  if (bytes > std::numeric_limits<size_t>::max() - tp.slot_stride) {
+    throw ResourceLimitException("Native fact size overflow");
+  }
+  size_t const cost = tp.slot_stride + bytes;
+  check_quota(cost);
+  std::vector<uint8_t> buffers(bytes);
 
   void *raw = object_pool_alloc(tp.pool);
   if (!raw) throw std::bad_alloc();
@@ -182,22 +263,12 @@ Fact *NativeFactStore::create_native_fact(TypeDescriptor const &desc,
   try {
     if (desc.has_trivial_lifecycle) {
       if (native_data != nullptr && desc.payload_size > 0) {
-        std::memcpy(payload, native_data, desc.payload_size);
+        copy_trivial(desc, payload, native_data, buffers);
       } else if (desc.payload_size > 0) {
         std::memset(payload, 0, desc.payload_size);
       }
     } else {
-      cmeta_status st = cmeta_data_value_init_zero(desc.cmeta_desc, payload);
-      if (st != CMETA_OK) {
-        throw std::runtime_error("Failed to initialize CMeta native fact '" + desc.name + "'");
-      }
-      if (native_data != nullptr) {
-        st = cmeta_data_value_copy(desc.cmeta_desc, payload, native_data);
-        if (st != CMETA_OK) {
-          (void)cmeta_data_value_restore_zero(desc.cmeta_desc, payload);
-          throw std::runtime_error("Failed to copy CMeta native fact '" + desc.name + "'");
-        }
-      }
+      init_cmeta(desc, payload, native_data);
     }
   } catch (...) {
     fact->~Fact();
@@ -206,8 +277,8 @@ Fact *NativeFactStore::create_native_fact(TypeDescriptor const &desc,
   }
 
   live_index_[fact] = live_facts_.size();
-  live_facts_.push_back({fact, desc.type_id, tp.slot_stride});
-  record_alloc(tp.slot_stride);
+  live_facts_.push_back({fact, desc.type_id, cost, std::move(buffers)});
+  record_alloc(cost);
   return fact;
 }
 
@@ -221,9 +292,16 @@ void NativeFactStore::update_native_payload(Fact &fact, void const *native_data,
     throw std::invalid_argument("Native fact update size mismatch for type '" + desc.name + "'");
   }
   if (desc.has_trivial_lifecycle) {
-    if (desc.payload_size > 0) {
-      std::memcpy(fact.native_payload, native_data, desc.payload_size);
-    }
+    auto &entry = live_facts_[live_index_.at(&fact)];
+    size_t const old_size = entry.buffers.size();
+    size_t const bytes = buffer_size(desc, native_data);
+    if (bytes > old_size) check_quota(bytes - old_size);
+    std::vector<uint8_t> buffers(bytes);
+    copy_trivial(desc, fact.native_payload, native_data, buffers);
+    entry.buffers = std::move(buffers);
+    entry.accounted_bytes = entry.accounted_bytes - old_size + bytes;
+    record_free(old_size);
+    record_alloc(bytes);
   } else {
     cmeta_status st = cmeta_data_value_restore_zero(desc.cmeta_desc, fact.native_payload);
     if (st != CMETA_OK) {
@@ -254,7 +332,7 @@ Fact *NativeFactStore::create_fact(TypeDescriptor const *desc) {
   fact->flags = FACT_FLAG_STORE_OWNED;
 
   live_index_[fact] = live_facts_.size();
-  live_facts_.push_back({fact, 0, gp.slot_stride});
+  live_facts_.push_back({fact, 0, gp.slot_stride, {}});
   record_alloc(gp.slot_stride);
   return fact;
 }
@@ -346,12 +424,12 @@ void NativeFactStore::release_fact(Fact *fact) {
   if (it == live_index_.end()) return;
 
   size_t const idx = it->second;
-  LiveEntry const entry = live_facts_[idx];
+  LiveEntry const entry = std::move(live_facts_[idx]);
   live_index_.erase(it);
 
   size_t const last_idx = live_facts_.size() - 1;
   if (idx != last_idx) {
-    live_facts_[idx] = live_facts_[last_idx];
+    live_facts_[idx] = std::move(live_facts_[last_idx]);
     live_index_[live_facts_[idx].fact] = idx;
   }
   live_facts_.pop_back();

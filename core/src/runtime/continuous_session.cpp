@@ -1,7 +1,6 @@
 #include "runtime/continuous_session.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -60,6 +59,7 @@ EventEnvelope ContinuousSession::clone_envelope(EventEnvelope const& event) {
   copy.entry_point = event.entry_point;
   copy.event_time_ms = event.event_time_ms;
   copy.cmeta_type_id = event.cmeta_type_id;
+  copy.cmeta_payload_size = event.cmeta_payload_size;
   copy.cmeta_payload = event.cmeta_payload;
   if (event.fact) {
     copy.fact = std::make_shared<Fact>(*event.fact);
@@ -126,8 +126,8 @@ void ContinuousSession::validate_events(std::span<EventEnvelope const> events) {
       if (!desc) {
         throw std::invalid_argument("Unknown CMeta type ID: " + std::to_string(event.cmeta_type_id));
       }
-      if (event.cmeta_payload.size() != desc->payload_size) {
-        throw std::invalid_argument("Native event payload size mismatch for type '" + desc->name + "'");
+      if (!event.cmeta_payload || event.cmeta_payload_size != desc->payload_size) {
+        throw std::invalid_argument("Invalid native event payload for type '" + desc->name + "'");
       }
       validate_route(event.entry_point, desc->name);
     } else {
@@ -150,8 +150,12 @@ ContinuousStepResult ContinuousSession::push_cmeta(uint32_t type_id, void const*
   env.entry_point = std::move(entry_point);
   env.event_time_ms = event_time_ms;
   env.cmeta_type_id = type_id;
-  env.cmeta_payload.resize(size);
-  if (size > 0) std::memcpy(env.cmeta_payload.data(), native_data, size);
+  auto const* desc = knowledge_base_->type_catalog().find_by_id(type_id);
+  if (!desc || size != desc->payload_size) {
+    throw std::invalid_argument("Invalid native event type or payload size");
+  }
+  env.cmeta_payload = snapshot_native_payload(*desc, native_data);
+  env.cmeta_payload_size = size;
   return push(std::move(env));
 }
 
@@ -248,8 +252,8 @@ void ContinuousSession::apply_events(std::span<EventEnvelope const> events) {
   for (auto const& event : events) {
     if (event.cmeta_type_id != 0) {
       Fact* store_fact = session_->insert_cmeta_into(
-          event.entry_point, event.cmeta_type_id, event.cmeta_payload.data(),
-          event.cmeta_payload.size(), event.event_time_ms);
+          event.entry_point, event.cmeta_type_id, event.cmeta_payload.get(),
+          event.cmeta_payload_size, event.event_time_ms);
       active_events_.push_back(
           {event.event_id, event.entry_point, event.event_time_ms, nullptr, store_fact});
       dedup_event_times_[event.event_id] = event.event_time_ms;
@@ -313,11 +317,11 @@ std::vector<ContinuousOutput> ContinuousSession::collect_outputs(
       out.fact_id = fact->id;
       out.fact_type = fact->type;
       out.fields = fact->fields;
-      out.type_desc = fact->type_desc;
-      if (fact->is_native_backed() && fact->native_payload_size > 0 &&
-          fact->type_desc->has_trivial_lifecycle) {
-        out.native_payload.resize(fact->native_payload_size);
-        std::memcpy(out.native_payload.data(), fact->native_payload, fact->native_payload_size);
+      if (fact->is_native_backed()) {
+        out.type_owner = knowledge_base_;
+        out.type_desc = fact->type_desc;
+        out.present_mask = fact->present_mask;
+        out.native_payload = snapshot_native_payload(*fact->type_desc, fact->native_payload);
       }
       outputs.push_back(std::move(out));
     }

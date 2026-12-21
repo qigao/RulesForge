@@ -608,6 +608,22 @@ void PhreakRuntime::flush_lock_on_active_paths(StatefulSession &session, Agenda 
   }
 }
 
+void PhreakRuntime::flush_restricted_paths(StatefulSession &session, Agenda &agenda) {
+  if (!enabled()) return;
+  for (auto const &path : plan_->paths) {
+    auto const *rule = path.rule;
+    if (!path.lazy_eval_enabled || !rule) continue;
+    if (!rule->no_loop && !agenda.is_lock_on_active_blocked(rule) &&
+        !(rule->activation_group && agenda.is_activation_group_fired(*rule->activation_group))) {
+      continue;
+    }
+    auto const &rm = rule_memories_[path.path_id];
+    if ((rm.dirty && rm.is_linked()) || rm.has_pending_deletes) {
+      evaluate_path(session, path.path_id, agenda);
+    }
+  }
+}
+
 void PhreakRuntime::flush_delete_paths(StatefulSession &session, Agenda &agenda) {
   if (!plan_ || pending_delete_paths_.empty()) return;
   auto paths = std::move(pending_delete_paths_);

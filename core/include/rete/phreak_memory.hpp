@@ -216,6 +216,7 @@ public:
   // Flush any dirty auto-focus or lock-on-active paths, or synchronous deletes when listeners/TMS active.
   void flush_auto_focus_paths(StatefulSession &session, Agenda &agenda);
   void flush_lock_on_active_paths(StatefulSession &session, Agenda &agenda);
+  void flush_restricted_paths(StatefulSession &session, Agenda &agenda);
   void flush_delete_paths(StatefulSession &session, Agenda &agenda);
   void flush_all_linked_in_focus(StatefulSession &session, Agenda &agenda);
 

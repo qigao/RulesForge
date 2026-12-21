@@ -21,6 +21,9 @@ public:
   using std::runtime_error::runtime_error;
 };
 
+// Replay and published results need independent, aligned CMeta values.
+std::shared_ptr<void> snapshot_native_payload(TypeDescriptor const &desc, void const *source);
+
 // Monotonic block arena for session-owned synthesized string/bytes payloads.
 class StringArena {
 public:
@@ -141,6 +144,7 @@ private:
     Fact *fact = nullptr;
     uint32_t pool_type_id = 0; // 0 = fallback generic pool
     size_t accounted_bytes = 0;
+    std::vector<uint8_t> buffers;
   };
 
   TypePool &get_or_create_pool(TypeDescriptor const &desc);
