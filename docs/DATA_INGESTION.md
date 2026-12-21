@@ -152,7 +152,7 @@ create(session, type, format, event_id, entry_point, event_time)
 The event is not accepted until `ruleforge_continuous_data_bind_stream_finish`
 succeeds.
 
-Path-selected batches use `ruleforge_continuous_push_batch` (passing
+Path-selected batches use `ruleforge_continuous_push_encoded_batch` (passing
 `RULES_FORGE_FORMAT_JSON`, `RULES_FORGE_FORMAT_YAML`, `RULES_FORGE_FORMAT_CSV`,
 or `RULES_FORGE_FORMAT_XML`) for complete documents, and
 `ruleforge_continuous_batch_stream_create` for incremental streams. The caller

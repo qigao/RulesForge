@@ -107,11 +107,10 @@ input styles:
 - incremental stream functions accept chunks and commit only on `finish`.
 
 The Knowledge Base owns and reuses imported DataBind codecs. Use
-`ruleforge_session_add_facts` (passing `ruleforge_data_format_t`, optional path,
-and `select_all`) when inserting by imported type; callers do not pass a schema path to
-session insertion APIs. If the host already owns a parsed DataBind object or
-value, `ruleforge_session_add_data_bind_object` and
-`ruleforge_session_add_data_bind_value` copy it into the session.
+`ruleforge_session_insert_encoded` with the format, optional path and
+`select_all` when inserting by imported type. If the host already owns a
+parsed DataBind value, `ruleforge_session_add_data_bind_value` copies it into
+the session.
 
 JSONPath, YPath, CSVPath, and XMLPath select records before insertion in both input
 styles. RFL rules and queries then apply business constraints to the selected

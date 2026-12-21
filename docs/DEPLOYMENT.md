@@ -50,7 +50,7 @@ native library and provider.
 | `ruleforge_session_add_facts` / `ruleforge_session_add_data_bind_object` | `ruleforge_session_insert_encoded`, `ruleforge_session_insert_cmeta`, `ruleforge_session_insert_cmeta_batch`, `ruleforge_session_add_data_bind_value` |
 | Per-type `ruleforge_fact_get_field_as_*` getters | `ruleforge_fact_get_cmeta` / `ruleforge_fact_get_field_cmeta` / `ruleforge_fact_get_type_name` |
 | `ruleforge_session_set_validation_mode` | Removed (mandatory strict Schema/CMeta type declarations) |
-| `ruleforge_continuous_push` | `ruleforge_continuous_push_cmeta`, `ruleforge_continuous_push_encoded`, `ruleforge_continuous_push_batch` |
+| `ruleforge_continuous_push` | `ruleforge_continuous_push_cmeta`, `ruleforge_continuous_push_encoded`, `ruleforge_continuous_push_encoded_batch` |
 
 ## Upgrade from 0.1.1
 

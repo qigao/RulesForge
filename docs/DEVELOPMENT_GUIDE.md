@@ -272,6 +272,7 @@ Toad 提供器执行 CALL，RFL 标量表达式由内嵌字节码 VM 执行。
 ```cpp
 #include "rules_forge.h"
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 int main(int argc, char **argv) {
@@ -286,9 +287,9 @@ int main(int argc, char **argv) {
   if (status == RULES_FORGE_OK)
     status = ruleforge_program_create_session(program, &session);
   if (status == RULES_FORGE_OK)
-    status = ruleforge_session_add_facts(session, argv[2], RULES_FORGE_FORMAT_JSON,
-                                         argv[3], std::strlen(argv[3]), nullptr, 0,
-                                         nullptr, nullptr);
+    status = ruleforge_session_insert_encoded(session, argv[2], RULES_FORGE_FORMAT_JSON,
+                                              argv[3], std::strlen(argv[3]), nullptr, 0,
+                                              nullptr, nullptr);
   if (status == RULES_FORGE_OK)
     status = ruleforge_session_fire_all_rules(session, 1000, &fired);
   if (status != RULES_FORGE_OK)
@@ -332,25 +333,41 @@ int main(int argc, char **argv) {
 下面的应用侧函数借用 session，将每次调用的错误码直接返回给宿主：
 
 ```c
+#include "rules_forge.h"
+#include <string.h>
+
 static ruleforge_status_t price_order(ruleforge_stateful_session_t session,
                                       double *out_total) {
+    if (!out_total)
+        return RULES_FORGE_ERROR_INVALID_ARGUMENT;
     const char *payload = "{\"amount\":15,\"total\":0,\"done\":false}";
     ruleforge_fact_t *facts = NULL;
     int loaded = 0;
-    ruleforge_status_t status = ruleforge_session_add_facts(
+    ruleforge_status_t status = ruleforge_session_insert_encoded(
         session, "Order", RULES_FORGE_FORMAT_JSON, payload, strlen(payload),
         NULL, 0, &facts, &loaded);
     if (status != RULES_FORGE_OK)
         return status;
-    ruleforge_fact_t order = facts[0];
+    ruleforge_fact_t order = loaded == 1 && facts ? facts[0] : NULL;
     ruleforge_fact_array_free(facts);
+    if (!order)
+        return RULES_FORGE_ERROR_FACT_INSERTION_FAILED;
 
     int fired = 0;
     status = ruleforge_session_fire_all_rules(session, 1000, &fired);
     if (status != RULES_FORGE_OK)
         return status;
 
-    return ruleforge_fact_get_field_as_double(order, "total", out_total);
+    const cmeta_data_desc *desc = NULL;
+    const void *data = NULL;
+    size_t size = 0;
+    status = ruleforge_fact_get_field_cmeta(order, "total", &desc, &data, &size);
+    if (status != RULES_FORGE_OK)
+        return status;
+    if (!desc || desc->kind != CMETA_DATA_FLOAT || !data || size != sizeof(*out_total))
+        return RULES_FORGE_ERROR_GENERIC;
+    memcpy(out_total, data, size);
+    return RULES_FORGE_OK;
 }
 ```
 
@@ -365,7 +382,7 @@ static ruleforge_status_t price_order(ruleforge_stateful_session_t session,
 | 执行查询 | `ruleforge_session_query` | 返回 query handle，由调用方销毁 |
 | 获取行数 | `ruleforge_query_result_get_size` | 小于 0 表示错误；成功行数仍需按业务要求检查 |
 | 获取绑定事实 | `ruleforge_query_result_get_fact_at_index` | 传绑定名 `"row"`；返回 fact 由 query 拥有 |
-| 复制字段 | `ruleforge_fact_get_field_as_*` | 复制到应用自己的值/有界缓冲区 |
+| 复制字段 | `ruleforge_fact_get_field_cmeta` | 检查类型和大小，在下一次反射调用前复制到应用自己的缓冲区 |
 | 结束查询 | `ruleforge_query_result_destroy` | 随后 query-owned fact handle 失效 |
 
 session-owned 和 query-owned fact handle 都不能由应用直接释放。跨异步调用、
