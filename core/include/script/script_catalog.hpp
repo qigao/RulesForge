@@ -3,6 +3,7 @@
 #include "script/script_types.h"
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,12 +35,17 @@ struct ScriptShapeField {
   std::string name;
   ScriptShape shape;
 };
+struct ScriptStateSpec {
+  std::vector<size_t> key_parameters;
+  size_t max_keys;
+};
 struct ScriptBinding {
   std::string name;
   size_t module = 0;
   std::string export_name;
   std::vector<ScriptShape> parameters;
   ScriptShape result;
+  std::optional<ScriptStateSpec> state;
 };
 struct ScriptSource {
   std::string name, source;

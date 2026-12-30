@@ -68,6 +68,10 @@ AccumulateNode::AccumulateNode(IAccumulator const* prototype, ParsedAccumulate&&
     result_root(std::move(root)), result_constraints(std::move(constraints)),
     result_predicates(std::move(predicates)), source_root(std::move(source)),
     source_predicates(std::move(source_refs)) {
+    group_fields_ = std::move(accumulate_info.group_fields);
+    max_groups_ = accumulate_info.max_groups;
+    if (max_groups_ && accumulate_info.source_pattern->window_info->type == WindowType::LENGTH)
+        group_length_ = accumulate_info.source_pattern->window_info->size;
     if (accumulate_info.argument)
         value_argument_ = lower_lhs_argument(*accumulate_info.argument, binding_layout_);
 }
@@ -79,6 +83,7 @@ bool AccumulateNode::check_source(StatefulSession& session, Token const& token, 
 }
 
 void AccumulateNode::left_activate(StatefulSession& session, Token const& token) {
+    if (max_groups_) return; // Root groups are created by their first member.
     auto& mem = session.net_mem().accumulate[mem_slot];
     auto const& wme = token.wme;
     if (token.type == PropagationType::RETRACT) {
@@ -114,7 +119,60 @@ void AccumulateNode::left_activate(StatefulSession& session, Token const& token)
     update_and_propagate_result(session, mem.left[wme]);
 }
 
+void AccumulateNode::grouped_activate(StatefulSession& session, Fact* fact, PropagationType operation) {
+    if (!session.is_event_time_mode() || operation == PropagationType::MODIFY)
+        throw std::invalid_argument("group_by requires immutable continuous events");
+    Token root{session.get_dummy_wme(), PropagationType::ASSERT};
+    if (!check_source(session, root, *fact)) return;
+    std::vector<std::string> keys;
+    keys.reserve(group_fields_.size());
+    for (auto const& name : group_fields_) {
+        auto field = fact->get_field(name);
+        if (!field || !std::holds_alternative<std::string>(*field))
+            throw std::invalid_argument("Missing String group_by field: " + name);
+        keys.push_back(std::move(std::get<std::string>(*field)));
+    }
+    auto& groups = session.net_mem().accumulate[mem_slot].groups;
+    auto group = groups.find(keys);
+    if (operation == PropagationType::RETRACT) {
+        if (group == groups.end()) return;
+        auto& [item, members] = group->second;
+        auto const member = std::find_if(members.begin(), members.end(),
+            [fact](auto const& entry) { return entry.first == fact->id; });
+        if (member == members.end()) return; // Already outside this tuple's length window.
+        item.accumulator->reverse(member->second);
+        members.erase(member);
+        if (members.empty()) {
+            if (item.result_wme) {
+                Token retract{item.result_wme, PropagationType::RETRACT};
+                for (auto* child : children_raw) child->left_activate(session, retract);
+            }
+            if (item.result_fact) session.retract_fact(item.result_fact);
+            groups.erase(group);
+            return;
+        }
+    } else {
+        auto value = get_accumulate_value(value_argument_, *fact, &root);
+        if (!value) return;
+        if (group == groups.end()) {
+            if (groups.size() >= max_groups_) throw std::length_error("group_by live group limit exceeded");
+            group = groups.try_emplace(std::move(keys)).first;
+            group->second.item.wme = root.wme;
+            group->second.item.accumulator = accumulator_prototype->clone();
+        }
+        auto& [item, members] = group->second;
+        if (group_length_ && members.size() == static_cast<std::size_t>(group_length_)) {
+            item.accumulator->reverse(members.front().second);
+            members.pop_front();
+        }
+        members.emplace_back(fact->id, std::move(*value));
+        item.accumulator->accumulate(members.back().second);
+    }
+    update_and_propagate_result(session, group->second.item, &group->first);
+}
+
 void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, PropagationType p_type) {
+    if (max_groups_) return grouped_activate(session, fact, p_type);
     auto& mem = session.net_mem().accumulate[mem_slot];
 
     // Skip our own result facts to prevent self-referential infinite loop
@@ -190,6 +248,10 @@ void AccumulateNode::right_activate(StatefulSession& session, Fact* fact, Propag
 }
 
 void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<Fact*>& facts, PropagationType p_type) {
+    if (max_groups_) {
+        for (auto* fact : facts) grouped_activate(session, fact, p_type);
+        return;
+    }
     if (p_type != PropagationType::ASSERT) {
         for (Fact* fact : facts) right_activate(session, fact, p_type);
         return;
@@ -226,7 +288,8 @@ void AccumulateNode::right_activate_batch(StatefulSession& session, std::vector<
     }
 }
 
-void AccumulateNode::update_and_propagate_result(StatefulSession& session, NetworkMemory::AccumulateMem::LeftMemoryItem& item) {
+void AccumulateNode::update_and_propagate_result(StatefulSession& session,
+        NetworkMemory::AccumulateMem::LeftMemoryItem& item, std::vector<std::string> const* keys) {
     bool const collect = function_ == "collect";
     ConstraintValue result = collect
         ? ConstraintValue{FactList{item.contributing_facts_list}}
@@ -246,6 +309,10 @@ void AccumulateNode::update_and_propagate_result(StatefulSession& session, Netwo
 
     auto modifier = [&](Fact& fact) {
         fact.fields["result"] = result;
+        if (keys) {
+            for (std::size_t i = 0; i < keys->size(); ++i)
+                fact.fields[group_fields_[i]] = (*keys)[i];
+        }
         if (collect) return;
 
         double real = 0.0;

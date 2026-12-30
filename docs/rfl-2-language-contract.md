@@ -127,6 +127,27 @@ Entry points name caller-fed streams, never files or network sources. Match only
 
 Time windows are evaluated on event timestamps using the session's explicit watermark, not machine wall time; target interval is (watermark - duration, watermark], with future events not included until eligible. Length windows use latest admitted matching facts in deterministic session ingestion order, with explicit tie identity. Use existing continuous-session admission/late-event, bounded retention, deduplication and acknowledgement contracts. Stateful time-window evaluation must have an explicit caller-supplied evaluation clock or reject unsupported use. Temporal comparison of point timestamps uses after (>), before (<), coincides (==); within D of $e is absolute timestamp distance <= D relative to current candidate event and the bound event. Both timestamps are required and typed. No ambiguous point-timestamp during operator. Aggregate membership changes, expiration and retraction must propagate match changes and retract unsupported logical facts; multiple independent justifications keep logical facts alive. Do not promise external exactly-once delivery or persistence. Prove boundary cases and deterministic replay under the actual continuous session API before advertising this contract.
 
+#### Grouped windows
+
+In a continuous session, append `group_by(max_groups, field[, field...])` to
+`count()`, `sum(expr)`, `avg(expr)`, `min(expr)` or `max(expr)` inside
+`accumulate`. Use a single root pattern with a time or length window on
+an explicit entry-point source. Joins, nested patterns and other aggregate
+forms cannot use this modifier. The positive decimal limit fits uint32.
+Choose 1–8 distinct direct String fields. Names `this`, `result`, `value`,
+`intValue`, `longValue`, `doubleValue` and `floatValue` are reserved. Declare
+a separate result type with `result: double` and the same named String fields.
+Invalid declarations fail compilation. See the [example](dsl.md#grouped-example)
+for a binding used in an action.
+
+After filtering, each ordered tuple of exact string values has one result
+fact. Changing its window replaces its match. A subsequent matching change
+can fire again. A length limit applies per tuple, a time window shares the
+session watermark. Session retention still applies. Empty groups produce
+no result and release their slot. A new live tuple beyond the limit raises
+a resource error and the continuous session restores committed operations.
+See [state ownership](CONTINUOUS_RULE_ENGINE_DESIGN.md#grouped-window-aggregates).
+
 ## 5. Canonical example (target, not executable on baseline)
 
 ```rfl

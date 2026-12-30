@@ -22,6 +22,8 @@ struct ParsedPattern; // Forward declaration
 struct ConstraintNode;
 
 struct ParsedAccumulate {
+  std::vector<std::string> group_fields;
+  std::size_t max_groups = 0;
   std::unique_ptr<ParsedPattern> source_pattern;
   std::string function;
   std::optional<rulesforge::ScalarArgument> argument;

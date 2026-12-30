@@ -1,8 +1,8 @@
 #pragma once
 
 #include "text/rfl_strings.hpp"
-#include <core/uuid.h>
 #include <array>
+#include <core/uuid.h>
 
 #include <chrono>
 #include <compare>
@@ -89,12 +89,12 @@ std::optional<EnumBackingType> parse_enum_backing_type(std::string_view name);
 
 // Check representability and use the same variant alternative as DataBind
 // and RFL literals. Only uint64 backing uses the unsigned alternative.
-std::optional<EnumNumericValue> normalize_enum_numeric(EnumNumericValue const& value,
+std::optional<EnumNumericValue> normalize_enum_numeric(EnumNumericValue const &value,
                                                        EnumBackingType backing);
 
 // DataBind enum introspection supplies an integer spelling. Preserve the
 // signed/unsigned value and reject overflow or trailing input.
-std::optional<EnumNumericValue> parse_enum_numeric(char const* text, bool unsigned_value);
+std::optional<EnumNumericValue> parse_enum_numeric(char const *text, bool unsigned_value);
 
 struct EnumValue {
   std::string type_name;
@@ -105,7 +105,8 @@ struct EnumValue {
     return a.type_name == b.type_name && a.value == b.value;
   }
   friend bool operator<(EnumValue const &a, EnumValue const &b) {
-    if (a.type_name != b.type_name) return a.type_name < b.type_name;
+    if (a.type_name != b.type_name)
+      return a.type_name < b.type_name;
     return a.value < b.value;
   }
 };
@@ -119,9 +120,9 @@ using UuidValue = std::array<unsigned char, SALTS_UUID_SIZE>;
 
 using ConstraintValue =
     std::variant<std::string, int64_t, double, FactList, NilValue, std::shared_ptr<TypedList>,
-                 std::shared_ptr<ValueSet>, std::shared_ptr<ValueMap>, UuidValue, bool,
-                 uint64_t, BytesValue, EnumValue, DateTimeValue, DateValue, TimeValue,
-                 DurationValue, DecimalValue, BigIntValue, MoneyValue>;
+                 std::shared_ptr<ValueSet>, std::shared_ptr<ValueMap>, UuidValue, bool, uint64_t,
+                 BytesValue, EnumValue, DateTimeValue, DateValue, TimeValue, DurationValue,
+                 DecimalValue, BigIntValue, MoneyValue>;
 
 struct ConstraintValueCompare {
   bool operator()(ConstraintValue const &a, ConstraintValue const &b) const;
@@ -187,23 +188,12 @@ inline bool operator!=(ValueMap const &a, ValueMap const &b) { return !(a == b);
  */
 template <typename T>
 concept ConstraintValueMember =
-    std::is_same_v<T, std::string>                 ||
-    std::is_same_v<T, int64_t>                     ||
-    std::is_same_v<T, double>                      ||
-    std::is_same_v<T, FactList>                    ||
-    std::is_same_v<T, NilValue>                    ||
-    std::is_same_v<T, std::shared_ptr<TypedList>>  ||
-    std::is_same_v<T, std::shared_ptr<ValueSet>>   ||
-    std::is_same_v<T, std::shared_ptr<ValueMap>>   ||
-    std::is_same_v<T, UuidValue>                ||
-    std::is_same_v<T, bool>                        ||
-    std::is_same_v<T, uint64_t>                    ||
-    std::is_same_v<T, BytesValue>                  ||
-    std::is_same_v<T, EnumValue>                   ||
-    std::is_same_v<T, DateTimeValue>               ||
-    std::is_same_v<T, DateValue>                   ||
-    std::is_same_v<T, TimeValue>                   ||
-    std::is_same_v<T, DurationValue>               ||
-    std::is_same_v<T, DecimalValue>                ||
-    std::is_same_v<T, BigIntValue>                 ||
-    std::is_same_v<T, MoneyValue>;
+    std::is_same_v<T, std::string> || std::is_same_v<T, int64_t> || std::is_same_v<T, double> ||
+    std::is_same_v<T, FactList> || std::is_same_v<T, NilValue> ||
+    std::is_same_v<T, std::shared_ptr<TypedList>> || std::is_same_v<T, std::shared_ptr<ValueSet>> ||
+    std::is_same_v<T, std::shared_ptr<ValueMap>> || std::is_same_v<T, UuidValue> ||
+    std::is_same_v<T, bool> || std::is_same_v<T, uint64_t> || std::is_same_v<T, BytesValue> ||
+    std::is_same_v<T, EnumValue> || std::is_same_v<T, DateTimeValue> ||
+    std::is_same_v<T, DateValue> || std::is_same_v<T, TimeValue> ||
+    std::is_same_v<T, DurationValue> || std::is_same_v<T, DecimalValue> ||
+    std::is_same_v<T, BigIntValue> || std::is_same_v<T, MoneyValue>;

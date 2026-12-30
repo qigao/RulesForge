@@ -35,6 +35,56 @@ generation's session limit with stateful sessions. The creating thread owns
 the session and its DataBind streams. An output fact borrows its result handle
 until result destruction. [Program bundle and lifecycle](SCRIPT_PROGRAM.md)
 
+### Grouped window aggregates
+
+An outer event join produces one match per anchor. For a single result per
+string tuple use a root window aggregate with `group_by(limit, device, point)`.
+Each continuous session owns a separate map per aggregate node. Its serialized
+operation thread copies ordered string keys and member IDs and scalar values.
+It borrows the session root token and uses normal session-owned result facts.
+No input pointers escape through a group. A length window replaces the oldest
+member of that tuple only. Time windows use ordinary watermark expiry before
+admission. Retraction of the last member withdraws the result and frees the
+slot, with no synthetic empty group. Session disposal releases all groups.
+
+The limit bounds live tuples independently of the session event budget.
+Exhaustion fails the operation with a resource error and uses normal committed
+operation replay. No live group is silently displaced. Ordered map lookup costs
+O(log groups), arbitrary member removal scans at most one group's window.
+No new durable snapshot or replay protocol is required. Existing ungrouped
+rules retain their semantics. Replace grouped rules before downgrading.
+
+### Keyed script results
+
+A continuous Program session can retain the last validated result of a script
+binding per ordered tuple of string arguments. See [binding configuration](SCRIPT_PROGRAM.md#keyed-results).
+The creating thread owns the store. A session pins one generation, and two
+bindings or sessions never share a key space. An invocation borrows its
+arguments and previous result only during the call. The store owns copies of
+the key and typed result. No provider value, event view or Toad global is kept.
+
+Updates follow actual CALL order, including within one step. They are provisional
+until the continuous operation succeeds. An exception, including output
+backpressure, resets the store before replay of the committed operations.
+Replaying into an empty store restores the same state without duplicating output.
+A failed rebuild makes the session inconsistent. Output acknowledgement only
+releases a batch. It does not advance or reverse the filter.
+
+Each binding limits its key count. All bindings together have a separate logical
+state budget equal to the Program's `retained_bytes` per session, in addition to
+the existing provider budget. Count key strings, key storage and typed result
+bytes, excluding allocator overhead. Replacement frees the previous charge.
+No eviction, expiry or waiting occurs. Capacity failures report a resource
+limit through the existing step API. Session destruction releases the store.
+Watermarks expire events independently of filter state.
+
+The alternative of keeping mutable Toad instances would couple unrelated
+devices and leave script globals outside engine recovery. This design retains
+the isolated CALL contract. Existing bindings need no migration. New sessions
+start empty after reload or restart. Restore an authoritative event log when
+continuity is required. To roll back, restore the previous bundle and matching
+function arity before switching to a runtime without keyed binding support.
+
 ## Configuration
 
 For C, initialize `ruleforge_continuous_config_t` before overriding fields:

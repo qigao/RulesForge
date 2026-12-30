@@ -26,7 +26,12 @@ public:
 private:
   bool check_source(StatefulSession &, Token const &, Fact const &) const;
   void update_and_propagate_result(StatefulSession &session,
-                                   NetworkMemory::AccumulateMem::LeftMemoryItem &item);
+                                   NetworkMemory::AccumulateMem::LeftMemoryItem &item,
+                                   std::vector<std::string> const *keys = nullptr);
+  void grouped_activate(StatefulSession &, Fact *, PropagationType);
+  std::vector<std::string> group_fields_;
+  std::size_t max_groups_ = 0;
+  int64_t group_length_ = 0;
 
   // Immutable config
   IAccumulator const *accumulator_prototype = nullptr;

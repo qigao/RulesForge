@@ -420,6 +420,30 @@ Window notes:
   session uses an explicit watermark and an integer `timestamp` field.
 - `count()` counts matching source facts directly.
 
+<a id="grouped-example"></a>
+
+For one window per device and point, use a continuous session with a single
+root aggregate. For example, given a `Reading` with string fields `device`
+and `point` and a numeric `value`:
+
+```rfl
+declare GroupTotal result: double, device: String, point: String end
+declare Alert body: String end
+rule "High readings per sensor"
+when
+    $total: GroupTotal(result >= 3) from accumulate(
+        Reading(value > 80) over window:time(60000ms) from entry-point "readings",
+        count() group_by(256, device, point))
+then
+    insert Alert { body = $total.device }
+end
+```
+
+Replacing `time(60000ms)` with `length(3)` counts the last three matching
+arrivals **per tuple**. The group limit is mandatory. See the
+[grouping contract](rfl-2-language-contract.md#grouped-windows) for field
+restrictions, expiry and capacity errors.
+
 Also supports arithmetic expression in accumulate argument:
 
 ```rfl

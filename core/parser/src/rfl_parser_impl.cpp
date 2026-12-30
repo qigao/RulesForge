@@ -4,8 +4,11 @@
 #include "rhs_parser.hpp"
 #include "eval_parser.hpp"
 #include "expression_descriptor.hpp"
-#include <stdexcept>
+#include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 // Lemon-generated rulesforge/parser interface (compiled as C++ via LANGUAGE CXX)
@@ -181,6 +184,35 @@ ParsedConstraint parse_comparison_operand(std::span<RflToken const> tokens, size
     body.push_back({TokenType::TK_EOF, {}, at.line, at.column});
     return body;
  }
+// read_expression_body always terminates the vector with an EOF token.
+void parse_group_by(std::vector<RflToken> const& body, size_t& position, ParsedAccumulate& call) {
+    auto const limit = body.front().text;
+    if (body.front().type != TokenType::TK_INTEGER)
+        throw std::invalid_argument("group_by requires a positive group limit");
+    std::uint32_t maximum = 0;
+    auto const end = limit.data() + limit.size();
+    auto const parsed = std::from_chars(limit.data(), end, maximum);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !maximum)
+        throw std::invalid_argument("Invalid group_by limit");
+    call.max_groups = maximum;
+    constexpr size_t max_group_fields = 8;
+    position = 1;
+    do {
+        if (body[position].type != TokenType::TK_COMMA)
+            throw std::invalid_argument("Expected comma before group_by field");
+        ++position;
+        if (body[position].type != TokenType::TK_IDENTIFIER)
+            throw std::invalid_argument("Expected group_by field name");
+        auto const key = body[position].text;
+        if (key == "this" || key == "result" || key == "value" || key == "intValue" ||
+            key == "longValue" || key == "floatValue" || key == "doubleValue" ||
+            call.group_fields.size() == max_group_fields ||
+            std::find(call.group_fields.begin(), call.group_fields.end(), key) != call.group_fields.end())
+            throw std::invalid_argument("group_by requires 1 to 8 distinct non-result fields");
+        call.group_fields.emplace_back(key);
+        ++position;
+    } while (body[position].type != TokenType::TK_EOF);
+}
 } // namespace
 
 parser_state rfl_parse_lemon(std::string_view input,
@@ -372,6 +404,14 @@ parser_state rfl_parse_lemon(std::string_view input,
                     if (body[position].type != TokenType::TK_EOF)
                         throw std::invalid_argument("Unexpected token after aggregate argument");
                     call.argument = Descriptor::lower_argument(std::move(syntax));
+                }
+                pending = lexer.next_token();
+                if (pending->type == TokenType::TK_IDENTIFIER && pending->text == "group_by") {
+                    pending.reset();
+                    position = 0;
+                    body.clear();
+                    body = read_expression_body(lexer, at);
+                    parse_group_by(body, position, call);
                 }
                 size_t const index = ctx.aggregate_calls.size();
                 ctx.aggregate_calls.push_back(std::move(call));

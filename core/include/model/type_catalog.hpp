@@ -86,8 +86,8 @@ struct TypeDescriptor {
   FieldDescriptor const *find_field(std::string_view field_name) const noexcept;
 };
 
-using CmetaFunctionInvokeFn = int (*)(void *user_data, void *out_result,
-                                      void const *const *args, size_t arg_count);
+using CmetaFunctionInvokeFn = int (*)(void *user_data, void *out_result, void const *const *args,
+                                      size_t arg_count);
 
 struct CmetaFunctionDescriptor {
   std::string name;
@@ -148,8 +148,7 @@ public:
                                     std::vector<ParsedEnum> &out_enums) const;
 
   // Register a native CMeta function for direct invocation from LHS/RHS.
-  void register_cmeta_function(cmeta_function_desc const *fn_desc,
-                               CmetaFunctionInvokeFn invoke,
+  void register_cmeta_function(cmeta_function_desc const *fn_desc, CmetaFunctionInvokeFn invoke,
                                void *user_data);
 
   TypeDescriptor const *find_by_id(uint32_t type_id) const noexcept;
@@ -172,25 +171,19 @@ public:
   static std::optional<ConstraintValue> read_field(FieldDescriptor const &field,
                                                    void const *payload,
                                                    EnumDescriptor const *enum_desc = nullptr);
-  static bool write_field(FieldDescriptor const &field,
-                          void *payload,
-                          ConstraintValue const &value,
+  static bool write_field(FieldDescriptor const &field, void *payload, ConstraintValue const &value,
                           StringArena *arena = nullptr);
 
   // Materialize any ConstraintValue into a zero-copy CMeta (desc, data, size) view.
   static void describe_constraint_value(ConstraintValue const &value,
                                         CmetaValueMaterializer &scratch,
-                                        cmeta_data_desc const *&out_desc,
-                                        void const *&out_data,
+                                        cmeta_data_desc const *&out_desc, void const *&out_data,
                                         size_t &out_size);
 
   // Read an exact native field pointer directly from a native payload for CMeta C ABI views.
-  static bool get_field_cmeta_view(TypeDescriptor const &type,
-                                   FieldDescriptor const &field,
-                                   void const *payload,
-                                   cmeta_data_desc const *&out_desc,
-                                   void const *&out_data,
-                                   size_t &out_size) noexcept;
+  static bool get_field_cmeta_view(TypeDescriptor const &type, FieldDescriptor const &field,
+                                   void const *payload, cmeta_data_desc const *&out_desc,
+                                   void const *&out_data, size_t &out_size) noexcept;
 
 private:
   struct SynthesizedMeta {

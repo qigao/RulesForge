@@ -6,6 +6,8 @@
 #include "rete/compiler/rete_mir_plan.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <deque>
+#include <map>
 #include <memory>
 #include <set>
 #include <type_traits>
@@ -431,6 +433,11 @@ struct NetworkMemory {
       LeftMemoryItem(LeftMemoryItem const &) = delete;
       LeftMemoryItem &operator=(LeftMemoryItem const &) = delete;
     };
+    struct Group {
+      LeftMemoryItem item;
+      std::deque<std::pair<int64_t, ConstraintValue>> members;
+    };
+    std::map<std::vector<std::string>, Group> groups;
     std::unordered_map<TokenWME const *, LeftMemoryItem> left;
     std::unordered_map<int64_t, Fact *> right;
 

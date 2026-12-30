@@ -1,4 +1,5 @@
 #include "runtime/continuous_session.hpp"
+#include "script/script_invoker.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -365,6 +366,8 @@ void ContinuousSession::recover_by_replay() {
   auto failed_session = std::move(session_);
   session_ = std::move(replacement);
   replaying_ = true;
+  // The provider session outlives the discarded engine. Rebuild both from the same log.
+  if (scripts_) scripts_->reset_for_replay();
   watermark_ms_.reset();
   active_events_.clear();
   dedup_event_times_.clear();

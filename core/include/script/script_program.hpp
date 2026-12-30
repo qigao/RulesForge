@@ -16,6 +16,7 @@ public:
   ConstraintValue invoke(size_t, std::span<ConstraintValue const>) override;
   void begin_rhs() override;
   void end_rhs() noexcept override;
+  void reset_for_replay() noexcept override;
   bool owner_thread() const;
   void close_runtime();
   void release_scope();

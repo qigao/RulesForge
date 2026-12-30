@@ -104,6 +104,33 @@ end
 )");
     create();
   }
+  std::string prepare_ema(std::string const &state = R"({"key_parameters":[0,1],"max_keys":3})") {
+    write("order.schema", schema + "\nmessage Reading { string device; string point; double value; }\n");
+    write("pricing.rfl", R"(
+import schema "order.schema"
+declare WindowPrice total: double end
+rule "Sample"
+when
+    $r: Reading() from entry-point "readings"
+then
+    call "pricing.calculate"($r.device, $r.point, $r.value) into $price
+    insert WindowPrice { total = $price.total }
+end
+)");
+    write("pricing.toad", R"(
+function calculate(device, point, x, prior) {
+    if (prior == null) { return map {total: x}; };
+    return map {total: (prior.total + x) / 2.0};
+};
+export("calculate");
+)");
+    auto text = bundle;
+    std::string const args = R"("parameters":["double"])";
+    text.replace(text.find(args), args.size(),
+                 R"("parameters":["string","string","double"],"state":)" + state);
+    write("bundle.json", text);
+    return text;
+  }
   void reload() {
     ok(ruleforge_program_reload(program, (directory / "bundle.json").string().c_str()));
   }
@@ -145,9 +172,159 @@ double window_price(ruleforge_continuous_result_t result) {
   ok(ruleforge_continuous_result_get_output(result, 0, &fact));
   return read_double_field(fact, "total");
 }
+ruleforge_status_t sample(ruleforge_continuous_session_t session, char const *id,
+                          std::string const &device, std::string const &point, int value,
+                          ruleforge_continuous_result_t *out) {
+  auto json = R"({"device":")" + device + R"(","point":")" + point + R"(","value":)" +
+              std::to_string(value) + "}";
+  return ruleforge_continuous_push_encoded(session, "Reading", RULES_FORGE_FORMAT_JSON,
+                                           json.data(), json.size(), id, "readings", 100, out);
+}
+double filtered(ruleforge_continuous_session_t session, char const *id,
+                std::string const &device, std::string const &point, int value) {
+  ruleforge_continuous_result_t raw = nullptr;
+  ok(sample(session, id, device, point, value, &raw));
+  ContinuousResult result(raw, ruleforge_continuous_result_destroy);
+  double total = window_price(raw);
+  ok(ruleforge_continuous_acknowledge(session, ruleforge_continuous_result_get_batch_id(raw)));
+  return total;
+}
 } // namespace
 
 suite("Toad script Program C API") {
+  it("isolates keyed EMA by tuple and session and refuses a new key without eviction") {
+    Fixture f;
+    f.prepare_ema();
+    f.create();
+    ruleforge_stateful_session_t ordinary = nullptr;
+    check_equal(ruleforge_program_create_session(f.program, &ordinary),
+                RULES_FORGE_ERROR_SESSION_CREATION_FAILED);
+    check_null(ordinary);
+    auto session = f.continuous_session();
+    check_equal(filtered(session, "a", "a:b", "c", 10), 10.0);
+    check_equal(filtered(session, "b", "a", "b:c", 70), 70.0);
+    check_equal(filtered(session, "c", "a", "c", 30), 30.0);
+    check_equal(filtered(session, "d", "a:b", "c", 50), 30.0);
+    ruleforge_continuous_result_t rejected = nullptr;
+    check_equal(sample(session, "e", "new", "c", 100, &rejected), RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_contains(ruleforge_get_last_error_message(), "State key limit");
+    check_null(rejected);
+    check_equal(filtered(session, "e", "a", "b:c", 20), 45.0);
+    check_equal(filtered(session, "f", "a", "c", 40), 35.0);
+    check_equal(filtered(f.continuous_session(), "a", "a", "c", 60), 60.0);
+  }
+  it("rebuilds keyed results from committed calls when publishing a batch fails") {
+    Fixture f;
+    f.prepare_ema();
+    f.create();
+    auto session = f.continuous_session();
+    check_equal(filtered(session, "a", "sensor", "temperature", 20), 20.0);
+    ruleforge_continuous_result_t raw = nullptr;
+    ok(sample(session, "b", "sensor", "temperature", 40, &raw));
+    ContinuousResult pending(raw, ruleforge_continuous_result_destroy);
+    check_equal(window_price(raw), 30.0);
+    ruleforge_continuous_result_t rejected = nullptr;
+    check_equal(sample(session, "c", "sensor", "temperature", 90, &rejected),
+                RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_contains(ruleforge_get_last_error_message(), "Pending result limit");
+    check_null(rejected);
+    ruleforge_continuous_metrics_t metrics{};
+    ok(ruleforge_continuous_get_metrics(session, &metrics));
+    check_equal(metrics.replay_recoveries, 1U);
+    check_equal(metrics.accepted_events, 2U);
+    ok(ruleforge_continuous_acknowledge(session, ruleforge_continuous_result_get_batch_id(raw)));
+    check_equal(filtered(session, "c", "sensor", "temperature", 90), 60.0);
+  }
+  it("rejects empty key parts and duplicates and starts new generations with empty state") {
+    Fixture f;
+    f.prepare_ema(R"({"key_parameters":[0,1],"max_keys":1})");
+    f.create();
+    auto first = f.continuous_session();
+    ruleforge_continuous_result_t rejected = nullptr;
+    check_not_equal(sample(first, "a", "sensor", "", 10, &rejected), RULES_FORGE_OK);
+    check_contains(ruleforge_get_last_error_message(), "Empty state key");
+    check_null(rejected);
+    check_equal(filtered(first, "a", "sensor", "temp", 20), 20.0);
+    check_not_equal(sample(first, "a", "sensor", "temp", 200, &rejected), RULES_FORGE_OK);
+    check_null(rejected);
+    f.reload();
+    check_equal(filtered(f.continuous_session(), "b", "sensor", "temp", 80), 80.0);
+    check_equal(filtered(first, "b", "sensor", "temp", 80), 50.0);
+  }
+  it("bounds retained bytes across keys and releases the previous charge on replacement") {
+    Fixture f;
+    auto text = f.prepare_ema(R"({"key_parameters":[0,1],"max_keys":12})");
+    std::string const budget = R"("retained_bytes":134217728)";
+    std::string const input = R"("value_bytes":4194304)";
+    text.replace(text.find(budget), budget.size(), R"("retained_bytes":131072)");
+    text.replace(text.find(input), input.size(), R"("value_bytes":32768)");
+    write("bundle.json", text);
+    f.create();
+    auto session = f.continuous_session();
+    std::string device(16600, 'a');
+    for (int i = 0; i < 7; ++i)
+      check_equal(filtered(session, std::to_string(i).c_str(), device, std::to_string(i), 10), 10.0);
+    ruleforge_continuous_result_t rejected = nullptr;
+    check_equal(sample(session, "new", device, "7", 10, &rejected), RULES_FORGE_ERROR_RESOURCE_LIMIT);
+    check_contains(ruleforge_get_last_error_message(), "State byte limit");
+    check_null(rejected);
+    check_equal(filtered(session, "new", device, "0", 30), 20.0);
+    check_equal(filtered(session, "replace", device, "0", 40), 30.0);
+  }
+  it("isolates two bindings of the same export and rolls back earlier calls on a script error") {
+    Fixture f;
+    auto text = f.prepare_ema();
+    auto begin = text.find(R"({"name":"pricing.calculate")");
+    auto end = text.find(R"({"name":"tax.calculate")");
+    auto second = text.substr(begin, end - begin);
+    second.replace(second.find("pricing.calculate"), std::strlen("pricing.calculate"), "second.ema");
+    text.insert(end, second);
+    write("bundle.json", text);
+    write("pricing.rfl", R"(
+import schema "order.schema"
+declare WindowPrice total: double end
+rule "Two stages"
+when
+    $r: Reading() from entry-point "readings"
+then
+    call "pricing.calculate"($r.device, $r.point, $r.value) into $price
+    call "second.ema"($r.device, $r.point, $price.total) into $second
+    if ($r.value < 0) {
+        call "tax.calculate"($r.value) into $bad
+    }
+    insert WindowPrice { total = $second.total }
+end
+)");
+    write("tax.toad", R"(function calculate(x) { return "invalid"; };export("calculate");)");
+    f.create();
+    auto session = f.continuous_session();
+    check_equal(filtered(session, "a", "sensor", "temp", 10), 10.0);
+    check_equal(filtered(session, "b", "sensor", "temp", 50), 20.0);
+    ruleforge_continuous_result_t rejected = nullptr;
+    check_not_equal(sample(session, "c", "sensor", "temp", -90, &rejected), RULES_FORGE_OK);
+    check_contains(ruleforge_get_last_error_message(), "tax.calculate");
+    check_null(rejected);
+    check_equal(filtered(session, "c", "sensor", "temp", 70), 35.0);
+  }
+  it("rejects malformed keyed state and invalid function arity at Program admission") {
+    Fixture f;
+    for (auto state : {"null", "{}", R"({"key_parameters":[],"max_keys":2})",
+                       R"({"key_parameters":[0,1],"max_keys":0})",
+                       R"({"key_parameters":[0,0],"max_keys":2})",
+                       R"({"key_parameters":[2],"max_keys":2})",
+                       R"({"key_parameters":[3],"max_keys":2})",
+                       R"({"key_parameters":[0],"max_keys":2,"extra":true})"}) {
+      f.prepare_ema(state);
+      check_equal(ruleforge_program_create((directory / "bundle.json").string().c_str(), &f.program),
+                  RULES_FORGE_ERROR_COMPILATION_FAILED);
+      check_null(f.program);
+    }
+    f.prepare_ema();
+    write("pricing.toad", R"(function calculate(d,p,x){return map {total:x};};export("calculate");)");
+    check_equal(ruleforge_program_create((directory / "bundle.json").string().c_str(), &f.program),
+                RULES_FORGE_ERROR_COMPILATION_FAILED);
+    check_null(f.program);
+  }
   it("enforces the loop limit of the pinned Toad generation") {
     Fixture f;
     write("pricing.toad", R"(

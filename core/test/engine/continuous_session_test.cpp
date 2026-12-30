@@ -68,6 +68,29 @@ std::shared_ptr<KnowledgeBase> build_window_kb() {
   return kb;
 }
 
+std::string grouped_rule(std::string const& window, std::string const& grouping) {
+  return R"(
+    declare Event value: int, device: String, point: String end
+    declare Total result: double, device: String, point: String end
+    declare Alert body: String, tag: String end
+    rule "Grouped" when
+      $t: Total(result >= 2) from accumulate(
+        Event(value > 0) )" + window + R"( from entry-point "events",
+        count() )" + grouping + R"()
+    then
+      insert Alert { body = $t.device, tag = $t.point }
+    end
+  )";
+}
+
+std::shared_ptr<KnowledgeBase> grouped_kb(std::string const& window, int limit) {
+  ParsingResult result;
+  auto kb = build_knowledge_base(grouped_rule("over window:" + window,
+      "group_by(" + std::to_string(limit) + ", device, point)"), result);
+  if (!result.success) throw_parse_failure(result);
+  return kb;
+}
+
 std::shared_ptr<KnowledgeBase> build_two_rule_kb() {
   ParsingResult result;
   auto kb = build_knowledge_base(R"(
@@ -129,6 +152,20 @@ EventEnvelope event(std::string id, std::int64_t event_time, std::int64_t value)
   fact->type = "Event";
   fact->fields["value"] = value;
   return {std::move(id), "events", event_time, std::move(fact)};
+}
+
+EventEnvelope reading(int time, std::string device, std::string point, int value = 1) {
+  auto input = event(std::to_string(time), time, value);
+  input.fact->fields["device"] = std::move(device);
+  input.fact->fields["point"] = std::move(point);
+  return input;
+}
+
+std::string alert_field(ContinuousStepResult const& step, char const* name) {
+  auto const& fields = step.outputs.at(0).fields;
+  auto const field = fields.find(name);
+  if (field == fields.end()) throw std::runtime_error("Missing alert field");
+  return std::get<std::string>(field->second);
 }
 
 ContinuousSessionConfig config(std::vector<std::string> output_types = {}) {
@@ -258,6 +295,73 @@ suite("Continuous Session") {
       session.acknowledge(resumed.batch_id);
       check_equal(session.execute_query("Events").size(), 2);
       check_equal(session.execute_query("Alerts").size(), 2);
+    }
+  }
+
+  group("grouped windows") {
+    it("rejects malformed, unbounded or ill-typed groups") {
+      for (auto clause : {"group_by()", "group_by(0, device)", "group_by(4294967296, device)",
+                          "group_by(1)", "group_by(1,)", "group_by(1, device, device)",
+                          "group_by(1, value)", "group_by(1, unknown)", "group_by(1, device.x)"}) {
+        ParsingResult result;
+        check(!try_parse_drl(grouped_rule("over window:length(2)", clause), result));
+      }
+      ParsingResult result;
+      check(!try_parse_drl(grouped_rule("", "group_by(1, device)"), result));
+      auto valid = grouped_rule("over window:length(3)", "group_by(1, device)");
+      for (auto type : {"Event", "Total"}) {
+        auto invalid = valid;
+        auto const field = invalid.find("device: String", invalid.find(std::string("declare ") + type));
+        invalid.replace(field, 14, "device: int");
+        check(!try_parse_drl(invalid, result));
+      }
+      valid.insert(valid.find("$t:"), "Event() from entry-point \"events\" ");
+      check(!try_parse_drl(valid, result));
+    }
+
+    it("keeps tuple boundaries and restores committed groups after overflow") {
+      ContinuousSession session(grouped_kb("length(2)", 2), config({"Alert"}));
+      for (auto const& input : {reading(1,"a|b","c"), reading(2,"a","b|c"), reading(3,"x","y",0)}) {
+        auto step = session.push(input);
+        check(step.outputs.empty());
+        session.acknowledge(step.batch_id);
+      }
+      check_throws_as(session.push(reading(4,"a","c")), std::length_error);
+      for (int i : {5,6}) {
+        auto step = session.push(reading(i,"a|b","c"));
+        check_equal(step.outputs.size(), 1u);
+        check_equal(alert_field(step, "body"), std::string("a|b"));
+        check_equal(alert_field(step, "tag"), std::string("c"));
+        session.acknowledge(step.batch_id);
+      }
+    }
+
+    it("rolls back partial time-window visibility when too many groups become ready") {
+      ContinuousSession session(grouped_kb("time(10ms)", 1), config({"Alert"}));
+      for (auto const& input : {reading(1,"a","p"), reading(2,"a","p"), reading(3,"b","p")}) {
+        auto step = session.push(input);
+        session.acknowledge(step.batch_id);
+      }
+      check_throws_as(session.advance_watermark(3), std::length_error);
+      auto step = session.advance_watermark(2);
+      check_equal(step.outputs.size(), 1u);
+      check_equal(alert_field(step, "body"), std::string("a"));
+      session.acknowledge(step.batch_id);
+    }
+
+    it("expires an empty tuple before admitting another on the same watermark") {
+      ContinuousSession session(grouped_kb("time(10ms)", 1), config({"Alert"}));
+      for (auto const& input : {reading(1,"a","p"), reading(11,"b","p"), reading(12,"b","p")}) {
+        auto step = session.push(input);
+        check(step.outputs.empty());
+        session.acknowledge(step.batch_id);
+      }
+      for (int time : {1,12,22}) {
+        auto step = session.advance_watermark(time);
+        check_equal(step.outputs.size(), time == 12 ? 1u : 0u);
+        if (time == 12) check_equal(alert_field(step, "body"), std::string("b"));
+        session.acknowledge(step.batch_id);
+      }
     }
   }
 

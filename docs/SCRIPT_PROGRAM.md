@@ -101,6 +101,59 @@ produce a NUMBER explicitly, for example by initializing a counter with
 `0.0`. The [tariff example](../examples/service_entitlements/calculations.toad)
 keeps bounded integer cents until the final conversion to `double`.
 
+### Keyed results
+
+An optional `state` object on a binding makes its last typed result available
+to the next CALL for the same key. For example, for a sensor reporting one
+reading at a time, use this binding in the Program descriptor.
+
+```json
+{
+  "name": "filter.ema", "module": "filters", "function": "ema",
+  "parameters": ["string", "string", "double"], "result": "Estimate",
+  "state": {"key_parameters": [0, 1], "max_keys": 1024}
+}
+```
+
+Declare `message Estimate { double value; }` in the signature schema and export
+the function from the `filters` module.
+
+```javascript
+function ema(device, point, x, previous) {
+    if (previous == null) { return map {value: x}; };
+    return map {value: 0.5 * x + 0.5 * previous.value};
+};
+export("ema");
+```
+
+The RFL action passes only the declared arguments.
+
+```text
+call "filter.ema"($r.device, $r.point, $r.value) into $estimate
+```
+
+The provider receives one more argument. It is `null` on first use and the
+complete previous result thereafter. For readings 20, 40 and 90 the outputs
+are 20, 30 and 60. Calls on another device or point start independently.
+Each CALL advances the binding, even if several rules use it for the same
+event. Use separate bindings for independent filters.
+
+- `key_parameters` is a nonempty ordered list of distinct zero-based indices
+  into the declared parameters. Each must select a `string`. Empty key parts
+  fail the step. Tuple components are compared individually.
+- `max_keys` is a required positive integer per binding per session. A full
+  partition rejects new keys with `RULES_FORGE_ERROR_RESOURCE_LIMIT` while
+  existing keys can still be updated. Previous results count toward the next
+  call's input limits. Allow space for up to 15 explicit arguments plus state.
+- Use `ruleforge_program_create_continuous_session`. Ordinary Program session
+  creation fails with `RULES_FORGE_ERROR_SESSION_CREATION_FAILED`. Native
+  modules and keyed bindings cannot be combined. Admission checks the export
+  arity including the implicit argument. Omitting `state` keeps the original
+  contract.
+
+State lives in memory. See [ownership, budgets and replay](CONTINUOUS_RULE_ENGINE_DESIGN.md#keyed-script-results)
+for failure and restart behavior.
+
 ### Program limits
 
 Every limit is required and positive. The deployment has at most 64 modules,

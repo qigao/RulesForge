@@ -31,8 +31,8 @@ public:
 
   explicit StringArena(size_t max_bytes = 64 * 1024 * 1024) : max_bytes_(max_bytes) {}
 
-  char const *alloc_string(std::string_view text, size_t &total_bytes_used,
-                           size_t &peak_bytes_used, size_t hard_limit);
+  char const *alloc_string(std::string_view text, size_t &total_bytes_used, size_t &peak_bytes_used,
+                           size_t hard_limit);
   uint8_t const *alloc_bytes(uint8_t const *data, size_t len, size_t &total_bytes_used,
                              size_t &peak_bytes_used, size_t hard_limit);
 
@@ -40,8 +40,8 @@ public:
   size_t bytes_allocated() const noexcept { return bytes_allocated_; }
 
 private:
-  void *alloc_raw(size_t len, size_t align, size_t &total_bytes_used,
-                  size_t &peak_bytes_used, size_t hard_limit);
+  void *alloc_raw(size_t len, size_t align, size_t &total_bytes_used, size_t &peak_bytes_used,
+                  size_t hard_limit);
 
   struct Block {
     std::unique_ptr<uint8_t[]> data;
@@ -71,8 +71,7 @@ public:
   // If native_data != nullptr, validates size == desc.payload_size and copies payload
   // via memcpy (trivial) or cmeta_data_value_copy (non-trivial).
   // If native_data == nullptr, initializes payload to semantic zero.
-  Fact *create_native_fact(TypeDescriptor const &desc,
-                           void const *native_data = nullptr,
+  Fact *create_native_fact(TypeDescriptor const &desc, void const *native_data = nullptr,
                            size_t native_size = 0);
 
   // Update an existing native-backed Fact's payload in place from external native_data.
@@ -127,7 +126,8 @@ private:
     }
     TypePool &operator=(TypePool &&other) noexcept {
       if (this != &other) {
-        if (pool) object_pool_destroy(pool);
+        if (pool)
+          object_pool_destroy(pool);
         type_id = other.type_id;
         payload_offset = other.payload_offset;
         payload_size = other.payload_size;

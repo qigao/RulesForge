@@ -11,6 +11,7 @@ vcpkg_installed/
 .worktrees/
 .agent/
 .claude/
+.lucid/
 
 # IDE files
 .vs/

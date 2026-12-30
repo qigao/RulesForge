@@ -1,3 +1,4 @@
+import json
 import pathlib
 import shutil
 import struct
@@ -93,6 +94,54 @@ class WorkerTest(unittest.TestCase):
             batch(6, expired=1, body=b"normal") + frame(b"K") +
             batch(7) + frame(b"K"),
         )
+
+    def test_keyed_filter_survives_capacity_rejection_and_rebuilds_on_replay(self):
+        bundle = self.bundle_dir / "bundle.json"
+        program = json.loads(bundle.read_text(encoding="utf-8"))
+        program["bindings"][0].update(
+            parameters=["string", "string", "double"],
+            state={"key_parameters": [0, 1], "max_keys": 2},
+        )
+        bundle.write_text(json.dumps(program), encoding="utf-8")
+        with (self.bundle_dir / "order.schema").open("a", encoding="utf-8") as schema:
+            schema.write("\nmessage Sample { string device; string point; double value; }\n")
+        (self.bundle_dir / "pricing.toad").write_text("""
+function calculate(device, point, x, prior) {
+    if (prior == null) { return map {total: x}; };
+    return map {total: 0.5 * prior.total + 0.5 * x};
+};
+export("calculate");
+""", encoding="utf-8")
+        (self.bundle_dir / "pricing.rfl").write_text("""
+import schema "order.schema"
+declare Delivery sink: String, body: String end
+rule "Filter"
+when
+    $s: Sample() from entry-point "samples"
+then
+    call "pricing.calculate"($s.device, $s.point, $s.value) into $ema
+    if ($ema.total > 30) {
+        insert Delivery { sink = "alerts", body = "high" }
+    } else {
+        insert Delivery { sink = "alerts", body = "normal" }
+    }
+end
+""", encoding="utf-8")
+
+        def sample(time, device, value):
+            payload = {"device": device, "point": "temp", "value": value}
+            return frame(b"P" + struct.pack(">q", time) + field(str(time).encode()) +
+                         field(b"samples") + field(b"Sample") + json.dumps(payload).encode())
+
+        events = (sample(1, "a", 20) + ack(1) + sample(2, "b", 80) + ack(2) +
+                  sample(3, "c", 99) + sample(4, "a", 40) + ack(3) + sample(5, "a", 50) + ack(4))
+        expected = (frame(b"R") + batch(1, body=b"normal") + frame(b"K") +
+                    batch(2, body=b"high") + frame(b"K") + frame(b"E" + struct.pack(">I", 10)) +
+                    batch(3, body=b"normal") + frame(b"K") + batch(4, body=b"high") + frame(b"K"))
+        for _ in range(2):
+            result = self.run_worker(events)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected)
 
     def test_route_validation_preserves_the_first_batch(self):
         result = self.run_worker(

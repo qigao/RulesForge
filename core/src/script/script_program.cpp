@@ -4,9 +4,11 @@
 #include "script/script_values.hpp"
 #include "runtime/stateful_session.hpp"
 #include "rfl_parser.hpp"
+#include <algorithm>
 #include <array>
 #include <cmeta/service_host.h>
 #include <exception>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -54,7 +56,7 @@ rf_script_open open_request(ScriptCatalog const &c, std::vector<rf_script_module
     modules.push_back({{m.name.data(), m.name.size()}, {m.source.data(), m.source.size()}});
   for (auto const &e : c.bindings)
     exports.push_back(
-        {e.module, {e.export_name.data(), e.export_name.size()}, e.parameters.size()});
+        {e.module, {e.export_name.data(), e.export_name.size()}, e.parameters.size() + e.state.has_value()});
   rf_script_open request{sizeof(rf_script_open), modules.data(), modules.size(), exports.data(),
                          exports.size(),         c.limits,       nullptr,        {}};
   request.native_registry = native_registry;
@@ -272,6 +274,14 @@ struct ScriptProgram::State {
 };
 
 struct ScriptProgramSession::State {
+  using Key = std::vector<std::string>;
+  struct Entry {
+    ConstraintValue value;
+    size_t bytes;
+  };
+  using Partition = std::map<Key, Entry>;
+  std::vector<Partition> partitions;
+  size_t retained = 0;
   ScriptProgram::State *program;
   salts_service_host_scope scope{};
   Generation *generation = nullptr;
@@ -404,6 +414,12 @@ std::unique_ptr<ScriptProgramSession> ScriptProgram::create_session(bool require
     session->generation = static_cast<Generation *>(rf_program_root_root(&root_service));
     if (require_replayable && !session->generation->catalog->native_modules.empty())
       throw std::invalid_argument("Continuous Program sessions require a bundle without native modules");
+    auto const &bindings = session->generation->catalog->bindings;
+    if (std::any_of(bindings.begin(), bindings.end(), [](auto const &b) { return b.state.has_value(); })) {
+      if (!require_replayable)
+        throw std::invalid_argument("Keyed bindings require a continuous Program session");
+      session->partitions.resize(bindings.size());
+    }
     if (session->generation->sessions >= session->generation->catalog->max_sessions) {
       host(salts_service_host_scope_release(&session->scope));
       throw std::length_error("Program session capacity exceeded");
@@ -456,6 +472,11 @@ void ScriptProgramSession::end_rhs() noexcept {
   state_->rhs_result_bytes = 0;
   state_->rhs_active = false;
 }
+void ScriptProgramSession::reset_for_replay() noexcept {
+  for (auto &partition : state_->partitions)
+    partition.clear();
+  state_->retained = 0;
+}
 void ScriptProgramSession::close_runtime() {
   auto &s = *state_;
   if (!owner_thread())
@@ -506,12 +527,34 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
       throw std::invalid_argument("Script argument count mismatch");
     ScriptValues input(catalog.limits);
     std::vector<rf_script_value_view> views;
-    views.reserve(arguments.size());
+    views.reserve(arguments.size() + spec.state.has_value());
     for (size_t i = 0; i < arguments.size(); ++i) {
       try {
         views.push_back(input.view(arguments[i], spec.parameters[i]));
       } catch (std::runtime_error const &error) {
         throw std::runtime_error("Argument " + std::to_string(i + 1) + ": " + error.what());
+      }
+    }
+    State::Key key;
+    size_t retained_base = 0;
+    if (spec.state) {
+      auto &partition = s.partitions.at(binding);
+      key.reserve(spec.state->key_parameters.size());
+      for (auto i : spec.state->key_parameters) {
+        auto const &part = std::get<std::string>(arguments[i]);
+        if (part.empty())
+          throw std::invalid_argument("Empty state key component");
+        key.push_back(part);
+      }
+      auto previous = partition.find(key);
+      retained_base = s.retained;
+      if (previous == partition.end()) {
+        if (partition.size() >= spec.state->max_keys)
+          throw std::length_error("State key limit exceeded");
+        views.push_back(input.view(NilValue{}, ScriptShape{}));
+      } else {
+        retained_base -= previous->second.bytes;
+        views.push_back(input.view(previous->second.value, spec.result));
       }
     }
     struct Sink {
@@ -520,10 +563,13 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
       ConstraintValue result;
       std::exception_ptr error;
       bool accepted = false;
+      rf_script_limits const *snapshot_limits;
+      ConstraintValue snapshot;
     };
     auto remaining = catalog.limits;
     remaining.value_bytes -= s.rhs_result_bytes;
-    Sink sink{ScriptValues(remaining), spec.result, NilValue{}, {}, false};
+    Sink sink{ScriptValues(remaining), spec.result, NilValue{}, {}, false,
+              spec.state ? &remaining : nullptr, NilValue{}};
     rf_script_call request{sizeof(rf_script_call),
                            s.runtime,
                            binding,
@@ -535,6 +581,10 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
                                if (sink.accepted)
                                  throw std::logic_error("Duplicate script result");
                                sink.result = sink.values.copy(*value, sink.shape);
+                               // Records and arrays use shared pointers. Never alias the mutable
+                               // RHS result when retaining a snapshot for a future invocation.
+                               if (sink.snapshot_limits)
+                                 sink.snapshot = ScriptValues(*sink.snapshot_limits).copy(*value, sink.shape);
                                sink.accepted = true;
                                return 0;
                              } catch (...) {
@@ -562,6 +612,23 @@ ConstraintValue ScriptProgramSession::invoke(size_t binding,
     script(status, request.diagnostic);
     if (!sink.accepted)
       throw std::runtime_error("Script provider omitted its result");
+    if (spec.state) {
+      size_t total = retained_base;
+      auto charge = [&](size_t bytes) {
+        if (bytes > catalog.limits.retained_bytes - total)
+          throw std::length_error("State byte limit exceeded");
+        total += bytes;
+      };
+      charge(sizeof(State::Key) + sizeof(size_t));
+      for (auto const &part : key) {
+        charge(sizeof(std::string));
+        charge(part.size());
+      }
+      charge(sink.values.bytes_used());
+      s.partitions[binding].insert_or_assign(
+          std::move(key), State::Entry{std::move(sink.snapshot), total - retained_base});
+      s.retained = total;
+    }
     s.rhs_result_bytes += sink.values.bytes_used();
     return std::move(sink.result);
   } catch (std::bad_alloc const &) {

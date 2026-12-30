@@ -18,7 +18,11 @@ char const kBundleSchema[] = R"(
 schema RulesForgeProgram [id(1), version(1), byte_order(little)];
 message Module { string name; string path; }
 message NativeModule { string path; }
-message Binding { string name; string module; string function; list<string> parameters; string result; }
+composite KeyedState { list<uint64> key_parameters; uint64 max_keys; }
+message Binding {
+  string name; string module; string function; list<string> parameters; string result;
+  optional KeyedState state;
+}
 composite Limits {
   uint64 source_bytes; uint64 value_bytes; uint64 value_nodes; uint32 value_depth;
   uint32 steps; uint32 loops; uint32 recursion; uint64 retained_bytes; uint64 stack_bytes;
@@ -112,6 +116,8 @@ void reject_unknown(DataBind *codec, char const *type, json_value_t const *value
         continue;
       found = true;
       auto child = json_object_value(value, n);
+      if (name == "state" && json_type(child) != JSON_OBJECT)
+        invalid("Binding state must be an object");
       if (field.is_collection && field.inner_type) {
         for (size_t j = 0; j < json_array_size(child); ++j)
           reject_unknown(codec, field.inner_type, json_array_get(child, j), depth + 1);
@@ -296,6 +302,28 @@ std::shared_ptr<ScriptCatalog const> load_script_catalog(std::string const &name
                                          visiting, signature_nodes));
     binding.result = shape(schema.get(), string(data_bind_value_get(item, "result")), 1, visiting,
                            signature_nodes);
+    if (auto config = data_bind_value_get(item, "state")) {
+      if (!result->native_modules.empty())
+        invalid("Keyed bindings require a script-only continuous Program");
+      if (n == 16)
+        invalid("Keyed bindings reserve the last argument for the previous result");
+      ScriptStateSpec state;
+      state.max_keys = positive(data_bind_value_get(config, "max_keys"));
+      auto keys = data_bind_value_get(config, "key_parameters");
+      auto key_count = data_bind_value_count(keys);
+      if (!key_count || key_count > n)
+        invalid("A keyed binding requires distinct string parameter indices");
+      for (size_t j = 0; j < key_count; ++j) {
+        uint64_t index = 0;
+        if (data_bind_value_get_uint64(data_bind_value_at(keys, j), &index) != DATA_BIND_OK ||
+            index >= n || binding.parameters[index].kind != ScriptKind::String ||
+            std::find(state.key_parameters.begin(), state.key_parameters.end(), index) !=
+                state.key_parameters.end())
+          invalid("Invalid or duplicate keyed binding string parameter index");
+        state.key_parameters.push_back(static_cast<size_t>(index));
+      }
+      binding.state = std::move(state);
+    }
     result->bindings.push_back(std::move(binding));
   }
   return result;

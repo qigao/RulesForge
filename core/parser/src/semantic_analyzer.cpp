@@ -1363,6 +1363,26 @@ void SemanticAnalyzer::analyze_pattern(ParsedPattern& pattern,
             }
           }
 
+          if (arg.max_groups) {
+            auto const& source = *arg.source_pattern;
+            auto const result = resolve_field_path(pattern, "result", rule);
+            if (rule.condition_groups.size() != 1 || rule.condition_groups.front().size() != 1 ||
+                &rule.condition_groups.front().front() != &pattern || pattern.window_info || !source.window_info ||
+                !std::holds_alternative<std::string>(source.source) ||
+                source.fact_type == pattern.fact_type || !result || result->type != FT_Double) {
+              add_error(pattern_pos, "group_by requires a single root window over an entry point and a separate result type with result: double.");
+              return;
+            }
+            for (auto const& key : arg.group_fields) {
+              auto const input = resolve_field_path(source, key, rule);
+              auto const output = resolve_field_path(pattern, key, rule);
+              if (!input || input->type != FT_String || !output || output->type != FT_String) {
+                add_error(pattern_pos, "group_by field '" + key + "' must be String on source and result.");
+                return;
+              }
+            }
+          }
+
           if (!arg.collect_element_type.empty()) {
             auto element = resolve_type(arg.collect_element_type, rule.source_package, rule.source_imports);
             auto schema = element ? type_schemas_.find(*element) : type_schemas_.end();
